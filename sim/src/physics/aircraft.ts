@@ -197,6 +197,9 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       propwashBandLowHz: 3,
       propwashBandHighHz: 18,
       vibAmp1DegS: 3,
+      // APC-E 11x4.5 bi-blades: keep the two dominant RPM-tracked
+      // harmonics; do not inject the generic tri-blade third harmonic.
+      vibHarm3Scale: 0,
     },
     10400,
     'engineering-baseline',

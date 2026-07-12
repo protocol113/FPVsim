@@ -83,6 +83,9 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `vibHarm2Scale` / `vibHarm3Scale` | 0.5 / 0.25 | – | Relative 2nd/3rd harmonic content. |
 | `vibNoiseDegS` | 0.3 | deg/s | White noise floor RMS. |
 
+Aircraft profiles may narrow this spectrum: the AER APC-E bi-blade profile
+sets `vibHarm3Scale` to zero and retains only two RPM-tracked harmonics.
+
 ### "Forward flight pitch behavior"
 | Param | Default | Units | Effect |
 |---|---|---|---|

@@ -70,4 +70,10 @@ describe('aircraft profiles', () => {
       0.0012, 0.0012, 0.0008,
     ]);
   });
+
+  it('uses a two-harmonic vibration signature for the AER bi-blades', () => {
+    const aer = AIRCRAFT_PROFILES['aer-elite-11'].params;
+    expect(aer.vibHarm2Scale).toBeGreaterThan(0);
+    expect(aer.vibHarm3Scale).toBe(0);
+  });
 });
