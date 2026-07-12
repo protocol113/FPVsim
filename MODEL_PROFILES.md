@@ -1,0 +1,156 @@
+# Aircraft model profiles
+
+Status: design capture only — no model-selection code or physics values have
+been changed yet.
+
+This document records the next aircraft options requested by the owner. The
+published class rules below were supplied on 2026-07-12 and must be checked
+against the current organizer rules immediately before implementation. A class
+limit is not automatically a good simulated build value: maximum weight,
+motor-stator volume, and battery capacity are legality envelopes, not a complete
+aircraft definition.
+
+## Product behavior
+
+Add an `Aircraft` selector to the config panel with three profiles:
+
+1. Justin 5-inch racer (current tuned model; default)
+2. MultiGP Pro Spec 7-inch
+3. AER Aero Elite 11-inch
+
+Changing aircraft must reset the quad to the launch point, apply one complete
+physics profile atomically, and show a toast naming the selected model. A profile
+must own every airframe-dependent value so no mass, inertia, prop, motor, battery,
+drag, vibration, or propwash value leaks from the previously selected aircraft.
+The same real Betaflight firmware remains in the loop. Aircraft-specific FC
+configuration, including RPM limits, must be applied as a documented profile
+diff without changing the EEPROM seed key.
+
+Keep `tuning/params.json` as a final partial override over the selected model.
+That preserves the existing live pilot-tuning workflow while making the base
+aircraft explicit and repeatable. Telemetry must record the profile ID as well
+as the resolved physics parameters.
+
+## Profile 1 — Justin 5-inch racer
+
+This is the current feel baseline, not a generic 5-inch preset.
+
+| Item | Current value |
+|---|---:|
+| All-up mass | 0.310 kg |
+| Propeller | 5-inch tri-blade model (0.0635 m radius) |
+| Motor | 1900 KV |
+| Battery | 6S 1400 mAh |
+| Inertia | `[0.001004, 0.000843, 0.001726]` kg·m² |
+| Lateral rotor drag | 0.72 /s |
+| Prop-drag scale cap | 3.5× hover omega |
+| Rate damping | `[0.00015, 0.00015, 0.0001]` N·m/(rad/s) |
+| Propwash onset | 0.9 Vd/vh |
+
+Preserve this profile exactly when introducing the selector; it is the control
+case for comparisons.
+
+## Profile 2 — MultiGP Pro Spec 7-inch
+
+### Supplied class constraints
+
+| Item | Rule/target supplied by owner |
+|---|---|
+| Frame | MultiGP Pro SPEC Frame or 399 Practice Rig, original arms |
+| Lighting | LEDs required |
+| ESC | Bidirectional DShot and RPM limiting |
+| Flight controller | Betaflight, KAACK firmware |
+| Motor | Stator volume no greater than 2808 |
+| Propeller | Event-specific; recommended 7×4×3 |
+| Battery | 6S, 2200 mAh or less |
+| Weight | 1200 g AUW |
+| Intended use | Equal-performance professional LED racing |
+
+### Engineering baseline to establish
+
+Do not simply set every maximum. Build a representative legal stock model and
+record the exact build chosen. Before coding, obtain or verify:
+
+- representative ready-to-race AUW rather than assuming the 1200 g limit;
+- motor-to-motor geometry and CG for inertia, preferably measured CAD or a
+  bifilar-pendulum estimate;
+- exact 2808 motor KV, winding resistance, rotor inertia, and pole count;
+- the event prop selected for the reference profile (start with 7×4×3 only if
+  no official prop is specified);
+- KAACK RPM-limit value and relevant Betaflight diff;
+- representative 6S pack capacity, resistance, and mass.
+
+Fit `cT` and `cQ` from static-thrust data for the exact motor/prop combination;
+do not radius-scale the 5-inch coefficients. Fit prop-on lateral drag and body
+CdA independently. Expected feel is substantially more mass and rotational
+inertia than the 5-inch, strong high-speed authority, slower direction changes,
+and more energy carried through the course—not a uniformly slowed 5-inch.
+
+## Profile 3 — AER Aero Elite 11-inch
+
+### Supplied stock-build constraints
+
+| Item | Rule/target supplied by owner |
+|---|---|
+| League intent | Identical stock build; no acceleration or top-speed advantage |
+| Frame | Complete AER frame parts, bumpers, pod, and LEDs |
+| Motor | Demon 3120, 700 KV |
+| Propeller | APC-E 11×4.5 bi-blade |
+| Battery | Two 6S packs in parallel; 1480 mAh recommended, 2200 mAh maximum |
+| Firmware limit | AER Betaflight firmware, 10,400 KV-RPM limit |
+| Alternate legacy motor | 900 KV with 77% motor-output limit and 900 KV RPM-limiter setting |
+| Lighting | Required along front/back or top/bottom of every arm |
+| Weight | Event minimum TBD/on-site in supplied rules |
+
+The primary simulation profile should use the current 700 KV stock build. The
+legacy 900 KV equivalence is a verification case, not another menu item.
+
+### Engineering baseline to establish
+
+Before coding, verify the complete stock-build AUW, frame geometry, whether the
+stated parallel-pack capacities are per pack, pack resistance, 3120 motor
+resistance/inertia/pole count, and APC prop thrust/torque curves. The 10,400
+KV-RPM limit must operate in the real FC profile rather than being approximated
+only by lowering motor KV in physics.
+
+The large bi-blade requires its own `cT`, `cQ`, inflow, rotor inertia, gyroscopic
+torque, drag, propwash, and vibration values. Expected feel is not merely
+“slower”: it should carry much more translational and rotational energy, produce
+stronger gyroscopic coupling, spool differently, and have a distinct wide-line
+racing rhythm while matching the stock acceleration and top-speed ceiling.
+
+## Course scale note
+
+The current square gates have a **1.70 m clear opening**. For comparison, the
+owner-supplied MultiGP table lists:
+
+| Class | Published clear opening |
+|---|---:|
+| Open | 1.52 × 1.52 m (5 × 5 ft) |
+| 7-inch | 2.13 × 1.83 m (7 × 6 ft) |
+
+So the current gates are about 12% wider/taller than a 5-foot Open gate; they
+are not undersized by that rule. They are much smaller than the supplied
+7-inch opening. The “too fast or gates too small” perception should therefore
+be tested with explicit course scale, speed, and FOV controls rather than
+silently resizing the existing map. A future course/profile pairing may select
+class-correct gates, but aircraft selection must not unexpectedly mutate the
+world.
+
+## Implementation and verification order
+
+1. Add typed, immutable profile definitions and a resolver that applies live
+   overrides last.
+2. Add unit tests proving profile completeness, deterministic switching, and
+   no cross-profile parameter leakage.
+3. Add the config-panel selector and reset-on-switch behavior.
+4. Add FC diffs/RPM limits per aircraft and verify Read/Save/reboot behavior.
+5. Add automated hover, punch-out, steady-rate, terminal-speed, and determinism
+   baselines for each profile.
+6. Pilot A/B all three aircraft in the unchanged current world before changing
+   gates or camera geometry.
+7. Only after the A/B pass, decide whether the remaining speed/scale mismatch
+   is aircraft top speed, course dimensions, FOV/lens projection, or a mixture.
+
+All profiles must retain the existing 2 kHz physics, 8 kHz gyro/PID, and 60 fps
+integrated-graphics performance gates.
