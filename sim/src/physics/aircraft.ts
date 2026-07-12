@@ -82,6 +82,63 @@ export const AER_OFFICIAL_FC_TUNE: Readonly<Record<string, string | number>> = {
   tpa_rate: 40,
 };
 
+/**
+ * Component-level AER inertia model, kg and metres. Published stock-build
+ * values: four 129 g Demon 3120 motors and 17 g APC 11x4.5MR props. The two
+ * recommended-size 6S packs use the nearest published Tattu 1550 dimensions
+ * and mass (254 g, 78x37x52 mm). Arms and central structure divide the exact
+ * residual of Justin's measured 1.94 kg AUW; their split/dimensions remain
+ * documented engineering estimates pending a bare-frame weigh/CAD export.
+ */
+export const AER_MASS_MODEL = {
+  motorEachKg: 0.129,
+  propEachKg: 0.017,
+  armEachKg: 0.090,
+  batteryEachKg: 0.254,
+  centralKg: 0.488,
+  motorRadiusM: 0.255,
+  batterySizeM: [0.078, 0.037, 0.052] as const,
+  batteryYOffsetM: 0.030,
+  centralSizeM: [0.180, 0.140, 0.060] as const,
+} as const;
+
+function boxInertia(m: number, size: readonly [number, number, number]): [number, number, number] {
+  const [x, y, z] = size;
+  return [m * (y * y + z * z) / 12, m * (x * x + z * z) / 12, m * (x * x + y * y) / 12];
+}
+
+export function deriveAerInertia(): [number, number, number] {
+  const m = AER_MASS_MODEL;
+  // Four X-layout corner point masses: sum(x²)=sum(y²)=2r².
+  const endMass = m.motorEachKg + m.propEachKg;
+  let ixx = 2 * endMass * m.motorRadiusM ** 2;
+  let iyy = ixx;
+  let izz = 4 * endMass * m.motorRadiusM ** 2;
+
+  // Four uniform radial arms. For diagonal arms, each principal transverse
+  // contribution is mr²/6 and yaw is mr²/3.
+  ixx += 4 * m.armEachKg * m.motorRadiusM ** 2 / 6;
+  iyy += 4 * m.armEachKg * m.motorRadiusM ** 2 / 6;
+  izz += 4 * m.armEachKg * m.motorRadiusM ** 2 / 3;
+
+  // Prop blades' local inertia, orientation-averaged in the rotor plane.
+  const propAxialEach = m.propEachKg * 0.1397 ** 2 / 3;
+  ixx += 4 * propAxialEach / 2;
+  iyy += 4 * propAxialEach / 2;
+  izz += 4 * propAxialEach;
+
+  // Two packs mounted symmetrically left/right under the center plates.
+  const batteryI = boxInertia(m.batteryEachKg, m.batterySizeM);
+  ixx += 2 * (batteryI[0] + m.batteryEachKg * m.batteryYOffsetM ** 2);
+  iyy += 2 * batteryI[1];
+  izz += 2 * (batteryI[2] + m.batteryEachKg * m.batteryYOffsetM ** 2);
+
+  const centerI = boxInertia(m.centralKg, m.centralSizeM);
+  return [ixx + centerI[0], iyy + centerI[1], izz + centerI[2]];
+}
+
+export const AER_DERIVED_INERTIA = deriveAerInertia();
+
 const profile = (
   id: AircraftProfileId,
   label: string,
@@ -168,8 +225,7 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
     '1.94 kg AUW · APC 11×4.5 · dual 6S · 10.4K limit',
     {
       mass: 1.94,
-      // Same provisional geometry tensor, scaled by corrected AUW 1.94/2.50.
-      inertia: [0.029488, 0.024832, 0.05044],
+      inertia: AER_DERIVED_INERTIA,
       armLength: 0.255,
       cT: 2.08e-5,
       cQ: 5.2e-7,

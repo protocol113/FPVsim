@@ -24,6 +24,9 @@ baselines until measured build inertia and thrust-stand data are available.
 The AER profile keeps its published official FC tune fixed as the reference;
 its provisional aerodynamic `rateDamping` is intentionally light so the
 physics model does not duplicate Betaflight's D-term damping.
+Its inertia is component-derived from the measured 1.94 kg AUW, published
+129 g motors and 17 g props, two central 254 g packs, distributed arms, and
+the exact remaining central mass—not a uniformly scaled generic quad tensor.
 
 Betaflight-side tuning (PIDs, rates, filters) is separate: paste CLI commands
 in the debug panel (backtick key) — same syntax as a real FC, `save` persists.

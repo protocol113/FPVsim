@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
+  AER_DERIVED_INERTIA,
+  AER_MASS_MODEL,
   AER_OFFICIAL_FC_TUNE,
   FC_TUNE_SETTING_NAMES,
   resolveAircraftParams,
@@ -77,5 +79,16 @@ describe('aircraft profiles', () => {
     const aer = AIRCRAFT_PROFILES['aer-elite-11'].params;
     expect(aer.vibHarm2Scale).toBeGreaterThan(0);
     expect(aer.vibHarm3Scale).toBe(0);
+  });
+
+  it('derives AER inertia from a component model totaling the measured AUW', () => {
+    const m = AER_MASS_MODEL;
+    const modeledMass = 4 * m.motorEachKg + 4 * m.propEachKg +
+      4 * m.armEachKg + 2 * m.batteryEachKg + m.centralKg;
+    expect(modeledMass).toBeCloseTo(1.94, 8);
+    expect(AER_DERIVED_INERTIA[0]).toBeCloseTo(0.0247, 3);
+    expect(AER_DERIVED_INERTIA[1]).toBeCloseTo(0.0249, 3);
+    expect(AER_DERIVED_INERTIA[2]).toBeCloseTo(0.0491, 3);
+    expect(AIRCRAFT_PROFILES['aer-elite-11'].params.inertia).toEqual(AER_DERIVED_INERTIA);
   });
 });

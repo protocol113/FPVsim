@@ -110,9 +110,24 @@ and more energy carried through the course—not a uniformly slowed 5-inch.
 | Weight | Event minimum TBD/on-site in supplied rules |
 
 Owner-supplied ready-to-race AUW for the simulation baseline is **1.94 kg**.
-This supersedes the initial 2.50 kg engineering estimate. Until measured inertia
-is available, the provisional geometry tensor is mass-scaled by 1.94/2.50 to
-`[0.029488, 0.024832, 0.05044]` kg·m².
+This supersedes the initial 2.50 kg engineering estimate. The inertia tensor is
+now derived from a component-level mass distribution rather than scaling the
+old generic geometry tensor:
+
+| Component | Modeled mass | Placement/source |
+|---|---:|---|
+| Demon 3120 motors ×4 | 4 × 129 g | Published DinDrones motor weight, 255 mm motor radius |
+| APC 11×4.5MR props ×4 | 4 × 17 g | Published APC product weight, at motor radius plus local blade inertia |
+| T700 arms/LEDs/hardware ×4 | 4 × 90 g | Uniform radial rods; engineering residual allocation |
+| Recommended-size 6S packs ×2 | 2 × 254 g | Nearest published Tattu 1550 pack: 78×37×52 mm, symmetric central mount |
+| Plates, pod, stack, VTX, wiring, remaining hardware | 488 g | 180×140×60 mm central box; exact residual to 1.94 kg |
+
+The resulting tensor is approximately `[0.0247, 0.0249, 0.0491]` kg·m².
+Published references: DinDrones AER frame/stock-parts page and Demon 3120 motor
+page, APC's 11×4.5MR product data, and Gens Ace/Tattu's 1550 mAh 6S dimensions.
+The arm/central split and 255 mm radius remain engineering estimates until an
+AER CAD export or physical component weigh/bifilar-pendulum measurement is
+available; they are explicit in `AER_MASS_MODEL` rather than hidden constants.
 
 The primary simulation profile should use the current 700 KV stock build. The
 legacy 900 KV equivalence is a verification case, not another menu item.
