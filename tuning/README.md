@@ -67,7 +67,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 |---|---|---|---|
 | `rotorDragCoeff` | [0.3, 0.3, 0.08] | 1/s | Prop-induced linear drag [x fwd, y right, z through rotor disk]. THE translational-feel knob: higher xy = quad "bites" and stops sooner, lower = icy/slippery. The z term controls powered, steep-pitch top speed without changing motors-off terminal dive. Scales with prop speed (vanishes motors-off). |
 | `bodyDragCdA` | [0.015, 0.015, 0.0061] | m² | Quadratic frame drag per body axis. z entry sets motors-off terminal speed (~160 km/h). x/y matter at speed: higher = lower top speed, harder wind-braking. |
-| `poweredDiskDragCdA` | 0 | m² | Legacy powered axial-drag approximation. Keep zero for AER: large values can falsely arrest downward momentum while pitched forward. The smaller profiles retain calibrated values pending the same unloading conversion. |
+| `poweredDiskDragCdA` | 0 | m² | Retired powered axial-drag approximation. Keep zero for every model: large values can falsely arrest downward momentum while pitched forward. Top speed is fitted with one-sided prop unloading instead. |
 
 ### "Battery feels wrong" — sag & endurance
 | Param | Default | Units | Effect |

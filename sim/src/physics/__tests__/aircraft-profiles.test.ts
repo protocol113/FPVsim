@@ -32,8 +32,8 @@ describe('aircraft profiles', () => {
     expect(resolved.mass).toBe(1.1);
     expect(resolved.propRadius).toBeCloseTo(0.0889);
     resolved.inertia[0] = 99;
-    expect(AIRCRAFT_PROFILES['multigp-pro-7'].params.inertia[0]).toBe(0.0076);
-    expect(AIRCRAFT_PROFILES['justin-5'].params.inertia[0]).toBe(0.001004);
+    expect(AIRCRAFT_PROFILES['multigp-pro-7'].params.inertia[0]).toBe(0.0095);
+    expect(AIRCRAFT_PROFILES['justin-5'].params.inertia[0]).toBe(0.001104);
   });
 
   it('has usable hover and spec-limited thrust envelopes', () => {
@@ -80,6 +80,19 @@ describe('aircraft profiles', () => {
     const aer = AIRCRAFT_PROFILES['aer-elite-11'].params;
     expect(aer.vibHarm2Scale).toBeGreaterThan(0);
     expect(aer.vibHarm3Scale).toBe(0);
+  });
+
+  it('models tri-blade racers as laterally grippier than the AER bi-blade', () => {
+    const aerGrip = AIRCRAFT_PROFILES['aer-elite-11'].params.rotorDragCoeff[0];
+    expect(AIRCRAFT_PROFILES['justin-5'].params.rotorDragCoeff[0]).toBeGreaterThan(aerGrip * 2);
+    expect(AIRCRAFT_PROFILES['multigp-pro-7'].params.rotorDragCoeff[0]).toBeGreaterThan(aerGrip * 1.5);
+  });
+
+  it('uses prop unloading rather than powered axial braking for every aircraft', () => {
+    for (const profile of AIRCRAFT_PROFILE_LIST) {
+      expect(profile.params.poweredDiskDragCdA).toBe(0);
+      expect(profile.params.cV).toBeGreaterThan(0);
+    }
   });
 
   it('derives AER inertia from a component model totaling the measured AUW', () => {
