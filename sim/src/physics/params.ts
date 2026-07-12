@@ -27,6 +27,8 @@ export interface PhysicsParams {
 
   // motor electrical (per motor)
   motorKvRpmPerVolt: number;
+  /** Physical/spec ceiling; 0 disables. The real FC limiter is configured too. */
+  motorRpmLimit: number;
   motorResistance: number; // Ω phase-to-phase equivalent
   rotorInertia: number; // kg·m², prop + bell
   maxPhaseCurrent: number; // A, clamps accel AND braking torque
@@ -97,6 +99,7 @@ export const defaultParams: PhysicsParams = {
   propRadius: 0.0635,
 
   motorKvRpmPerVolt: 1900, // owner's motor spec
+  motorRpmLimit: 0,
   motorResistance: 0.06,
   rotorInertia: 3.4e-6, // keeps spool tau ≥15ms with 1900KV + 500Hz link
   maxPhaseCurrent: 60,
@@ -147,7 +150,9 @@ export const defaultParams: PhysicsParams = {
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */
 export function mergeParams(base: PhysicsParams, patch: Partial<PhysicsParams>): PhysicsParams {
-  const merged = { ...base } as Record<string, unknown>;
+  const merged = Object.fromEntries(
+    Object.entries(base).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]),
+  ) as Record<string, unknown>;
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) continue;
     merged[k] = Array.isArray(v) ? [...v] : v;

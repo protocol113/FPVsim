@@ -142,4 +142,17 @@ describe('Phase 1 gate: SITL-in-WASM lockstep bridge', () => {
     const out = bf2.cliCommand('aux');
     expect(out).toContain('aux 0 0 0 1700 2100');
   }, 60_000);
+
+  it('includes the real Betaflight RPM limiter used by spec aircraft', () => {
+    bf.cliEnter();
+    const out = [
+      bf.cliCommand('get rpm_limit'),
+      bf.cliCommand('get rpm_limit_value'),
+      bf.cliCommand('get motor_kv'),
+    ].join('\n');
+    expect(out).toContain('rpm_limit =');
+    expect(out).toContain('rpm_limit_value =');
+    expect(out).toContain('motor_kv =');
+    bf.cliCommand('exit', 400);
+  });
 });

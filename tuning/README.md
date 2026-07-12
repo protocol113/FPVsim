@@ -10,11 +10,17 @@ params in force), so the agent can verify effects objectively.
 `sim/src/physics/params.ts`. Only put keys you want to change. Invalid JSON is
 ignored (dev server logs a warning, sim keeps last good values).
 
-Current owner setup (2026-07-12): `params.json` models Justin's 310 g all-up
-race build. Its inertia is mass-scaled from the reference geometry, xy rotor
-drag is 0.72 1/s, prop-drag scaling caps at 3.5x hover RPM, propwash onset is
-raised to 0.9 V_d/v_h, and light roll/pitch rate damping helps snap moves stop
-cleanly. These are active tuning overrides, not generic defaults.
+The config panel selects a complete aircraft baseline: Justin's tuned 310 g
+5-inch, MultiGP Pro Spec 7-inch, or AER Aero Elite 11-inch. `params.json` is a
+partial live override applied on top of whichever aircraft is selected. Keep it
+empty except for the knobs under active testing; profile-owned values live in
+`sim/src/physics/aircraft.ts`, so switching aircraft cannot inherit the previous
+model's mass, inertia, motor, prop, battery, or drag.
+
+Justin's 5-inch profile preserves the current tuned values: xy rotor drag 0.72
+1/s, prop-drag cap 3.5x hover RPM, propwash onset 0.9 V_d/v_h, and light rate
+damping. The 7-inch and 11-inch profiles are explicitly labeled engineering
+baselines until measured build inertia and thrust-stand data are available.
 
 Betaflight-side tuning (PIDs, rates, filters) is separate: paste CLI commands
 in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
@@ -27,6 +33,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `rotorInertia` | 3.2e-6 | kg·m² | Higher = slower spool both ways = mushier punch AND softer braking. Spool τ ≈ 15 ms at default; real 5" feel lives ~15–30 ms. |
 | `maxPhaseCurrent` | 60 | A | Caps accel/brake torque. Lower = weaker punch, gentler throttle. |
 | `motorKvRpmPerVolt` | 1900 | rpm/V | Higher = more top-end RPM, more violent everything. |
+| `motorRpmLimit` | 0 | rpm | Physical/spec ceiling; 0 disables. Pro Spec uses 13,000 and AER uses 10,400, alongside the real FC limiter. |
 | `motorResistance` | 0.05 | Ω | Higher = more heat-soak feel, softer under load. |
 
 ### "Feels heavy / floaty" — mass & thrust

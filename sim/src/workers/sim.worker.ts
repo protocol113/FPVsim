@@ -10,7 +10,13 @@ import { CTRL_I32, REGION, POSE_F64, TELEM_F32, RC_CHANNELS } from '../sab/layou
 import { SeqlockReader, SeqlockWriter } from '../sab/seqlock';
 import { Betaflight, StateIndex } from '../fc/betaflight';
 import { SimLoop } from '../sim/loop';
-import { defaultParams, mergeParams, PhysicsParams } from '../physics/params';
+import { PhysicsParams } from '../physics/params';
+import {
+  AIRCRAFT_PROFILES,
+  AircraftProfileId,
+  isAircraftProfileId,
+  resolveAircraftParams,
+} from '../physics/aircraft';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
@@ -21,8 +27,11 @@ let rcReader: SeqlockReader;
 let poseWriter: SeqlockWriter;
 let telemWriter: SeqlockWriter;
 let loop: SimLoop | null = null;
-let params: PhysicsParams = { ...defaultParams };
+let activeProfileId: AircraftProfileId = 'justin-5';
+let tuningOverrides: Partial<PhysicsParams> = {};
+let params: PhysicsParams = resolveAircraftParams(activeProfileId);
 let pendingParams: PhysicsParams | null = null;
+let pendingAircraftReset = false;
 let crashEnabled = true;
 
 const rcScratch = new Float32Array(RC_CHANNELS);
@@ -142,6 +151,18 @@ function runCliText(text: string): string {
   return out;
 }
 
+function applyAircraftFcConfig(id: AircraftProfileId): void {
+  const fc = AIRCRAFT_PROFILES[id].fc;
+  runCliText(
+    [
+      `set motor_kv = ${fc.motorKv}`,
+      `set rpm_limit = ${fc.rpmLimit > 0 ? 'ON' : 'OFF'}`,
+      ...(fc.rpmLimit > 0 ? [`set rpm_limit_value = ${fc.rpmLimit}`] : []),
+      'save',
+    ].join('\n'),
+  );
+}
+
 // ---------------- real-time loop ----------------
 
 let lastWall = 0;
@@ -178,6 +199,7 @@ function sessionSummary(): object {
     hover.length > 20 ? hover.reduce((a, b) => a + b, 0) / hover.length : null;
   return {
     at: new Date().toISOString(),
+    aircraftProfileId: activeProfileId,
     durationS: loop ? (loop.virtualUs - session.startUs) / 1e6 : 0,
     params,
     minVbat: session.minVbat,
@@ -201,6 +223,11 @@ function tick(): void {
     params = pendingParams;
     pendingParams = null;
     loop.applyParams(params);
+  }
+  if (pendingAircraftReset) {
+    loop.quad.reset(0.05);
+    resetSessionStats();
+    pendingAircraftReset = false;
   }
 
   // RC in
@@ -349,8 +376,20 @@ self.onmessage = async (e: MessageEvent) => {
       console.error(err);
     }
   } else if (msg?.type === 'params' && msg.params) {
-    pendingParams = mergeParams(defaultParams, msg.params as Partial<PhysicsParams>);
+    tuningOverrides = msg.params as Partial<PhysicsParams>;
+    pendingParams = resolveAircraftParams(activeProfileId, tuningOverrides);
     post({ type: 'params-applied', changed: msg.changed ?? [] });
+  } else if (msg?.type === 'aircraft-profile' && isAircraftProfileId(msg.id)) {
+    activeProfileId = msg.id;
+    pendingParams = resolveAircraftParams(activeProfileId, tuningOverrides);
+    pendingAircraftReset = true;
+    if (msg.applyFc === true) applyAircraftFcConfig(activeProfileId);
+    post({
+      type: 'aircraft-profile-applied',
+      id: activeProfileId,
+      label: AIRCRAFT_PROFILES[activeProfileId].label,
+      rebooting: msg.applyFc === true,
+    });
   } else if (msg?.type === 'crash-mode' && typeof msg.enabled === 'boolean') {
     crashEnabled = msg.enabled;
     if (loop) loop.quad.crashEnabled = crashEnabled;

@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AIRCRAFT_PROFILE_LIST,
+  AIRCRAFT_PROFILES,
+  resolveAircraftParams,
+} from '../aircraft';
+import { QuadDynamics } from '../quad';
+
+describe('aircraft profiles', () => {
+  it('defines three complete independent parameter sets', () => {
+    expect(AIRCRAFT_PROFILE_LIST.map((p) => p.id)).toEqual([
+      'justin-5',
+      'multigp-pro-7',
+      'aer-elite-11',
+    ]);
+    const keys = Object.keys(AIRCRAFT_PROFILES['justin-5'].params).sort();
+    for (const p of AIRCRAFT_PROFILE_LIST) {
+      expect(Object.keys(p.params).sort()).toEqual(keys);
+      expect(p.params.mass).toBeGreaterThan(0);
+      expect(p.params.cT).toBeGreaterThan(0);
+      expect(p.params.inertia.every((v) => v > 0)).toBe(true);
+    }
+  });
+
+  it('keeps profile arrays isolated and applies tuning overrides last', () => {
+    const resolved = resolveAircraftParams('multigp-pro-7', { mass: 1.1 });
+    expect(resolved.mass).toBe(1.1);
+    expect(resolved.propRadius).toBeCloseTo(0.0889);
+    resolved.inertia[0] = 99;
+    expect(AIRCRAFT_PROFILES['multigp-pro-7'].params.inertia[0]).toBe(0.0076);
+    expect(AIRCRAFT_PROFILES['justin-5'].params.inertia[0]).toBe(0.001004);
+  });
+
+  it('has usable hover and spec-limited thrust envelopes', () => {
+    for (const p of AIRCRAFT_PROFILE_LIST) {
+      const x = p.params;
+      const hoverRpm = Math.sqrt((x.mass * x.gravity) / (4 * x.cT)) * 60 / (2 * Math.PI);
+      const ceiling = x.motorRpmLimit || x.motorKvRpmPerVolt * x.batteryCells * x.cellVoltageFull;
+      expect(hoverRpm).toBeLessThan(ceiling * 0.85);
+      expect(hoverRpm).toBeGreaterThan(1000);
+    }
+  });
+
+  it('physically clamps the two spec aircraft at their RPM limits', () => {
+    for (const id of ['multigp-pro-7', 'aer-elite-11'] as const) {
+      const p = AIRCRAFT_PROFILES[id].params;
+      const quad = new QuadDynamics(p);
+      for (let i = 0; i < p.physicsRateHz * 2; i++) quad.step([1, 1, 1, 1], 1 / p.physicsRateHz);
+      const maxRpm = Math.max(...quad.s.motorOmega) * 60 / (2 * Math.PI);
+      expect(maxRpm).toBeLessThanOrEqual(p.motorRpmLimit + 1e-6);
+      expect(maxRpm).toBeGreaterThan(p.motorRpmLimit * 0.95);
+    }
+  });
+});

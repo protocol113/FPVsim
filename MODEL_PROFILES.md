@@ -97,7 +97,7 @@ and more energy carried through the course—not a uniformly slowed 5-inch.
 | Motor | Demon 3120, 700 KV |
 | Propeller | APC-E 11×4.5 bi-blade |
 | Battery | Two 6S packs in parallel; 1480 mAh recommended, 2200 mAh maximum |
-| Firmware limit | AER Betaflight firmware, 10,400 KV-RPM limit |
+| Firmware limit | AER Betaflight firmware, 10,400 RPM limit (the official OSD labels the spec “10400kv”) |
 | Alternate legacy motor | 900 KV with 77% motor-output limit and 900 KV RPM-limiter setting |
 | Lighting | Required along front/back or top/bottom of every arm |
 | Weight | Event minimum TBD/on-site in supplied rules |
@@ -107,11 +107,15 @@ legacy 900 KV equivalence is a verification case, not another menu item.
 
 ### Engineering baseline to establish
 
-Before coding, verify the complete stock-build AUW, frame geometry, whether the
-stated parallel-pack capacities are per pack, pack resistance, 3120 motor
-resistance/inertia/pole count, and APC prop thrust/torque curves. The 10,400
-KV-RPM limit must operate in the real FC profile rather than being approximated
-only by lowering motor KV in physics.
+The supplied IO 2026 handbook confirms that the recommended 1480 mAh capacity
+is per pack: two 6S packs are used in parallel. Before final calibration, verify
+the complete stock-build AUW, frame geometry, pack resistance, 3120 motor
+resistance/inertia/pole count, and APC prop thrust/torque curves. The 10,400 RPM
+limit must operate in the real FC profile rather than being approximated only by
+lowering motor KV in physics. The handbook specifies the 4.5.0-KAACK special
+release with `AER-Limiter`, selected as AER in its spec OSD; the simulator's
+newer pinned firmware exposes the same generic RPM-limiter CLI settings, which
+must be read back during browser verification.
 
 The large bi-blade requires its own `cT`, `cQ`, inflow, rotor inertia, gyroscopic
 torque, drag, propwash, and vibration values. Expected feel is not merely

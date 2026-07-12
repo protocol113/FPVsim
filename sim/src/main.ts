@@ -7,6 +7,11 @@ import { SeqlockWriter, SeqlockReader } from './sab/seqlock';
 import { InputManager } from './input/input';
 import { startCalibration } from './input/wizard';
 import { SimRenderer, defaultRenderSettings } from './render/scene';
+import {
+  AIRCRAFT_PROFILE_LIST,
+  AircraftProfileId,
+  isAircraftProfileId,
+} from './physics/aircraft';
 
 function fatal(message: string): never {
   const el = document.getElementById('fatal')!;
@@ -50,6 +55,9 @@ const RATE_COLS = [
 ] as const;
 const rateName = (key: string, axis: string): string => `${axis}_${key}`;
 const rateScale = (name: string): number => (name.endsWith('_expo') ? 1 : 10);
+const AIRCRAFT_KEY = 'fpvsim-aircraft-v1';
+const savedAircraft = localStorage.getItem(AIRCRAFT_KEY);
+let activeAircraftId: AircraftProfileId = isAircraftProfileId(savedAircraft) ? savedAircraft : 'justin-5';
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 function toast(text: string, ms = 2600): void {
@@ -108,6 +116,11 @@ function buildPanel(): void {
     <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
     <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
     <label>resolution <input id="p-res" type="range" min="30" max="100" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${Math.round(settings.resolutionScale * 100)}%</span></label>
+    <h3>aircraft</h3>
+    <label>model <select id="p-aircraft">${AIRCRAFT_PROFILE_LIST.map(
+      (p) => `<option value="${p.id}" ${p.id === activeAircraftId ? 'selected' : ''}>${p.label}</option>`,
+    ).join('')}</select></label>
+    <div id="p-aircraft-description" style="color:#6b7f90"></div>
     <h3>gamepad</h3>
     <label>device <select id="p-gp-select"><option value="auto">auto</option></select></label>
     <div id="p-gp-live">none detected — focus this tab and move a stick / press a button</div>
@@ -149,6 +162,22 @@ function buildPanel(): void {
   const crashEnabled = document.getElementById('p-crash-enabled') as HTMLInputElement;
   crashEnabled.addEventListener('change', () => {
     worker.postMessage({ type: 'crash-mode', enabled: crashEnabled.checked });
+  });
+
+  const aircraftSelect = document.getElementById('p-aircraft') as HTMLSelectElement;
+  const aircraftDescription = document.getElementById('p-aircraft-description')!;
+  const showAircraftDescription = (): void => {
+    const p = AIRCRAFT_PROFILE_LIST.find((candidate) => candidate.id === activeAircraftId)!;
+    aircraftDescription.textContent = `${p.description}${p.confidence === 'tuned' ? '' : ' · baseline estimate'}`;
+  };
+  showAircraftDescription();
+  aircraftSelect.addEventListener('change', () => {
+    if (!isAircraftProfileId(aircraftSelect.value)) return;
+    activeAircraftId = aircraftSelect.value;
+    localStorage.setItem(AIRCRAFT_KEY, activeAircraftId);
+    input.armed = false;
+    showAircraftDescription();
+    worker.postMessage({ type: 'aircraft-profile', id: activeAircraftId, applyFc: true });
   });
 
   // gamepad device selection + calibration
@@ -326,6 +355,7 @@ worker.onmessage = (e) => {
   const msg = e.data;
   if (msg?.type === 'sim-ready') {
     toast('sim ready — Enter to arm, W for throttle', 4000);
+    worker.postMessage({ type: 'aircraft-profile', id: activeAircraftId, applyFc: false });
     void loadInitialParams();
   } else if (msg?.type === 'sim-error') {
     fatal(`sim worker failed:\n${msg.error}`);
@@ -333,6 +363,13 @@ worker.onmessage = (e) => {
     toast(msg.text);
   } else if (msg?.type === 'params-applied') {
     toast(`params applied: ${msg.changed.join(', ') || '(defaults)'}`);
+  } else if (msg?.type === 'aircraft-profile-applied') {
+    toast(
+      msg.rebooting
+        ? `${msg.label} loaded — FC rebooting, arm available in ~6s`
+        : `${msg.label} loaded`,
+      5000,
+    );
   } else if (msg?.type === 'cli-output') {
     const out = document.getElementById('cli-out');
     if (out) out.textContent = msg.output.slice(-4000);
@@ -407,7 +444,8 @@ function pushParams(params: Record<string, unknown>): void {
     (k) => JSON.stringify(params[k]) !== JSON.stringify(lastParams[k]) && !k.startsWith('_'),
   );
   lastParams = params;
-  worker.postMessage({ type: 'params', params, changed });
+  const overrides = Object.fromEntries(Object.entries(params).filter(([k]) => !k.startsWith('_')));
+  worker.postMessage({ type: 'params', params: overrides, changed });
 }
 
 async function loadInitialParams(): Promise<void> {
