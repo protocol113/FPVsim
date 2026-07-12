@@ -86,6 +86,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `propStrikeImpulse` | 0.5 | N·s | Impact impulse that counts as a crash (kills motors until R). Higher = more forgiving landings. |
 | `groundArmCatchScale` | 1.0 | – | How strongly a fast shallow ground hit couples the leading arm's impulse into a tumble. Higher = more nose-over rotation and a harder Betaflight recovery; zero returns to center-of-mass sliding. Normal-impact crash threshold remains separate. |
 | `courseArmCatchScale` | 1.0 | – | How strongly an off-center gate/flag clip becomes roll, pitch, or yaw spin using Rapier's actual hull contact point. Higher = more violent single-arm spins. Hard-impact motor kill remains governed separately by `propStrikeImpulse`. |
+| `recoverablePropStrikeScale` | 0.28 | per (m/s) | Temporary RPM loss on the prop nearest a recoverable arm/prop impact. Higher makes armed recovery less perfect and more asymmetric; the motor spins back up through its real torque/inertia model. This does not permanently kill the motor. |
 
 Short grass is visual only. Shared deterministic tall patches are 0.30–0.42 m
 high and can wrap individual props below the canopy. A snagged motor remains at

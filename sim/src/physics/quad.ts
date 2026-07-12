@@ -152,6 +152,27 @@ export class QuadDynamics {
   private grassClearTime = new Float64Array(MOTOR_COUNT);
   private grassCleared = [false, false, false, false];
 
+  /** A glancing arm/prop contact sheds RPM from the nearest rotor without
+   * permanently killing it. Normal motor torque then governs recovery. */
+  private disturbNearestProp(contactBody: Vec3, impulseBody: Vec3): void {
+    const p = this.p;
+    const equivalentDeltaSpeed = Math.hypot(impulseBody[0], impulseBody[1], impulseBody[2]) / p.mass;
+    if (equivalentDeltaSpeed < 0.25) return;
+    let nearest = 0;
+    let nearestDist2 = Infinity;
+    for (let i = 0; i < MOTOR_COUNT; i++) {
+      const dx = this.motorArm[i][0] - contactBody[0];
+      const dy = this.motorArm[i][1] - contactBody[1];
+      const dist2 = dx * dx + dy * dy;
+      if (dist2 < nearestDist2) {
+        nearestDist2 = dist2;
+        nearest = i;
+      }
+    }
+    const rpmLoss = Math.min(equivalentDeltaSpeed * p.recoverablePropStrikeScale, 0.9);
+    this.s.motorOmega[nearest] *= 1 - rpmLoss;
+  }
+
   constructor(params: PhysicsParams) {
     this.p = params;
     this.s = {
@@ -510,6 +531,7 @@ export class QuadDynamics {
             (s.velocity[2] - vzBefore) * p.mass,
           );
           qRotateInv(this.groundImpulseBody, s.quat, this.tmp2);
+          this.disturbNearestProp(this.groundContactBody, this.groundImpulseBody);
           vCross(this.tmp, this.groundContactBody, this.groundImpulseBody);
           for (let axis = 0; axis < 3; axis++) {
             const delta = p.groundArmCatchScale * this.tmp[axis] / p.inertia[axis];
@@ -574,6 +596,7 @@ export class QuadDynamics {
             hit.quadPoint[2] - s.position[2],
           );
           qRotateInv(this.groundContactBody, s.quat, this.tmp2);
+          this.disturbNearestProp(this.groundContactBody, this.groundImpulseBody);
           vCross(this.tmp, this.groundContactBody, this.groundImpulseBody);
           for (let axis = 0; axis < 3; axis++) {
             const delta = p.courseArmCatchScale * this.tmp[axis] / p.inertia[axis];

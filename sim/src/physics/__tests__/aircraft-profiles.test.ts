@@ -145,6 +145,7 @@ describe('aircraft profiles', () => {
     const p = AIRCRAFT_PROFILES['aer-elite-11'].params;
     const quad = new QuadDynamics(p);
     quad.reset(0);
+    quad.s.motorOmega.fill(1000);
     expect(-quad.s.position[2]).toBeCloseTo(0.065);
     expect(-quad.s.position[2] - p.cameraOffsetBody[2]).toBeCloseTo(0.12);
     const a = Math.PI / 8;
@@ -164,6 +165,7 @@ describe('aircraft profiles', () => {
     expect(quad.out.contact).toBe(true);
     expect(quad.s.crashed).toBe(false);
     expect(quad.s.motorAlive).toEqual([true, true, true, true]);
+    expect(Math.min(...quad.s.motorOmega)).toBeLessThan(Math.max(...quad.s.motorOmega) * 0.3);
     expect(Math.abs(quad.s.omega[1])).toBeGreaterThan(10);
     expect(quad.s.velocity[0]).toBeGreaterThan(8);
   });
