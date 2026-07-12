@@ -75,6 +75,14 @@ describe('aircraft profiles', () => {
     ]);
   });
 
+  it('keeps the AER laterally driftier than the smaller race models', () => {
+    const aer = AIRCRAFT_PROFILES['aer-elite-11'].params;
+    const five = AIRCRAFT_PROFILES['justin-5'].params;
+    const pro = AIRCRAFT_PROFILES['multigp-pro-7'].params;
+    expect(aer.rotorDragCoeff[0]).toBeLessThan(pro.rotorDragCoeff[0] * 0.5);
+    expect(aer.rotorDragCoeff[1]).toBeLessThan(five.rotorDragCoeff[1] * 0.5);
+  });
+
   it('uses a two-harmonic vibration signature for the AER bi-blades', () => {
     const aer = AIRCRAFT_PROFILES['aer-elite-11'].params;
     expect(aer.vibHarm2Scale).toBeGreaterThan(0);
