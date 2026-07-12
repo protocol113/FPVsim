@@ -187,7 +187,9 @@ function buildPanel(): void {
 
   // ---- PID grid ----
   const PID_AXES = ['roll', 'pitch', 'yaw'] as const;
-  const PID_COLS = ['p', 'i', 'd', 'd_min', 'f'] as const;
+  // Betaflight 2025.12 uses D Max (d_max_*); the older D Min names are no
+  // longer valid CLI settings.
+  const PID_COLS = ['p', 'i', 'd', 'd_max', 'f'] as const;
   const pidName = (col: string, axis: string): string => `${col}_${axis}`;
   const pidGrid = document.getElementById('p-pid-grid')!;
   pidGrid.innerHTML =
