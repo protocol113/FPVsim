@@ -47,6 +47,7 @@ const armedBanner = document.getElementById('armed-banner')!;
 const throttleFill = document.getElementById('throttle-fill')!;
 const toastEl = document.getElementById('toast')!;
 const panel = document.getElementById('panel')!;
+const configToggle = document.getElementById('config-toggle') as HTMLButtonElement;
 
 const RATE_AXES = ['roll', 'pitch', 'yaw'] as const;
 const RATE_COLS = [
@@ -114,10 +115,19 @@ function armingBlockText(flags: number): string {
 // ---------------- debug panel ----------------
 
 let panelOpen = false;
+function setPanelOpen(open: boolean): void {
+  panelOpen = open;
+  panel.style.display = open ? 'block' : 'none';
+  configToggle.textContent = open ? 'CLOSE' : 'CONFIG';
+  configToggle.setAttribute('aria-expanded', String(open));
+}
+configToggle.addEventListener('click', () => setPanelOpen(!panelOpen));
 window.addEventListener('keydown', (e: KeyboardEvent) => {
-  if (e.code === 'Backquote') {
-    panelOpen = !panelOpen;
-    panel.style.display = panelOpen ? 'block' : 'none';
+  if (e.code === 'Backquote' || e.key === '`' || e.key === '~') {
+    e.preventDefault();
+    setPanelOpen(!panelOpen);
+  } else if (e.code === 'Escape' && panelOpen) {
+    setPanelOpen(false);
   }
 });
 
