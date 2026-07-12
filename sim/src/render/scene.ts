@@ -60,13 +60,19 @@ export class SimRenderer {
     container.appendChild(this.renderer.domElement);
     this.lensOverlay = document.createElement('div');
     this.lensOverlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;opacity:0;';
-    this.lensOverlay.innerHTML = `<svg viewBox="0 0 1000 600" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true">
-      <g fill="none" stroke="rgba(235,245,255,.78)" stroke-width="1.35">
+    this.lensOverlay.innerHTML = `
+      <div style="position:absolute;inset:0;clip-path:polygon(58% 25%,76% 16%,91% 49%,82% 79%,57% 72%,46% 51%);backdrop-filter:blur(.65px) saturate(1.28) contrast(1.1);transform:translate(1px,.5px);background:linear-gradient(125deg,rgba(120,220,255,.075),rgba(255,255,255,.012) 48%,rgba(255,90,190,.055));"></div>
+      <svg viewBox="0 0 1000 600" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true" style="position:absolute;inset:0;filter:drop-shadow(0 0 1px rgba(255,255,255,.5))">
+      <defs><linearGradient id="glassGlint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="rgba(255,255,255,.18)"/><stop offset=".48" stop-color="rgba(120,220,255,.025)"/><stop offset="1" stop-color="rgba(255,110,205,.08)"/></linearGradient></defs>
+      <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62" fill="none" stroke="rgba(65,220,255,.42)" stroke-width="3.2" transform="translate(-2 0)"/>
+      <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62" fill="none" stroke="rgba(255,65,155,.34)" stroke-width="3.2" transform="translate(2 0)"/>
+      <path d="M730 176L760 116 818 241 776 282 889 290 821 497 746 453 625 430 582 310 667 150Z" fill="url(#glassGlint)" stroke="rgba(255,255,255,.12)" stroke-width=".7"/>
+      <g fill="none" stroke="rgba(235,245,255,.72)" stroke-width="1.15">
         <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62"/>
         <path d="M729 158l-62-8-38 26-76-18-54 39"/><path d="M699 229l77 12 42 41 71 8"/>
         <path d="M667 314l-85-4-46 30-93-9"/><path d="M666 368l62 34 18 51 75 44"/>
         <circle cx="730" cy="176" r="18"/><circle cx="730" cy="176" r="5"/>
-      </g><g fill="none" stroke="rgba(18,25,30,.42)" stroke-width="3">
+      </g><g fill="none" stroke="rgba(18,25,30,.36)" stroke-width="2.6">
         <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62"/>
       </g></svg>`;
     container.appendChild(this.lensOverlay);
