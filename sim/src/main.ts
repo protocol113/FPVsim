@@ -42,6 +42,15 @@ const throttleFill = document.getElementById('throttle-fill')!;
 const toastEl = document.getElementById('toast')!;
 const panel = document.getElementById('panel')!;
 
+const RATE_AXES = ['roll', 'pitch', 'yaw'] as const;
+const RATE_COLS = [
+  { key: 'rc_rate', label: 'CENTER °/s', scale: 10, max: 2000 },
+  { key: 'srate', label: 'MAX °/s', scale: 10, max: 2000 },
+  { key: 'expo', label: 'EXPO %', scale: 1, max: 100 },
+] as const;
+const rateName = (key: string, axis: string): string => `${axis}_${key}`;
+const rateScale = (name: string): number => (name.endsWith('_expo') ? 1 : 10);
+
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 function toast(text: string, ms = 2600): void {
   toastEl.textContent = text;
@@ -110,6 +119,8 @@ function buildPanel(): void {
     </div>
     <h3>PID tune <button id="p-pid-refresh">Read</button> <button id="p-pid-apply">Apply+Save</button></h3>
     <div id="p-pid-grid"></div>
+    <h3>rates (ACTUAL) <button id="p-rate-refresh" aria-label="Read rates from FC">Read</button> <button id="p-rate-apply" aria-label="Apply and save rates">Apply+Save</button></h3>
+    <div id="p-rate-grid"></div>
     <h3>Betaflight CLI (paste diff, then Apply)</h3>
     <textarea id="p-cli" placeholder="set p_pitch = 55&#10;set roll_srate = 70&#10;save"></textarea>
     <button id="p-cli-send">Apply to FC</button>
@@ -240,6 +251,58 @@ function buildPanel(): void {
     toast('PIDs saved — FC rebooting, arm available in ~6s');
   });
 
+  // ---- ACTUAL rates grid ----
+  const rateGrid = document.getElementById('p-rate-grid')!;
+  rateGrid.innerHTML =
+    `<table style="width:100%; text-align:center; border-collapse:collapse">
+      <tr><th></th>${RATE_COLS.map((c) => `<th>${c.label}</th>`).join('')}</tr>
+      ${RATE_AXES.map(
+        (ax) =>
+          `<tr><td style="text-align:left">${ax}</td>${RATE_COLS.map((c) => {
+            const name = rateName(c.key, ax);
+            return `<td><input type="number" min="0" max="${c.max}" step="${c.scale}" id="rate-${name}" style="width:62px" disabled></td>`;
+          }).join('')}</tr>`,
+      ).join('')}
+    </table>
+    <div id="p-rate-status" style="color:#6b7f90">press Read to load from the FC</div>`;
+  const rateStatus = () => document.getElementById('p-rate-status')!;
+
+  document.getElementById('p-rate-refresh')!.addEventListener('click', () => {
+    rateReadPending = true;
+    rateStatus().textContent = 'reading…';
+    const gets = [
+      'get rates_type',
+      ...RATE_AXES.flatMap((ax) => RATE_COLS.map((c) => `get ${rateName(c.key, ax)}`)),
+    ];
+    worker.postMessage({ type: 'cli', text: gets.join('\n') });
+  });
+
+  document.getElementById('p-rate-apply')!.addEventListener('click', () => {
+    if (!ratesAreActual) {
+      rateStatus().textContent = 'active profile is not ACTUAL — switch rates type before editing';
+      return;
+    }
+    const sets: string[] = [];
+    for (const ax of RATE_AXES) {
+      for (const c of RATE_COLS) {
+        const name = rateName(c.key, ax);
+        const el = document.getElementById(`rate-${name}`) as HTMLInputElement;
+        if (el.disabled || el.value === '') continue;
+        const rawValue = Math.round(Number(el.value) / c.scale);
+        if (Number.isFinite(rawValue) && rawValue !== rateValues[name]) sets.push(`set ${name} = ${rawValue}`);
+      }
+    }
+    if (!sets.length) {
+      rateStatus().textContent = 'no changes';
+      return;
+    }
+    const changed = sets.length;
+    sets.push('save');
+    worker.postMessage({ type: 'cli', text: sets.join('\n') });
+    rateStatus().textContent = `applied ${changed} change(s) — FC rebooting (arming ready in ~6s)`;
+    toast('rates saved — FC rebooting, arm available in ~6s');
+  });
+
   document.getElementById('p-bbl')!.addEventListener('click', () => {
     worker.postMessage({ type: 'download-blackbox' });
   });
@@ -253,6 +316,9 @@ buildPanel();
 
 let pidReadPending = false;
 const pidValues: Record<string, number> = {};
+let rateReadPending = false;
+let ratesAreActual = false;
+const rateValues: Record<string, number> = {};
 
 // ---------------- worker messages ----------------
 
@@ -277,13 +343,36 @@ worker.onmessage = (e) => {
         const el = document.getElementById(`pid-${m[1]}`) as HTMLInputElement | null;
         if (el) {
           el.value = m[2];
-          el.disabled = false;
+          el.disabled = !ratesAreActual;
           pidValues[m[1]] = Number(m[2]);
           found++;
         }
       }
       const st = document.getElementById('p-pid-status');
       if (st) st.textContent = found ? `${found} values loaded — edit and Apply+Save` : 'read failed — try again';
+    }
+    if (rateReadPending) {
+      rateReadPending = false;
+      ratesAreActual = /\brates_type = ACTUAL\b/.test(msg.output as string);
+      let found = 0;
+      for (const m of (msg.output as string).matchAll(/(\w+) = (\d+)/g)) {
+        const el = document.getElementById(`rate-${m[1]}`) as HTMLInputElement | null;
+        if (el) {
+          const rawValue = Number(m[2]);
+          el.value = String(rawValue * rateScale(m[1]));
+          el.disabled = false;
+          rateValues[m[1]] = rawValue;
+          found++;
+        }
+      }
+      const st = document.getElementById('p-rate-status');
+      if (st) {
+        st.textContent = !found
+          ? 'read failed — try again'
+          : ratesAreActual
+            ? `${found} values loaded — edit and Apply+Save`
+            : 'active profile is not ACTUAL — switch rates type before editing';
+      }
     }
   } else if (msg?.type === 'blackbox') {
     const blob = new Blob([msg.data], { type: 'application/octet-stream' });
