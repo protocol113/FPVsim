@@ -337,7 +337,7 @@ export function startCalibration(
   function mkSwitch(slot: 'arm' | 'reset'): ArmCal {
     const on = swOn[slot];
     if (!on) return null;
-    if (on.kind === 'button') return { type: 'button', button: on.button! };
+    if (on.kind === 'button') return { type: 'button', button: on.button!, behavior: 'hold' };
     const off = swOff[slot];
     return {
       type: 'axis',

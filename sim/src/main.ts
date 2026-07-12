@@ -77,6 +77,9 @@ input.onReset = () => {
 };
 input.onStatus = (text) => toast(text, 3500);
 input.onArmToggle = (armed) => {
+  if (armed && input.throttlePct > 5) {
+    toast(`arm requested, but throttle is ${input.throttlePct.toFixed(0)}% — lower throttle`, 4500);
+  }
   if (armed && Atomics.load(ctrl, CTRL_I32.CRASHED) === 1) {
     Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   }
@@ -98,6 +101,14 @@ function saveRenderSettings(): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
+
+function armingBlockText(flags: number): string {
+  const reasons: string[] = [];
+  if (flags & 0x80) reasons.push('THROTTLE');
+  if (flags & 0x200) reasons.push('BOOT GRACE');
+  if (flags & 0x10000000) reasons.push('ARM SWITCH LATCH');
+  return reasons.length ? reasons.join(' + ') : `0x${flags.toString(16)}`;
+}
 
 // ---------------- debug panel ----------------
 
@@ -555,7 +566,9 @@ function frame(now = performance.now()): void {
     `${(telem[TELEM_F32.SPEED] * 3.6).toFixed(0)} km/h   alt ${telem[TELEM_F32.ALTITUDE].toFixed(1)} m`;
 
   hudTR.textContent =
-    (telem[TELEM_F32.ARMING_FLAGS] ? `arm blocked: 0x${telem[TELEM_F32.ARMING_FLAGS].toString(16)}\n` : '') +
+    (telem[TELEM_F32.ARMING_FLAGS]
+      ? `arm blocked: ${armingBlockText(telem[TELEM_F32.ARMING_FLAGS])}\n`
+      : '') +
     `${fps.toFixed(0)} fps\n` +
     `physics ${(telem[TELEM_F32.PHYS_HZ] / 1000).toFixed(2)} kHz ` +
     `(${(telem[TELEM_F32.REALTIME_FACTOR] * 100).toFixed(0)}% rt)\n` +
@@ -576,8 +589,8 @@ function frame(now = performance.now()): void {
     if (status) {
       status.textContent = pad
         ? input.isCalibrated(pad.id)
-          ? `✓ calibrated ${new Date(input.activeProfile?.calibratedAt ?? 0).toLocaleString()}`
-          : 'not calibrated — using preset guess (run Calibrate…)'
+          ? `✓ calibrated ${new Date(input.activeProfile?.calibratedAt ?? 0).toLocaleString()}\nmapped throttle ${input.throttlePct.toFixed(0)}% · AUX1 ${input.aux1.toFixed(0)} (${input.armed ? 'ARM' : 'OFF'})`
+          : `not calibrated — using preset guess (run Calibrate…)\nmapped throttle ${input.throttlePct.toFixed(0)}% · AUX1 ${input.aux1.toFixed(0)} (${input.armed ? 'ARM' : 'OFF'})`
         : '';
     }
   }

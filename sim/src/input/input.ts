@@ -26,7 +26,7 @@ export interface ChannelCal {
 
 export type ArmCal =
   | { type: 'axis'; axis: number; onRaw: number; offRaw: number }
-  | { type: 'button'; button: number }
+  | { type: 'button'; button: number; behavior?: 'hold' | 'toggle' }
   | null;
 
 export interface DeviceProfile {
@@ -65,7 +65,8 @@ export function radioPresetProfile(id: string): DeviceProfile {
     id,
     roll: ch(0),
     pitch: ch(1, -1, 1), // stick forward reads negative on most HID gimbals
-    throttle: ch(2),
+    // EdgeTX/ELRS HID reports the observed low throttle endpoint as +1.
+    throttle: ch(2, -1, 1),
     yaw: ch(3),
     arm: { type: 'axis', axis: 4, onRaw: 1, offRaw: -1 },
     calibratedAt: null,
@@ -80,7 +81,7 @@ export function xboxPresetProfile(id: string): DeviceProfile {
     throttle: ch(1, -1, 1), // stick up reads negative
     roll: ch(2),
     pitch: ch(3, -1, 1),
-    arm: { type: 'button', button: 0 },
+    arm: { type: 'button', button: 0, behavior: 'toggle' },
     calibratedAt: null,
   };
 }
@@ -270,7 +271,13 @@ export class InputManager {
 
       if (prof.arm?.type === 'button') {
         const pressed = pad.buttons[prof.arm.button] ?? false;
-        if (pressed && !this.prevArmPressed) this.toggleArm();
+        if (prof.arm.behavior === 'toggle') {
+          if (pressed && !this.prevArmPressed) this.toggleArm();
+        } else {
+          // A calibrated radio switch must follow its physical state. Treating
+          // it as a momentary toggle can leave AUX1 opposite to the switch.
+          this.setArm(pressed);
+        }
         this.prevArmPressed = pressed;
       } else if (prof.arm?.type === 'axis') {
         const v = pad.axes[prof.arm.axis] ?? prof.arm.offRaw;
@@ -325,5 +332,9 @@ export class InputManager {
 
   get throttlePct(): number {
     return (this.channels[2] - 1000) / 10;
+  }
+
+  get aux1(): number {
+    return this.channels[4];
   }
 }
