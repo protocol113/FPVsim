@@ -40,6 +40,7 @@ export class SimLoop {
   private physicsDtS: number;
   /** Per-motor mechanical phase accumulators for vibration synthesis, rad. */
   private vibPhase = new Float64Array(4);
+  private armResonancePhase = new Float64Array(4);
   private vibRand = mulberry32(0xf19e5);
   /** Reference Ω for amplitude scaling (≈ full-throttle prop speed). */
   private omegaRef = 3000;
@@ -146,6 +147,7 @@ export class SimLoop {
         // narrow, RPM-dependent resonance rather than generic white shake.
         const rotorHz = omega / (2 * Math.PI);
         const armModeHz = 380 - 190 * delamination;
+        this.armResonancePhase[m] += 2 * Math.PI * armModeHz * tickDtS;
         const detune = (rotorHz - armModeHz) / 55;
         const armResonance = 1 + delamination * 5 / (1 + detune * detune);
         // Permanent bend has two deterministic spectral signatures:
@@ -159,8 +161,10 @@ export class SimLoop {
         const crumpleRoughness = damageAmp * crumple * (
           0.42 * Math.sin(2 * base + 1.1) + 0.24 * Math.sin(4 * base + 0.2)
         );
-        const armFlexRate = damageAmp * delamination * armResonance * 0.42
-          * Math.sin(base + 0.45 * m);
+        const armPhase = this.armResonancePhase[m];
+        const armFlexRate = damageAmp * delamination * armResonance * 0.42 * (
+          Math.sin(armPhase + 0.45 * m) + 0.32 * Math.sin(armPhase * 1.08 + 1.1)
+        );
         const downwardBend = Math.max(-bend, 0);
         const strikeLevel = Math.max(
           (downwardBend - p.propArmStrikeBend)
@@ -179,12 +183,12 @@ export class SimLoop {
         // the disturbance. This separate small angular displacement represents
         // real camera/plate/arm compliance that remains visible at render rate.
         // It is phase/RPM locked and proportional to actual structural damage.
-        const flexAmp = DEG2RAD * 1.2 * damageSeverity
+        const flexAmp = DEG2RAD * 0.7 * damageSeverity
           * Math.min(omega / this.omegaRef, 1.4) * armResonance;
         const flex = flexAmp * (
           0.72 * Math.sin(base + 0.25 * m)
           + 0.20 * crumple * Math.sin(2 * base + 0.8)
-          + 0.28 * delamination * Math.sin(base + 1.7)
+          + 0.28 * delamination * Math.sin(armPhase + 1.7)
         );
         this.cameraShakeAngle[0] += flex * g[0];
         this.cameraShakeAngle[1] += flex * g[1];

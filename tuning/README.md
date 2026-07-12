@@ -119,7 +119,18 @@ Camera shake is not an arbitrary screen effect. The rigid-body imbalance and
 correlated gyro-rate disturbance reach real Betaflight first; a separate small
 RPM/phase-locked angle represents camera plate, arm, and mount flex relative to
 the rigid body. Fixed light/moderate/severe debug patterns measure approximately
-0.13°/0.51°/1.95° RMS at the automated hover point.
+0.08°/0.32°/1.12° camera RMS and 2.4°/s/3.9°/s/6.1°/s actual body-rate RMS at
+the automated hover point. Delamination also removes 8–28% cyclic local thrust
+and wobbles its thrust vector, preventing severe visual shake from retaining
+healthy tracking authority.
+
+Damage excitation follows each affected motor independently, not collective
+throttle: gyro vibration and rigid imbalance scale approximately with that
+rotor's RPM², relative camera/arm flex scales with its RPM and resonance Q, and
+the arm-mode gain rises/falls as that rotor crosses the delaminated arm's local
+190–380 Hz mode. In the fixed severe closed-loop gate, reducing the damaged
+motor from 25.0k to 6.7k RPM reduced camera RMS 0.71°→0.18° and actual body-rate
+error 2.54°/s→0.69°/s. Backing out is therefore a real recovery strategy.
 
 Short grass is visual only. Shared deterministic tall patches are 0.30–0.42 m
 high and can wrap individual props below the canopy. A snagged motor remains at

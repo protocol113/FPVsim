@@ -499,6 +499,7 @@ export class QuadDynamics {
       const bendMagnitude = Math.abs(bend);
       const missingFraction = s.propBladesMissing[i] / p.propBladeCount;
       const crumple = s.propCrumple[i];
+      const delamination = s.armDelamination[i];
       const damageSeverity = bendMagnitude + s.propBladesMissing[i] * 1.8 + crumple * 1.15;
       const downwardBend = Math.max(-bend, 0);
       const armStrike = Math.max(
@@ -517,6 +518,12 @@ export class QuadDynamics {
       thrust *= Math.max(1 - p.propThrustLossMax * bendMagnitude, 0);
       thrust *= Math.max(1 - missingFraction, 0);
       thrust *= Math.max(1 - 0.6 * crumple, 0);
+      // A delaminated arm is no longer a rigid motor mount: part of commanded
+      // thrust is spent flexing it and the effective disk angle/load breathes
+      // at rotor phase. This couples visible shake to real lost authority.
+      thrust *= Math.max(1 - delamination * (
+        0.18 + 0.10 * Math.sin(this.propAzimuth[i] + i * 0.7)
+      ), 0);
       thrust *= Math.max(1 - 0.16 * bendMagnitude * Math.sin(
         p.propBladeCount * this.propAzimuth[i],
       ), 0);
@@ -532,6 +539,15 @@ export class QuadDynamics {
       this.propAzimuth[i] += newOmega * dt * rotorDirection;
       if (Math.abs(this.propAzimuth[i]) > 1e6) this.propAzimuth[i] %= 2 * Math.PI;
       const arm = this.motorArm[i];
+
+      if (delamination > 0 && thrust !== 0) {
+        const mountWobble = delamination * (0.018 + 0.026 * Math.min(damageSeverity, 2));
+        const flexX = thrust * mountWobble * Math.cos(this.propAzimuth[i] + i * 0.4);
+        const flexY = thrust * mountWobble * Math.sin(this.propAzimuth[i] + i * 0.4);
+        this.propDamageForceBody[0] += flexX;
+        this.propDamageForceBody[1] += flexY;
+        tauZ += arm[0] * flexY - arm[1] * flexX;
+      }
 
       // A damaged rotating mass physically shakes the frame; this cannot be
       // removed by gyro filtering. Use rotor inertia/radius as an equivalent

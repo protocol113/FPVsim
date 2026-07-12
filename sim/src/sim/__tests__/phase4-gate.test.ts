@@ -234,33 +234,83 @@ describe('Phase 4 gate: filters do real work', () => {
     const bend = [0.48, -0.38, 0.22, -0.12];
     const crumple = [0.55, 0.25, 0, 0.12];
     const delam = [0.65, 0.28, 0.08, 0];
-    const measure = (severity: number): number => {
+    const measure = (severity: number): { camera: number; bodyRate: number } => {
       for (let m = 0; m < 4; m++) {
         damageLoop.quad.s.propBend[m] = bend[m] * severity;
         damageLoop.quad.s.propCrumple[m] = crumple[m] * severity;
         damageLoop.quad.s.armDelamination[m] = delam[m] * severity;
       }
       let sumSq = 0;
+      let bodyRateSq = 0;
       const n = 2048;
       for (let i = 0; i < n; i++) {
         damageLoop.stepPhysics();
         const a = damageLoop.cameraShakeAngle;
         sumSq += a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
+        const w = damageLoop.quad.s.omega;
+        bodyRateSq += w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
       }
-      return Math.sqrt(sumSq / n);
+      return { camera: Math.sqrt(sumSq / n), bodyRate: Math.sqrt(bodyRateSq / n) };
     };
     const light = measure(0.22);
     const moderate = measure(0.55);
     const severe = measure(1);
     // eslint-disable-next-line no-console
     console.log('camera shake RMS deg', {
-      light: light / DEG2RAD,
-      moderate: moderate / DEG2RAD,
-      severe: severe / DEG2RAD,
+      light: light.camera / DEG2RAD,
+      moderate: moderate.camera / DEG2RAD,
+      severe: severe.camera / DEG2RAD,
+      bodyRateLight: light.bodyRate / DEG2RAD,
+      bodyRateModerate: moderate.bodyRate / DEG2RAD,
+      bodyRateSevere: severe.bodyRate / DEG2RAD,
     });
-    expect(light).toBeGreaterThan(0.01 * DEG2RAD);
-    expect(moderate).toBeGreaterThan(light * 1.8);
-    expect(severe).toBeGreaterThan(moderate * 1.5);
+    expect(light.camera).toBeGreaterThan(0.01 * DEG2RAD);
+    expect(moderate.camera).toBeGreaterThan(light.camera * 1.8);
+    expect(severe.camera).toBeGreaterThan(moderate.camera * 1.5);
+    expect(severe.bodyRate).toBeGreaterThan(light.bodyRate * 1.5);
+  }, 120_000);
+
+  it('backing out of throttle calms a damaged prop and resonant arm', async () => {
+    const damageLoop = await makeLoop();
+    armAndHover(damageLoop);
+    const q = damageLoop.quad.s;
+    q.propBend.set([0.48, -0.38, 0.22, -0.12]);
+    q.propCrumple.set([0.55, 0.25, 0, 0.12]);
+    q.armDelamination.set([0.65, 0.28, 0.08, 0]);
+    const sample = (throttle: number): { rpm: number; camera: number; bodyRate: number } => {
+      damageLoop.setRC(1500, 1500, throttle, 1500, 1800);
+      damageLoop.run(500);
+      let cameraSq = 0;
+      let rateSq = 0;
+      let rpmSum = 0;
+      const n = 2048;
+      for (let i = 0; i < n; i++) {
+        damageLoop.stepPhysics();
+        const a = damageLoop.cameraShakeAngle;
+        cameraSq += a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
+        rateSq += q.omega[0] * q.omega[0] + q.omega[1] * q.omega[1] + q.omega[2] * q.omega[2];
+        rpmSum += q.motorOmega[0] * 60 / (2 * Math.PI);
+      }
+      return {
+        rpm: rpmSum / n,
+        camera: Math.sqrt(cameraSq / n),
+        bodyRate: Math.sqrt(rateSq / n),
+      };
+    };
+    const reduced = sample(1120);
+    const race = sample(1500);
+    // eslint-disable-next-line no-console
+    console.log('damaged throttle management', {
+      reducedRpm: reduced.rpm,
+      raceRpm: race.rpm,
+      reducedCameraDeg: reduced.camera / DEG2RAD,
+      raceCameraDeg: race.camera / DEG2RAD,
+      reducedBodyRateDegS: reduced.bodyRate / DEG2RAD,
+      raceBodyRateDegS: race.bodyRate / DEG2RAD,
+    });
+    expect(race.rpm).toBeGreaterThan(reduced.rpm * 1.25);
+    expect(race.camera).toBeGreaterThan(reduced.camera * 1.5);
+    expect(race.bodyRate).toBeGreaterThan(reduced.bodyRate * 1.2);
   }, 120_000);
 
   it('disabling the RPM filter in the CLI visibly changes the post-filter spectrum', async () => {

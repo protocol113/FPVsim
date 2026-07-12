@@ -276,12 +276,12 @@ describe('aircraft profiles', () => {
     quad.s.motorOmega.fill(1500);
     quad.s.propBladesMissing[0] = 1;
     quad.s.propCrumple[1] = 0.8;
-    quad.s.armDelamination[2] = 0.7;
     quad.step([0.5, 0.5, 0.5, 0.5], 1 / p.physicsRateHz);
     expect(quad.out.thrust[0]).toBeLessThan(quad.out.thrust[2] * 0.72);
     expect(quad.out.thrust[1]).toBeLessThan(quad.out.thrust[2] * 0.58);
     expect(quad.out.thrust[0]).toBeGreaterThan(0);
     expect(quad.out.thrust[1]).toBeGreaterThan(0);
+    quad.s.armDelamination[2] = 0.7;
     quad.reset(100);
     expect([...quad.s.propBladesMissing]).toEqual([0, 0, 0, 0]);
     expect([...quad.s.propCrumple]).toEqual([0, 0, 0, 0]);
