@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { Betaflight } from '../../fc/betaflight';
-import { predictBodyRate, SimLoop } from '../loop';
+import { SimLoop } from '../loop';
 import { defaultParams } from '../../physics/params';
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -13,14 +13,6 @@ import { defaultParams } from '../../physics/params';
 import createBetaflightModule from '../../../public/bf/bf_sitl.mjs';
 
 let loop: SimLoop;
-
-it('predicts physical gyro rate at 8 kHz sub-tick timestamps', () => {
-  const rate = 2;
-  const accel = 400;
-  expect([0, 1, 2, 3].map((tick) => predictBodyRate(rate, accel, tick / 8000))).toEqual([
-    2, 2.05, 2.1, 2.15,
-  ]);
-});
 
 async function makeConfiguredFC(): Promise<Betaflight> {
   const bf = await Betaflight.create(createBetaflightModule, {
@@ -151,9 +143,9 @@ describe('Phase 2 gate: closed-loop first flight', () => {
     let minV = 99;
     let maxBackEmfRatio = 0; // instantaneous Ω / (Kv·V_term) must stay < 1
     const kvSI0 = (1750 * 2 * Math.PI) / 60;
-    // step 1 s in 0.5 ms increments, watching the spool
+    // Step 1 virtual second at the configured physics rate, watching spool.
     const samples: number[] = [];
-    for (let i = 0; i < 2000; i++) {
+    for (let i = 0; i < defaultParams.physicsRateHz; i++) {
       loop.stepPhysics();
       const w = loop.quad.s.motorOmega[0];
       samples.push(w);
@@ -165,7 +157,7 @@ describe('Phase 2 gate: closed-loop first flight', () => {
     const target = omegaStart + 0.632 * (omegaFinal - omegaStart);
     for (let i = 0; i < samples.length; i++) {
       if (samples[i] >= target) {
-        tauMs = i * 0.5;
+        tauMs = i * 1000 / defaultParams.physicsRateHz;
         break;
       }
     }

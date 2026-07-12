@@ -98,7 +98,14 @@ D = diag(dx, dy, dz), **mass-normalized, units 1/s**, applied in the acceleratio
 - He & Leang quasi-steady singularity-free model preferred; acceptable MVP fallback: T_ratio = 1/(1−(R/4z)²) clamped to ≤1.25 and faded out by z = 4R (avoid the singularity by clamping z ≥ 0.3R).
 
 ### Gyro synthesis and rate architecture (Nyquist-critical — do not shortcut)
-- Rigid body integrates at 2 kHz. SITL gyro/PID loop runs at 8 kHz virtual (pid_process_denom set accordingly), or 4 kHz if perf-gated.
+
+> **2026-07-12 correction (owner feel-verified):** Physics integration now
+> always matches the Betaflight gyro/PID rate, currently 8 kHz. The earlier
+> 2 kHz body / 8 kHz FC split introduced avoidable motor/thrust/body-rate
+> granularity that was visible in sharp large-aircraft transients. Mismatched
+> rates are rejected; there is one physics integration per real FC tick.
+
+- Rigid body and SITL gyro/PID both run at 8 kHz virtual (pid_process_denom set accordingly), or both fall back together to 4 kHz if perf-gated.
 - At **every** SITL gyro read, synthesize: gyro = ω_body(held/interpolated from last physics step) + Σ_motors Σ_harmonics(1..3) A_k·sin(2π·k·(RPMᵢ/60)·t_virtual + φᵢ) + white noise floor.
 - Evaluate sinusoids analytically at exact virtual time. Never sample-and-hold vibration from the 2 kHz loop — it aliases (motor fundamentals ~400–600 Hz, 3rd harmonic to ~1500+ Hz).
 - Amplitudes: scale with throttle; starting point A_1 ≈ 5 deg/s at full throttle per motor, harmonics at 1/2 and 1/4 of fundamental amplitude, white floor ~0.3 deg/s RMS. Tunables.

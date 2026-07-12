@@ -81,7 +81,7 @@ export interface PhysicsParams {
 }
 
 export const defaultParams: PhysicsParams = {
-  physicsRateHz: 2000,
+  physicsRateHz: 8000,
   sitlRateHz: 8000,
   rcFrameIntervalUs: 2000, // 500 Hz virtual link (ELRS F500-class stick feel)
 

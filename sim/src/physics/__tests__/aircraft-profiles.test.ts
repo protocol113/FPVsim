@@ -92,9 +92,10 @@ describe('aircraft profiles', () => {
     expect(AIRCRAFT_PROFILES['aer-elite-11'].params.inertia).toEqual(AER_DERIVED_INERTIA);
   });
 
-  it('runs AER rigid-body and motor physics on every 8 kHz FC tick', () => {
-    const aer = AIRCRAFT_PROFILES['aer-elite-11'].params;
-    expect(aer.physicsRateHz).toBe(8000);
-    expect(aer.sitlRateHz).toBe(8000);
+  it('runs every aircraft physics integration on every 8 kHz FC tick', () => {
+    for (const profile of AIRCRAFT_PROFILE_LIST) {
+      expect(profile.params.physicsRateHz).toBe(8000);
+      expect(profile.params.physicsRateHz).toBe(profile.params.sitlRateHz);
+    }
   });
 });

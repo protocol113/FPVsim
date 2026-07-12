@@ -2,10 +2,8 @@
  * Closed-loop lockstep coupling: physics ⇄ Betaflight SITL.
  *
  * Rate architecture (SPEC "Gyro synthesis and rate architecture"):
- *   physics integrates at physicsRateHz (default 2 kHz, dt=500 µs);
- *   SITL steps at sitlRateHz (default 8 kHz, 125 µs) — 4 SITL ticks per
- *   physics step, gyro held from the last physics state (Phase 4 replaces
- *   the hold with analytic vibration synthesis evaluated per SITL tick).
+ *   physics and SITL gyro/PID both run at 8 kHz (125 µs), one rigid-body and
+ *   motor integration per real Betaflight tick. Matching rates is enforced.
  *
  * RC frames are delivered at EXACTLY rcFrameIntervalUs of virtual time —
  * rc_smoothing trains on inter-frame consistency (see DECISIONS.md).
@@ -29,11 +27,6 @@ function mulberry32(seed: number): () => number {
 
 const DEG2RAD = Math.PI / 180;
 
-/** Linear 8 kHz body-rate predictor from the last 2 kHz rigid-body result. */
-export function predictBodyRate(rate: number, accel: number, subTickS: number): number {
-  return rate + accel * subTickS;
-}
-
 export class SimLoop {
   readonly bf: Betaflight;
   readonly quad: QuadDynamics;
@@ -48,10 +41,6 @@ export class SimLoop {
   /** Per-motor mechanical phase accumulators for vibration synthesis, rad. */
   private vibPhase = new Float64Array(4);
   private vibRand = mulberry32(0xf19e5);
-  /** Angular acceleration measured over the previous physics step. */
-  private angularAccel = new Float64Array(3);
-  /** Expected current body rate; detects reset/teleport discontinuities. */
-  private expectedOmega = new Float64Array(3);
   /** Reference Ω for amplitude scaling (≈ full-throttle prop speed). */
   private omegaRef = 3000;
   /** Motor spin-plane phase offsets decorrelate the four sources. */
@@ -82,6 +71,11 @@ export class SimLoop {
   }
 
   applyParams(params: PhysicsParams): void {
+    if (params.physicsRateHz !== params.sitlRateHz) {
+      throw new Error(
+        `physicsRateHz (${params.physicsRateHz}) must match sitlRateHz (${params.sitlRateHz})`,
+      );
+    }
     this.params = params;
     this.quad.applyParams(params);
     this.sitlDtUs = Math.round(1e6 / params.sitlRateHz);
@@ -119,16 +113,6 @@ export class SimLoop {
     const amp1 = p.vibAmp1DegS * DEG2RAD;
     const noiseAmp = p.vibNoiseDegS * DEG2RAD * 1.732; // uniform → RMS match
 
-    // A reset or external state teleport must not reuse pre-reset angular
-    // acceleration for prediction; doing so would synthesize a false gyro kick.
-    for (let axis = 0; axis < 3; axis++) {
-      if (Math.abs(q.omega[axis] - this.expectedOmega[axis]) > 1e-9) {
-        this.angularAccel.fill(0);
-        this.expectedOmega.set(q.omega);
-        break;
-      }
-    }
-
     for (let t = 0; t < this.sitlTicksPerPhysicsStep; t++) {
       // Gyro vibration synthesized analytically at the SITL tick rate — never
       // sample-and-held from the physics rate (Nyquist rule, SPEC.md). Motor
@@ -155,10 +139,9 @@ export class SimLoop {
         // fold phase to keep precision over long sessions
         if (this.vibPhase[m] > 1e6) this.vibPhase[m] -= 1e6 - (1e6 % (2 * Math.PI));
       }
-      const subTickS = t * tickDtS;
-      st[StateIndex.GYRO_ROLL] = predictBodyRate(q.omega[0], this.angularAccel[0], subTickS) + vibRoll + (this.vibRand() * 2 - 1) * noiseAmp;
-      st[StateIndex.GYRO_PITCH] = predictBodyRate(q.omega[1], this.angularAccel[1], subTickS) + vibPitch + (this.vibRand() * 2 - 1) * noiseAmp;
-      st[StateIndex.GYRO_YAW] = predictBodyRate(q.omega[2], this.angularAccel[2], subTickS) + vibYaw + (this.vibRand() * 2 - 1) * noiseAmp;
+      st[StateIndex.GYRO_ROLL] = q.omega[0] + vibRoll + (this.vibRand() * 2 - 1) * noiseAmp;
+      st[StateIndex.GYRO_PITCH] = q.omega[1] + vibPitch + (this.vibRand() * 2 - 1) * noiseAmp;
+      st[StateIndex.GYRO_YAW] = q.omega[2] + vibYaw + (this.vibRand() * 2 - 1) * noiseAmp;
 
       // synthetic eRPM at the gyro tick rate (matches bidir DShot cadence)
       for (let m = 0; m < 4; m++) {
@@ -173,14 +156,7 @@ export class SimLoop {
       this.virtualUs += this.sitlDtUs;
       this.onSitlTick?.();
     }
-    const omega0 = q.omega[0];
-    const omega1 = q.omega[1];
-    const omega2 = q.omega[2];
     this.quad.step(this.bf.motors, this.physicsDtS);
-    this.angularAccel[0] = (q.omega[0] - omega0) / this.physicsDtS;
-    this.angularAccel[1] = (q.omega[1] - omega1) / this.physicsDtS;
-    this.angularAccel[2] = (q.omega[2] - omega2) / this.physicsDtS;
-    this.expectedOmega.set(q.omega);
   }
 
   /** Advance `ms` of virtual time. */
