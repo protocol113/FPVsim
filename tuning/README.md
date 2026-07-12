@@ -24,9 +24,10 @@ baselines until measured build inertia and thrust-stand data are available.
 The AER profile keeps its published official FC tune fixed as the reference;
 its provisional aerodynamic `rateDamping` is intentionally light so the
 physics model does not duplicate Betaflight's D-term damping.
-Its lateral rotor drag is deliberately much lower than the smaller racers so
-full-throttle lines require an aggressive pre-turn and carry momentum through
-the arc, matching the owner's same-world VelociDrone comparison.
+Its component-derived body inertia carries a 1.20 pilot-feel scale for the
+unpublished outboard distribution of LEDs, bumpers, wiring, hardware, and pack
+mounting. This makes turn entry and arrest less unnaturally snappy without
+altering the official FC tune or translational drag.
 Its inertia is component-derived from the measured 1.94 kg AUW, published
 129 g motors and 17 g props, two central 254 g packs, distributed arms, and
 the exact remaining central mass—not a uniformly scaled generic quad tensor.

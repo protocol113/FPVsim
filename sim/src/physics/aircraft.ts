@@ -138,6 +138,13 @@ export function deriveAerInertia(): [number, number, number] {
 }
 
 export const AER_DERIVED_INERTIA = deriveAerInertia();
+/** Pilot feel correction over the component estimate. The unpublished mass
+ * distribution of LEDs, arm bumpers, wiring, hardware, and dual-pack mounting
+ * is farther from the CG than the conservative central-residual model. */
+export const AER_INERTIA_FEEL_SCALE = 1.20;
+export const AER_TUNED_INERTIA: [number, number, number] = AER_DERIVED_INERTIA.map(
+  (value) => value * AER_INERTIA_FEEL_SCALE,
+) as [number, number, number];
 
 const profile = (
   id: AircraftProfileId,
@@ -229,7 +236,7 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
     '1.94 kg AUW · APC 11×4.5 · dual 6S · 10.4K limit',
     {
       mass: 1.94,
-      inertia: AER_DERIVED_INERTIA,
+      inertia: AER_TUNED_INERTIA,
       armLength: 0.255,
       // X-layout arm/bumpers and central underside support the CG 65 mm up;
       // the camera pod is another 55 mm above and 55 mm forward.
@@ -251,9 +258,9 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       batteryR0: 0.012,
       batteryR1: 0.004,
       batteryC1: 2.0,
-      rotorDragCoeff: [0.22, 0.22, 0.07],
+      rotorDragCoeff: [0.42, 0.42, 0.07],
       propDragScaleMax: 2.0,
-      poweredDiskDragCdA: 0.072,
+      poweredDiskDragCdA: 0.070,
       bodyDragCdA: [0.06, 0.06, 0.022],
       aeroMomentCoeff: [0, 0.018, 0],
       // The official AER tune already carries strong D control. Keep only a

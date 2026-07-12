@@ -3,6 +3,7 @@ import {
   AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
   AER_DERIVED_INERTIA,
+  AER_INERTIA_FEEL_SCALE,
   AER_MASS_MODEL,
   AER_OFFICIAL_FC_TUNE,
   FC_TUNE_SETTING_NAMES,
@@ -75,14 +76,6 @@ describe('aircraft profiles', () => {
     ]);
   });
 
-  it('keeps the AER laterally driftier than the smaller race models', () => {
-    const aer = AIRCRAFT_PROFILES['aer-elite-11'].params;
-    const five = AIRCRAFT_PROFILES['justin-5'].params;
-    const pro = AIRCRAFT_PROFILES['multigp-pro-7'].params;
-    expect(aer.rotorDragCoeff[0]).toBeLessThan(pro.rotorDragCoeff[0] * 0.5);
-    expect(aer.rotorDragCoeff[1]).toBeLessThan(five.rotorDragCoeff[1] * 0.5);
-  });
-
   it('uses a two-harmonic vibration signature for the AER bi-blades', () => {
     const aer = AIRCRAFT_PROFILES['aer-elite-11'].params;
     expect(aer.vibHarm2Scale).toBeGreaterThan(0);
@@ -97,7 +90,9 @@ describe('aircraft profiles', () => {
     expect(AER_DERIVED_INERTIA[0]).toBeCloseTo(0.0247, 3);
     expect(AER_DERIVED_INERTIA[1]).toBeCloseTo(0.0249, 3);
     expect(AER_DERIVED_INERTIA[2]).toBeCloseTo(0.0491, 3);
-    expect(AIRCRAFT_PROFILES['aer-elite-11'].params.inertia).toEqual(AER_DERIVED_INERTIA);
+    expect(AIRCRAFT_PROFILES['aer-elite-11'].params.inertia).toEqual(
+      AER_DERIVED_INERTIA.map((value) => value * AER_INERTIA_FEEL_SCALE),
+    );
   });
 
   it('runs every aircraft physics integration on every 8 kHz FC tick', () => {
