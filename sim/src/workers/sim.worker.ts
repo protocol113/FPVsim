@@ -14,7 +14,7 @@ import { defaultParams, mergeParams, PhysicsParams } from '../physics/params';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
-const EEPROM_KEY = 'eeprom-v3'; // bump when applyDefaultSimConfig changes
+const EEPROM_KEY = 'eeprom-v4'; // bump when applyDefaultSimConfig changes
 
 let ctrl: Int32Array;
 let rcReader: SeqlockReader;
@@ -67,12 +67,18 @@ function post(msg: object): void {
 function applyDefaultSimConfig(bf: Betaflight): void {
   bf.cliEnter();
   bf.cliCommand('aux 0 0 0 1700 2100 0 0'); // ARM on AUX1
+  // Owner's rates: ACTUAL, center 200 across the board,
+  // max R540/P340/Y240, expo R0.1/P0.1/Y0.
   bf.cliCommand('set rates_type = ACTUAL');
-  for (const ax of ['roll', 'pitch', 'yaw']) {
-    bf.cliCommand(`set ${ax}_rc_rate = 20`); // 200 deg/s center
-    bf.cliCommand(`set ${ax}_expo = 54`);
-    bf.cliCommand(`set ${ax}_srate = 67`); // 670 deg/s max
-  }
+  bf.cliCommand('set roll_rc_rate = 20');
+  bf.cliCommand('set roll_expo = 10');
+  bf.cliCommand('set roll_srate = 54');
+  bf.cliCommand('set pitch_rc_rate = 20');
+  bf.cliCommand('set pitch_expo = 10');
+  bf.cliCommand('set pitch_srate = 34');
+  bf.cliCommand('set yaw_rc_rate = 20');
+  bf.cliCommand('set yaw_expo = 0');
+  bf.cliCommand('set yaw_srate = 24');
   bf.cliCommand('set motor_poles = 14');
   bf.cliCommand('set dshot_bidir = ON'); // enables synthetic eRPM -> RPM filter
   bf.cliCommand('set blackbox_device = VIRTUAL'); // in-memory logs, downloadable
