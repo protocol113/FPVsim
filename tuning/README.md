@@ -108,16 +108,18 @@ pattern is reproducible for feel comparisons.
 | `propBendGain` | 0.11 | bend/(m/s) | Permanent deformation accumulated above the threshold. Signed bend is positive upward and negative down toward the arm; reset represents replacing props. |
 | `propThrustLossMax` | 0.45 | – | Maximum local thrust loss at full bend. Bent props also create blade-pass thrust ripple. |
 | `propArmStrikeBend` / `propBindBend` | 0.42 / 0.88 | bend | Downward bend where periodic arm strikes begin / where the motor becomes mechanically bound. |
-| `propDamageVibrationGain` | 5 | – | Extra gyro vibration at full bend, before the real Betaflight filters: dominant RPM 1/rev imbalance, smaller blade-pass content, and harmonic-rich blade/arm contact pulses for downward bends. All components track each motor's analytic phase at 8 kHz. |
+| `propDamageVibrationGain` | 12 | – | Extra gyro vibration at full bend, before the real Betaflight filters: dominant RPM 1/rev imbalance, smaller blade-pass content, and harmonic-rich blade/arm contact pulses for downward bends. All components track each motor's analytic phase at 8 kHz. |
 | `propCrumpleThreshold` | 4.5 | m/s equivalent | Oblique exposed-blade impact severity where a blade folds/crumples. Crumpling reduces thrust and spreads gyro energy across multiple RPM harmonics. |
 | `propBladeBreakThreshold` | 7.5 | m/s equivalent | Near-direct exposed-blade impact severity that snaps a blade. Each missing blade removes its share of disk thrust and creates severe 1/rev imbalance. |
-| `propImbalanceForceScale` | 0.003 | – | Fraction of theoretical rotor mass-imbalance force transmitted through blade flex, bearings, and frame compliance into the rigid body. Higher makes damaged props visibly shake the camera/body; force follows actual rotor phase and RPM², so filters cannot remove the physical motion. |
+| `propImbalanceForceScale` | 0.012 | – | Fraction of theoretical rotor mass-imbalance force transmitted through blade flex, bearings, and frame compliance into the rigid body. Higher makes damaged props visibly shake the camera/body; force follows actual rotor phase and RPM², so filters cannot remove the physical motion. |
 
 Short grass is visual only. Shared deterministic tall patches are 0.30–0.42 m
 high and can wrap individual props below the canopy. A snagged motor remains at
 zero RPM under normal drive. Press `T` while disarmed to enable Betaflight FLIP
 OVER AFTER CRASH on AUX2, arm, and hold the appropriate roll/pitch stick for at
 least 120 ms to reverse and clear that prop; press `T` again before normal arm.
+Crash-flip drive is physically reversed and limited to 20% electrical command,
+so partial stick produces a controllable roll instead of full-flight authority.
 
 ### "Propwash too violent / too tame" — VRS disturbance
 | Param | Default | Units | Effect |

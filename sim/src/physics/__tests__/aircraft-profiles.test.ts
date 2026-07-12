@@ -299,8 +299,10 @@ describe('aircraft profiles', () => {
       peakRate = Math.max(peakRate, Math.hypot(...quad.s.omega));
       peakLateralSpeed = Math.max(peakLateralSpeed, Math.hypot(quad.s.velocity[0], quad.s.velocity[1]));
     }
-    expect(peakRate).toBeGreaterThan(0.02);
-    expect(peakLateralSpeed).toBeGreaterThan(0.002);
+    // This must be pilot-visible physical motion, not merely a non-zero
+    // floating-point disturbance that Betaflight can erase completely.
+    expect(peakRate).toBeGreaterThan(0.06);
+    expect(peakLateralSpeed).toBeGreaterThan(0.008);
   });
 
   it('tall grass stalls props until real turtle-mode drive clears them', () => {
@@ -319,5 +321,22 @@ describe('aircraft profiles', () => {
     expect(quad.s.grassSnagged[0]).toBe(false);
     expect(quad.s.grassSnagged.slice(1)).toEqual([true, true, true]);
     expect(quad.s.motorOmega[0]).toBeGreaterThan(0);
+  });
+
+  it('turtle mode gives bounded reverse authority without launching the quad', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const quad = new QuadDynamics(p);
+    quad.crashEnabled = false;
+    quad.reset(0);
+    let peakRate = 0;
+    for (let i = 0; i < p.physicsRateHz * 0.2; i++) {
+      quad.step([1, 0, 0, 0], 1 / p.physicsRateHz, true);
+      peakRate = Math.max(peakRate, Math.hypot(...quad.s.omega));
+    }
+    // It must create enough off-axis torque to roll the frame, but turtle
+    // thrust points into the ground and must never behave like flight thrust.
+    expect(peakRate).toBeGreaterThan(1);
+    expect(peakRate).toBeLessThan(20);
+    expect(-quad.s.position[2]).toBeLessThan(0.3);
   });
 });

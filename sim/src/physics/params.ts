@@ -189,10 +189,10 @@ export const defaultParams: PhysicsParams = {
   propThrustLossMax: 0.45,
   propArmStrikeBend: 0.42,
   propBindBend: 0.88,
-  propDamageVibrationGain: 5,
+  propDamageVibrationGain: 12,
   propCrumpleThreshold: 4.5,
   propBladeBreakThreshold: 7.5,
-  propImbalanceForceScale: 0.003,
+  propImbalanceForceScale: 0.012,
 };
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */

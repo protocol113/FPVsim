@@ -200,10 +200,13 @@ describe('Phase 4 gate: filters do real work', () => {
     const healthy = collectSpectra(loop);
     loop.quad.s.propBend[0] = -0.65; // downward, arm-striking tri-blade
     const damaged = collectSpectra(loop);
+    const damagedMotorHz = loop.bf.motorHz(0);
     loop.quad.s.propBend[0] = 0;
     const healthy1x = peakNear(healthy.pre, healthy.f0);
-    const damaged1x = peakNear(damaged.pre, damaged.f0);
-    const damagedBladePass = peakNear(damaged.pre, damaged.f0 * loop.quad.p.propBladeCount);
+    // Damage makes the FC work the affected motor differently, so follow that
+    // rotor's actual eRPM rather than the four-motor mean.
+    const damaged1x = peakNear(damaged.pre, damagedMotorHz);
+    const damagedBladePass = peakNear(damaged.pre, damagedMotorHz * loop.quad.p.propBladeCount);
     // Coherent damage can add or subtract at a particular FFT window phase;
     // require a material RPM-locked spectral change rather than assuming the
     // amplitudes always sum constructively.

@@ -438,7 +438,14 @@ export class QuadDynamics {
       if (!inTallGrass) this.grassCleared[i] = false;
 
       const alive = s.motorAlive[i];
-      const requestedU = alive ? Math.min(Math.max(motorCmd[i] ?? 0, 0), 1) : 0;
+      const rawRequestedU = alive ? Math.min(Math.max(motorCmd[i] ?? 0, 0), 1) : 0;
+      // Betaflight crash-flip output represents a deliberately limited,
+      // reversed motor drive. Treating it as ordinary full forward thrust made
+      // tiny turtle-mode stick movements launch and violently spin the quad.
+      // Twenty percent electrical command gives useful ground leverage while
+      // its roughly quadratic thrust response keeps the maneuver controllable.
+      const requestedU = crashFlipActive ? rawRequestedU * 0.2 : rawRequestedU;
+      const rotorDirection = MOTOR_SPIN[i] * (crashFlipActive ? -1 : 1);
       const omega = s.motorOmega[i];
       if (inTallGrass && !this.grassCleared[i] && !s.grassSnagged[i] && omega > 80) {
         s.grassSnagged[i] = true;
@@ -503,6 +510,7 @@ export class QuadDynamics {
         p.propBladeCount * this.propAzimuth[i],
       ), 0);
       thrust *= geMult;
+      if (crashFlipActive) thrust = -thrust;
       this.out.thrust[i] = thrust;
 
       // spool integration
@@ -510,7 +518,7 @@ export class QuadDynamics {
       let newOmega = omega + domega * dt;
       if (newOmega < 0) newOmega = 0;
       s.motorOmega[i] = newOmega;
-      this.propAzimuth[i] += newOmega * dt * MOTOR_SPIN[i];
+      this.propAzimuth[i] += newOmega * dt * rotorDirection;
       if (Math.abs(this.propAzimuth[i]) > 1e6) this.propAzimuth[i] %= 2 * Math.PI;
       const arm = this.motorArm[i];
 
@@ -547,15 +555,15 @@ export class QuadDynamics {
       tauX += -arm[1] * thrust;
       tauY += arm[0] * thrust;
       // reaction torque: prop spinning +z (CW from top) torques the frame -z
-      tauZ += -MOTOR_SPIN[i] * q;
+      tauZ += -rotorDirection * q;
       // yaw reaction from rotor spool-up/down (I dΩ/dt)
-      tauZ += -MOTOR_SPIN[i] * p.rotorInertia * domega;
+      tauZ += -rotorDirection * p.rotorInertia * domega;
     }
 
     // gyroscopic torque from spinning rotors: τ = -ω × H, H = Σ I_r Ω_i dir_i ẑ
     let hz = 0;
     for (let i = 0; i < MOTOR_COUNT; i++) {
-      hz += p.rotorInertia * s.motorOmega[i] * MOTOR_SPIN[i];
+      hz += p.rotorInertia * s.motorOmega[i] * MOTOR_SPIN[i] * (crashFlipActive ? -1 : 1);
     }
     // -ω × (0,0,hz) = (-ωy*hz*... ) : cross((wx,wy,wz),(0,0,hz)) = (wy*hz, -wx*hz, 0)
     tauX += -(s.omega[1] * hz);
