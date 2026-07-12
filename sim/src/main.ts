@@ -260,11 +260,22 @@ let fpsT = performance.now();
 let fps = 0;
 let lastFrameT = performance.now();
 
+// Input polls on its own fast timer so stick latency is not tied to display
+// refresh: ~4ms (timer clamp) vs up to 16.7ms at 60Hz rAF.
+let lastInputT = performance.now();
+function pollInput(): void {
+  const now = performance.now();
+  const dtS = Math.min((now - lastInputT) / 1000, 0.1);
+  lastInputT = now;
+  input.update(dtS);
+}
+setInterval(pollInput, 2);
+
 function frame(now = performance.now()): void {
   const dtS = Math.min((now - lastFrameT) / 1000, 0.1);
   lastFrameT = now;
-
-  input.update(dtS);
+  void dtS;
+  pollInput(); // also poll at frame time for the freshest possible sample
 
   // pull newest pose; keep previous for interpolation
   const got = poseReader.read(() => {
@@ -276,25 +287,26 @@ function frame(now = performance.now()): void {
     lastPoseWall = now;
   }
 
-  // interpolate between the two latest worker snapshots (~4 ms apart)
-  const span = poseB[POSE_F64.T_VIRTUAL_US] - poseA[POSE_F64.T_VIRTUAL_US];
-  let alpha = span > 0 ? (now - lastPoseWall) * 1000 / span : 1;
-  alpha = Math.max(0, Math.min(1, alpha));
+  // EXTRAPOLATE from the freshest snapshot instead of interpolating one tick
+  // in the past: renders the present (± prediction error over a few ms),
+  // saving the interpolation delay. Clamped so a worker stall can't warp.
+  const extraS = Math.min(Math.max((now - lastPoseWall) / 1000, 0), 0.016);
   for (let i = 0; i < 3; i++) {
-    renderPos[i] =
-      poseA[POSE_F64.POS_N + i] + (poseB[POSE_F64.POS_N + i] - poseA[POSE_F64.POS_N + i]) * alpha;
+    renderPos[i] = poseB[POSE_F64.POS_N + i] + poseB[POSE_F64.VEL_N + i] * extraS;
   }
-  // nlerp quats
-  let dot = 0;
-  for (let i = 0; i < 4; i++) dot += poseA[POSE_F64.QUAT_W + i] * poseB[POSE_F64.QUAT_W + i];
-  const sgn = dot < 0 ? -1 : 1;
-  let norm = 0;
-  for (let i = 0; i < 4; i++) {
-    renderQuat[i] =
-      poseA[POSE_F64.QUAT_W + i] + (sgn * poseB[POSE_F64.QUAT_W + i] - poseA[POSE_F64.QUAT_W + i]) * alpha;
-    norm += renderQuat[i] * renderQuat[i];
-  }
-  norm = Math.sqrt(norm) || 1;
+  // rotate latest quat forward by omega*dt (body rates, first order)
+  const ox = poseB[POSE_F64.OMEGA_X] * extraS;
+  const oy = poseB[POSE_F64.OMEGA_Y] * extraS;
+  const oz = poseB[POSE_F64.OMEGA_Z] * extraS;
+  const qw = poseB[POSE_F64.QUAT_W];
+  const qx = poseB[POSE_F64.QUAT_X];
+  const qy = poseB[POSE_F64.QUAT_Y];
+  const qz = poseB[POSE_F64.QUAT_Z];
+  renderQuat[0] = qw + 0.5 * (-qx * ox - qy * oy - qz * oz);
+  renderQuat[1] = qx + 0.5 * (qw * ox + qy * oz - qz * oy);
+  renderQuat[2] = qy + 0.5 * (qw * oy + qz * ox - qx * oz);
+  renderQuat[3] = qz + 0.5 * (qw * oz + qx * oy - qy * ox);
+  let norm = Math.hypot(renderQuat[0], renderQuat[1], renderQuat[2], renderQuat[3]) || 1;
   for (let i = 0; i < 4; i++) renderQuat[i] /= norm;
 
   renderer.setPoseNED(renderPos, renderQuat);

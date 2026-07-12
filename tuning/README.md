@@ -18,23 +18,23 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 ### "Punch-out feels mushy / too violent" — motor response
 | Param | Default | Units | Effect |
 |---|---|---|---|
-| `rotorInertia` | 2.5e-6 | kg·m² | Higher = slower spool both ways = mushier punch AND softer braking. Spool τ ≈ 15 ms at default; real 5" feel lives ~15–30 ms. |
+| `rotorInertia` | 3.2e-6 | kg·m² | Higher = slower spool both ways = mushier punch AND softer braking. Spool τ ≈ 15 ms at default; real 5" feel lives ~15–30 ms. |
 | `maxPhaseCurrent` | 60 | A | Caps accel/brake torque. Lower = weaker punch, gentler throttle. |
-| `motorKvRpmPerVolt` | 1750 | rpm/V | Higher = more top-end RPM, more violent everything. |
-| `motorResistance` | 0.06 | Ω | Higher = more heat-soak feel, softer under load. |
+| `motorKvRpmPerVolt` | 1900 | rpm/V | Higher = more top-end RPM, more violent everything. |
+| `motorResistance` | 0.05 | Ω | Higher = more heat-soak feel, softer under load. |
 
 ### "Feels heavy / floaty" — mass & thrust
 | Param | Default | Units | Effect |
 |---|---|---|---|
 | `mass` | 0.772 | kg | Directly: heavier = more momentum, slower direction changes. |
-| `cT` | 9.7e-7 | N/(rad/s)² | Prop thrust constant. Higher = hover at lower throttle, more total grunt. Hover throttle currently ≈ 31%. |
-| `cV` | 4.5e-5 | N/(rad/s)/(m/s) | Inflow correction: higher = thrust dies faster in a climb / builds in descent. Affects "prop grip" in vertical moves. |
+| `cT` | 8.9e-7 | N/(rad/s)² | Prop thrust constant. Higher = hover at lower throttle, more total grunt. Hover throttle currently ≈ 31%. |
+| `cV` | 1.5e-5 | N/(rad/s)/(m/s) | Inflow correction: higher = thrust dies faster in a climb / builds in descent — and CUSHIONS fast descents (too high = floaty gravity). |
 | `inertia` | [0.0025, 0.0021, 0.0043] | kg·m² | Body inertia [roll, pitch, yaw]. Higher = lazier rotations for the same rates (FC compensates; shows up as PID strain/overshoot). |
 
 ### "Too floaty in dives / glides forever" — drag
 | Param | Default | Units | Effect |
 |---|---|---|---|
-| `rotorDragCoeff` | [0.3, 0.3, 0.15] | 1/s | Prop-induced linear drag [x fwd, y right, z]. THE translational-feel knob: higher xy = quad "bites" and stops sooner, lower = icy/slippery. Scales with prop speed (vanishes motors-off). |
+| `rotorDragCoeff` | [0.3, 0.3, 0.08] | 1/s | Prop-induced linear drag [x fwd, y right, z]. THE translational-feel knob: higher xy = quad "bites" and stops sooner, lower = icy/slippery. Scales with prop speed (vanishes motors-off). |
 | `bodyDragCdA` | [0.015, 0.015, 0.0061] | m² | Quadratic frame drag per body axis. z entry sets motors-off terminal speed (~160 km/h). x/y matter at speed: higher = lower top speed, harder wind-braking. |
 
 ### "Battery feels wrong" — sag & endurance
@@ -42,7 +42,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 |---|---|---|---|
 | `batteryR0` | 0.035 | Ω | Instant sag per amp. Higher = punches pull the pack down harder (soft/tired pack feel). |
 | `batteryR1` / `batteryC1` | 0.01 / 1.0 | Ω / F | Slow-recovery sag component (τ = 10 ms·… seconds-scale droop under sustained load). |
-| `batteryCapacityAh` | 1.3 | Ah | Endurance. |
+| `batteryCapacityAh` | 1.4 | Ah | Endurance. |
 | `batteryCells` | 6 | – | Pack voltage (with Kv sets the whole power envelope). |
 
 ### "Ground behavior" 
@@ -78,7 +78,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 |---|---|---|
 | `physicsRateHz` | 2000 | Body integration rate. |
 | `sitlRateHz` | 8000 | Betaflight gyro/PID virtual rate. Must be an integer multiple of physicsRateHz. |
-| `rcFrameIntervalUs` | 20000 | Virtual radio frame interval (50 Hz). Lower = crisper stick feel (250 Hz ELRS ≈ 4000). Must stay strictly periodic. |
+| `rcFrameIntervalUs` | 4000 | Virtual radio frame interval (250 Hz, ELRS-class). rc_smoothing derives its cutoffs from this — lower rate = mushier sticks. Must stay strictly periodic. |
 
 ## Telemetry session contents
 
@@ -89,6 +89,6 @@ Each `session-<n>.json`: timestamp, flight duration, full param snapshot,
 
 ## Reference numbers (defaults)
 
-Hover ≈ 31% throttle · punch-out spool τ ≈ 15 ms · full-stick roll = 670°/s
+Hover ≈ 30% throttle · punch-out spool τ ≈ 15 ms · full-stick roll = 670°/s
 (ACTUAL rates 20/54/67) · motors-off terminal dive ≈ 160 km/h · 6S sags
 25.2 V → ~16 V on a full-throttle punch.

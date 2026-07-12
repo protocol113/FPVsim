@@ -37,7 +37,14 @@ export class SimRenderer {
 
   constructor(container: HTMLElement, settings: RenderSettings) {
     this.settings = settings;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    // desynchronized: Chrome's low-latency canvas path — skips 1-2 frames of
+    // compositor queueing. Ignored where unsupported.
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      // @ts-expect-error three passes unknown attributes through to getContext
+      desynchronized: true,
+    });
     this.renderer.setSize(innerWidth, innerHeight);
     this.applyResolutionScale();
     container.appendChild(this.renderer.domElement);

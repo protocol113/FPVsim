@@ -77,7 +77,7 @@ export interface PhysicsParams {
 export const defaultParams: PhysicsParams = {
   physicsRateHz: 2000,
   sitlRateHz: 8000,
-  rcFrameIntervalUs: 4000, // 250 Hz virtual link (ELRS-class stick feel)
+  rcFrameIntervalUs: 2000, // 500 Hz virtual link (ELRS F500-class stick feel)
 
   // Reference airframe (5" racer, NeuroBEM-derived; SPEC table)
   mass: 0.772,
@@ -95,7 +95,7 @@ export const defaultParams: PhysicsParams = {
 
   motorKvRpmPerVolt: 1900, // owner's motor spec
   motorResistance: 0.06,
-  rotorInertia: 3.2e-6, // 5" tri-blade class; keeps spool tau in the 15-50ms band with 1900KV
+  rotorInertia: 3.4e-6, // keeps spool tau ≥15ms with 1900KV + 500Hz link
   maxPhaseCurrent: 60,
 
   batteryCells: 6,
