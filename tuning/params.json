@@ -1,3 +1,8 @@
 {
-  "_comment": "Partial override of sim/src/physics/params.ts defaults. See tuning/README.md."
+  "_comment": "Justin's 310 g all-up race build; 2026-07-12 momentum/propwash pass. See tuning/README.md.",
+  "mass": 0.31,
+  "inertia": [0.001004, 0.000843, 0.001726],
+  "rotorDragCoeff": [0.6, 0.6, 0.08],
+  "propDragScaleMax": 3.5,
+  "propwashOnset": 0.9
 }

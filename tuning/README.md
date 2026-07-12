@@ -10,6 +10,12 @@ params in force), so the agent can verify effects objectively.
 `sim/src/physics/params.ts`. Only put keys you want to change. Invalid JSON is
 ignored (dev server logs a warning, sim keeps last good values).
 
+Current owner setup (2026-07-12): `params.json` models Justin's 310 g all-up
+race build. Its inertia is mass-scaled from the reference geometry, xy rotor
+drag is 0.6 1/s, prop-drag scaling caps at 3.5x hover RPM, and propwash onset
+is raised to 0.9 V_d/v_h. These are active tuning overrides, not generic
+defaults.
+
 Betaflight-side tuning (PIDs, rates, filters) is separate: paste CLI commands
 in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 
