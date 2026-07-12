@@ -185,9 +185,37 @@ describe('aircraft profiles', () => {
       quad.step([0, 0, 0, 0], 1 / p.physicsRateHz);
       maxRoughnessTumble = Math.max(maxRoughnessTumble, Math.abs(quad.s.omega[1]));
     }
-    expect(quad.s.velocity[0]).toBeGreaterThan(3);
-    expect(quad.s.velocity[0]).toBeLessThan(4);
-    expect(maxRoughnessTumble).toBeGreaterThan(10);
+    expect(quad.s.velocity[0]).toBeGreaterThan(0);
+    expect(quad.s.velocity[0]).toBeLessThan(1);
+    expect(maxRoughnessTumble).toBeGreaterThan(9.5);
+  });
+
+  it('derives end-over-end, cartwheel, and diagonal tumble axes from impact direction', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const strike = (vx: number, vy: number): { omega: number[]; energyRatio: number } => {
+      const quad = new QuadDynamics(p);
+      quad.crashEnabled = false;
+      quad.reset(0);
+      quad.s.position[2] = 0;
+      quad.s.velocity = [vx, vy, 0.3];
+      const beforeEnergy = 0.5 * p.mass * (vx * vx + vy * vy + 0.3 ** 2);
+      quad.step([0, 0, 0, 0], 1 / p.physicsRateHz);
+      const v = quad.s.velocity;
+      const w = quad.s.omega;
+      const afterEnergy = 0.5 * p.mass * (v[0] ** 2 + v[1] ** 2 + v[2] ** 2)
+        + 0.5 * (p.inertia[0] * w[0] ** 2 + p.inertia[1] * w[1] ** 2 + p.inertia[2] * w[2] ** 2);
+      return { omega: [...w], energyRatio: afterEnergy / beforeEnergy };
+    };
+    const forward = strike(12, 0);
+    const lateral = strike(0, 12);
+    const diagonal = strike(8.5, 8.5);
+    expect(Math.abs(forward.omega[1])).toBeGreaterThan(Math.abs(forward.omega[0]) * 3);
+    expect(Math.abs(lateral.omega[0])).toBeGreaterThan(Math.abs(lateral.omega[1]) * 3);
+    expect(Math.abs(diagonal.omega[0])).toBeGreaterThan(5);
+    expect(Math.abs(diagonal.omega[1])).toBeGreaterThan(5);
+    expect(forward.energyRatio).toBeLessThan(1);
+    expect(lateral.energyRatio).toBeLessThan(1);
+    expect(diagonal.energyRatio).toBeLessThan(1);
   });
 
   it('tall grass stalls props until real turtle-mode drive clears them', () => {

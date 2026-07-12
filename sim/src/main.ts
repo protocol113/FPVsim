@@ -163,6 +163,12 @@ function buildPanel(): void {
     <div id="cli-out"></div>
     <h3>blackbox</h3>
     <button id="p-bbl">Download latest .BFL</button>
+    <h3>impact playback</h3>
+    <div>
+      <button id="p-impact-forward">end-over-end</button>
+      <button id="p-impact-lateral">cartwheel</button>
+      <button id="p-impact-diagonal">diagonal</button>
+    </div>
     <h3>tuning bridge</h3>
     <div>edit <b>tuning/params.json</b> — applies live.<br>telemetry sessions →
     <b>tuning/telemetry/</b> on disarm.</div>
@@ -362,6 +368,12 @@ function buildPanel(): void {
   document.getElementById('p-bbl')!.addEventListener('click', () => {
     worker.postMessage({ type: 'download-blackbox' });
   });
+  for (const direction of ['forward', 'lateral', 'diagonal'] as const) {
+    document.getElementById(`p-impact-${direction}`)!.addEventListener('click', () => {
+      worker.postMessage({ type: 'impact-playback', direction });
+      setPanelOpen(false);
+    });
+  }
 
   document.getElementById('p-cli-send')!.addEventListener('click', () => {
     const text = (document.getElementById('p-cli') as HTMLTextAreaElement).value;

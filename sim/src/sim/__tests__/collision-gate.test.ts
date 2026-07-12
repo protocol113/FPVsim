@@ -223,7 +223,7 @@ describe('collision gate: course objects are solid', () => {
     const s = loop.quad.s;
     expect(cw.query(s.position, s.quat)).toBe(0); // no course contacts at origin
     expect(s.crashed).toBe(false);
-    expect(s.position[2]).toBeGreaterThanOrEqual(-0.06); // settled on z=0
+    expect(s.position[2]).toBeGreaterThanOrEqual(-0.1); // oriented support settled on z=0
     expect(s.position[2]).toBeLessThanOrEqual(0);
     expect(Math.abs(s.velocity[2])).toBeLessThan(0.1);
   }, 60_000);

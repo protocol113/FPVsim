@@ -85,9 +85,9 @@ export interface PhysicsParams {
   restitution: number;
   friction: number;
   propStrikeImpulse: number; // N·s per-contact impulse above which a motor is killed
+  propStrikeMinSpeed: number; // m/s normal speed floor for permanent motor kill
   groundArmCatchScale: number; // fraction of leading-edge ground impulse coupled into body rotation
   groundArmCatchGrip: number; // localized tangential snag fraction, independent of bulk sliding friction
-  groundSlideDecel: number; // continuous grounded tangential deceleration, m/s²
   groundCatchSpacing: number; // grounded travel between deterministic roughness snags, m
   groundCatchCooldown: number; // minimum time between roughness snags, s
   courseArmCatchScale: number; // fraction of off-center course impact coupled into body rotation
@@ -164,13 +164,13 @@ export const defaultParams: PhysicsParams = {
   restitution: 0.3,
   friction: 0.6,
   propStrikeImpulse: 0.5,
+  propStrikeMinSpeed: 1.0,
   groundArmCatchScale: 1.0,
   groundArmCatchGrip: 0.6,
-  groundSlideDecel: 3.0,
   groundCatchSpacing: 0.45,
   groundCatchCooldown: 0.12,
   courseArmCatchScale: 1.0,
-  recoverablePropStrikeScale: 0.28,
+  recoverablePropStrikeScale: 0.7,
 };
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */

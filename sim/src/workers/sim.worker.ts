@@ -513,6 +513,15 @@ self.onmessage = async (e: MessageEvent) => {
       type: 'status',
       text: msg.enabled ? 'crashing enabled' : 'debug bounce mode — motor kill disabled',
     });
+  } else if (msg?.type === 'impact-playback' && loop
+    && ['forward', 'lateral', 'diagonal'].includes(msg.direction)) {
+    const q = loop.quad.s;
+    loop.quad.reset(0.3);
+    const component = msg.direction === 'diagonal' ? 12 / Math.SQRT2 : 12;
+    q.velocity[0] = msg.direction === 'lateral' ? 0 : component;
+    q.velocity[1] = msg.direction === 'forward' ? 0 : component;
+    q.velocity[2] = 3;
+    post({ type: 'status', text: `impact playback: ${msg.direction}` });
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
     const output = runCliText(msg.text);
     post({ type: 'cli-output', output });

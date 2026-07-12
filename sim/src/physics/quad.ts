@@ -147,6 +147,13 @@ export class QuadDynamics {
   private tmp2 = v3();
   private groundContactBody = v3();
   private groundImpulseBody = v3();
+  private contactNormalBody = v3();
+  private contactVelocityBody = v3();
+  private contactTangentBody = v3();
+  private contactCrossBody = v3();
+  private contactImpulseWorld = v3();
+  private groundNormalWorld = v3(0, 0, -1);
+  private snagNormalWorld = v3();
   private motorArm: Vec3[] = [v3(), v3(), v3(), v3()];
   private motorWorld: Vec3[] = [v3(), v3(), v3(), v3()];
   private grassClearTime = new Float64Array(MOTOR_COUNT);
@@ -174,6 +181,73 @@ export class QuadDynamics {
     }
     const rpmLoss = Math.min(equivalentDeltaSpeed * p.recoverablePropStrikeScale, 0.9);
     this.s.motorOmega[nearest] *= 1 - rpmLoss;
+  }
+
+  /** Paper-equivalent classical reset (Gaucher & Zhang Eq. 2-3): contact
+   * velocity includes ω×r; normal/tangent impulses use directional effective
+   * mass; one impulse updates both linear and angular momentum. */
+  private applyContactImpulse(
+    contactBody: Vec3,
+    normalWorld: Vec3,
+    restitution: number,
+    friction: number,
+    strength = 1,
+    disturbProp = false,
+  ): number {
+    const p = this.p;
+    const s = this.s;
+    qRotateInv(this.contactNormalBody, s.quat, normalWorld);
+    qRotateInv(this.contactVelocityBody, s.quat, s.velocity);
+    vCross(this.contactCrossBody, s.omega, contactBody);
+    vAdd(this.contactVelocityBody, this.contactVelocityBody, this.contactCrossBody);
+    const vn = vDot(this.contactVelocityBody, this.contactNormalBody);
+    if (vn >= 0) return 0;
+
+    vCross(this.contactCrossBody, contactBody, this.contactNormalBody);
+    const normalInvMass = 1 / p.mass
+      + this.contactCrossBody[0] ** 2 / p.inertia[0]
+      + this.contactCrossBody[1] ** 2 / p.inertia[1]
+      + this.contactCrossBody[2] ** 2 / p.inertia[2];
+    const jn = -(1 + restitution) * vn / normalInvMass;
+
+    // Tangent direction opposes the pre-impact contact-point slip velocity.
+    this.contactTangentBody[0] = this.contactVelocityBody[0] - vn * this.contactNormalBody[0];
+    this.contactTangentBody[1] = this.contactVelocityBody[1] - vn * this.contactNormalBody[1];
+    this.contactTangentBody[2] = this.contactVelocityBody[2] - vn * this.contactNormalBody[2];
+    const vt = Math.hypot(
+      this.contactTangentBody[0],
+      this.contactTangentBody[1],
+      this.contactTangentBody[2],
+    );
+    let jt = 0;
+    if (vt > 1e-9 && friction > 0) {
+      vScale(this.contactTangentBody, this.contactTangentBody, -1 / vt);
+      vCross(this.contactCrossBody, contactBody, this.contactTangentBody);
+      const tangentInvMass = 1 / p.mass
+        + this.contactCrossBody[0] ** 2 / p.inertia[0]
+        + this.contactCrossBody[1] ** 2 / p.inertia[1]
+        + this.contactCrossBody[2] ** 2 / p.inertia[2];
+      jt = Math.min(vt / tangentInvMass, friction * jn);
+    }
+
+    this.groundImpulseBody[0] = strength * (
+      jn * this.contactNormalBody[0] + jt * this.contactTangentBody[0]
+    );
+    this.groundImpulseBody[1] = strength * (
+      jn * this.contactNormalBody[1] + jt * this.contactTangentBody[1]
+    );
+    this.groundImpulseBody[2] = strength * (
+      jn * this.contactNormalBody[2] + jt * this.contactTangentBody[2]
+    );
+
+    qRotate(this.contactImpulseWorld, s.quat, this.groundImpulseBody);
+    vAddScaled(s.velocity, s.velocity, this.contactImpulseWorld, 1 / p.mass);
+    vCross(this.contactCrossBody, contactBody, this.groundImpulseBody);
+    s.omega[0] += this.contactCrossBody[0] / p.inertia[0];
+    s.omega[1] += this.contactCrossBody[1] / p.inertia[1];
+    s.omega[2] += this.contactCrossBody[2] / p.inertia[2];
+    if (disturbProp) this.disturbNearestProp(contactBody, this.groundImpulseBody);
+    return strength * jn;
   }
 
   constructor(params: PhysicsParams) {
@@ -514,72 +588,62 @@ export class QuadDynamics {
     if (penetratingGround) {
       this.out.contact = true;
       s.position[2] = -groundSupport;
-      if (s.velocity[2] > 0) {
-        const vxBefore = s.velocity[0];
-        const vyBefore = s.velocity[1];
-        const vzBefore = s.velocity[2];
-        const horizontalSpeedBefore = Math.hypot(vxBefore, vyBefore);
-        if (!newGroundContact && horizontalSpeedBefore > 2) {
-          this.groundSkimTravel += horizontalSpeedBefore * dt;
-        }
-        const roughnessCatch = !newGroundContact
-          && this.groundCatchCooldownRemaining === 0
-          && this.groundSkimTravel >= p.groundCatchSpacing;
-        const catchEvent = newGroundContact || roughnessCatch;
-        if (catchEvent) {
-          this.groundSkimTravel = 0;
-          this.groundCatchCooldownRemaining = p.groundCatchCooldown;
-        }
-        const impulse = -(1 + p.restitution) * s.velocity[2] * p.mass;
-        s.velocity[2] = -p.restitution * s.velocity[2];
-        // Tangential friction and arm-snag torque are impact events, not
-        // continuous 8 kHz constraints. Applying them on every penetration
-        // tick compounds into artificial glue, especially while armed.
-        const fr = newGroundContact ? Math.max(0, 1 - p.friction) : 1;
-        s.velocity[0] *= fr;
-        s.velocity[1] *= fr;
-        if (!newGroundContact && horizontalSpeedBefore > 1e-6) {
-          const retained = Math.max(0, 1 - p.groundSlideDecel * dt / horizontalSpeedBefore);
-          s.velocity[0] *= retained;
-          s.velocity[1] *= retained;
-        }
-        // Couple the change in linear momentum at the leading lower edge into
-        // body rotation. This lets a front arm catch during a fast shallow
-        // touchdown and produces the recoverable nose-over seen on real race
-        // quads instead of applying every ground impulse through the CG.
-        vSet(this.tmp2, vxBefore, vyBefore, 0);
-        qRotateInv(this.tmp, s.quat, this.tmp2);
-        const horizontalBodySpeed = Math.hypot(this.tmp[0], this.tmp[1]);
-        if (catchEvent && horizontalBodySpeed > 0.5) {
-          this.groundContactBody[0] = gh[0] * this.tmp[0] / horizontalBodySpeed;
-          this.groundContactBody[1] = gh[1] * this.tmp[1] / horizontalBodySpeed;
-          this.groundContactBody[2] = gh[2];
-          vSet(
-            this.tmp2,
-            -vxBefore * Math.max(p.friction, p.groundArmCatchGrip) * p.mass,
-            -vyBefore * Math.max(p.friction, p.groundArmCatchGrip) * p.mass,
-            (s.velocity[2] - vzBefore) * p.mass,
-          );
-          qRotateInv(this.groundImpulseBody, s.quat, this.tmp2);
-          this.disturbNearestProp(this.groundContactBody, this.groundImpulseBody);
-          vCross(this.tmp, this.groundContactBody, this.groundImpulseBody);
-          for (let axis = 0; axis < 3; axis++) {
-            const delta = p.groundArmCatchScale * this.tmp[axis] / p.inertia[axis];
-            s.omega[axis] += Math.max(-15, Math.min(15, delta));
-          }
-        } else {
-          // A near-vertical landing has no leading arm; retain the old mild
-          // rotational damping for stable touchdowns.
-          vScale(s.omega, s.omega, 0.5);
-        }
-        if (this.crashEnabled && impulse > p.propStrikeImpulse) {
+      const destructiveGroundSpeed = newGroundContact ? Math.max(s.velocity[2], 0) : 0;
+      const destructiveGroundImpulse = newGroundContact
+        ? (1 + p.restitution) * destructiveGroundSpeed * p.mass
+        : 0;
+      const horizontalSpeed = Math.hypot(s.velocity[0], s.velocity[1]);
+      if (!newGroundContact && horizontalSpeed > 2) this.groundSkimTravel += horizontalSpeed * dt;
+      const roughnessCatch = !newGroundContact
+        && this.groundCatchCooldownRemaining === 0
+        && this.groundSkimTravel >= p.groundCatchSpacing;
+      const catchEvent = newGroundContact || roughnessCatch;
+      if (catchEvent) {
+        this.groundSkimTravel = 0;
+        this.groundCatchCooldownRemaining = p.groundCatchCooldown;
+      }
+
+      vSet(this.tmp2, s.velocity[0], s.velocity[1], 0);
+      qRotateInv(this.tmp, s.quat, this.tmp2);
+      const horizontalBodySpeed = Math.hypot(this.tmp[0], this.tmp[1]);
+      if (horizontalBodySpeed > 0.5) {
+        this.groundContactBody[0] = gh[0] * this.tmp[0] / horizontalBodySpeed;
+        this.groundContactBody[1] = gh[1] * this.tmp[1] / horizontalBodySpeed;
+      } else {
+        this.groundContactBody[0] = 0;
+        this.groundContactBody[1] = 0;
+      }
+      this.groundContactBody[2] = gh[2];
+
+      const impulse = this.applyContactImpulse(
+        this.groundContactBody,
+        this.groundNormalWorld,
+        p.restitution,
+        p.friction,
+      );
+      if (catchEvent && horizontalBodySpeed > 0.5) {
+        this.contactNormalBody[0] = -this.tmp[0] / horizontalBodySpeed;
+        this.contactNormalBody[1] = -this.tmp[1] / horizontalBodySpeed;
+        this.contactNormalBody[2] = 0;
+        qRotate(this.snagNormalWorld, s.quat, this.contactNormalBody);
+        this.applyContactImpulse(
+          this.groundContactBody,
+          this.snagNormalWorld,
+          0,
+          0,
+          p.groundArmCatchGrip * p.groundArmCatchScale,
+          true,
+        );
+      }
+      if (impulse > 0 && this.crashEnabled
+        && destructiveGroundSpeed > p.propStrikeMinSpeed
+        && destructiveGroundImpulse > p.propStrikeImpulse) {
           // prop strike: kill motors on hard impact, flag crash
           for (let i = 0; i < MOTOR_COUNT; i++) {
             s.motorAlive[i] = false;
             s.motorOmega[i] = 0;
           }
           s.crashed = true;
-        }
       }
     }
 
@@ -593,45 +657,24 @@ export class QuadDynamics {
         this.out.contact = true;
         const hit = cw.contacts[k];
         const nrm = hit.normal;
+        vSet(
+          this.tmp2,
+          hit.quadPoint[0] - s.position[0],
+          hit.quadPoint[1] - s.position[1],
+          hit.quadPoint[2] - s.position[2],
+        );
+        qRotateInv(this.groundContactBody, s.quat, this.tmp2);
         // push the quad out of penetration along the normal
         vAddScaled(s.position, s.position, nrm, hit.depth);
-        const vn = vDot(s.velocity, nrm);
-        if (vn < 0) {
-          const vxBefore = s.velocity[0];
-          const vyBefore = s.velocity[1];
-          const vzBefore = s.velocity[2];
-          // moving into the surface: restitution impulse along the normal
-          const impulse = -(1 + p.restitution) * vn * p.mass;
-          vAddScaled(s.velocity, s.velocity, nrm, -(1 + p.restitution) * vn);
-          // friction: scale the tangential velocity, keep the normal part
-          const fr = Math.max(0, 1 - p.friction);
-          const vnAfter = vDot(s.velocity, nrm);
-          s.velocity[0] = s.velocity[0] * fr + nrm[0] * vnAfter * (1 - fr);
-          s.velocity[1] = s.velocity[1] * fr + nrm[1] * vnAfter * (1 - fr);
-          s.velocity[2] = s.velocity[2] * fr + nrm[2] * vnAfter * (1 - fr);
-          // Apply the complete normal+friction momentum change at Rapier's
-          // actual quad-hull contact point. A one-arm clip therefore creates
-          // the appropriate roll/pitch/yaw spin instead of damping attitude.
-          vSet(
-            this.tmp2,
-            (s.velocity[0] - vxBefore) * p.mass,
-            (s.velocity[1] - vyBefore) * p.mass,
-            (s.velocity[2] - vzBefore) * p.mass,
-          );
-          qRotateInv(this.groundImpulseBody, s.quat, this.tmp2);
-          vSet(
-            this.tmp2,
-            hit.quadPoint[0] - s.position[0],
-            hit.quadPoint[1] - s.position[1],
-            hit.quadPoint[2] - s.position[2],
-          );
-          qRotateInv(this.groundContactBody, s.quat, this.tmp2);
-          this.disturbNearestProp(this.groundContactBody, this.groundImpulseBody);
-          vCross(this.tmp, this.groundContactBody, this.groundImpulseBody);
-          for (let axis = 0; axis < 3; axis++) {
-            const delta = p.courseArmCatchScale * this.tmp[axis] / p.inertia[axis];
-            s.omega[axis] += Math.max(-15, Math.min(15, delta));
-          }
+        const impulse = this.applyContactImpulse(
+          this.groundContactBody,
+          nrm,
+          p.restitution,
+          p.friction,
+          p.courseArmCatchScale,
+          true,
+        );
+        if (impulse > 0) {
           if (this.crashEnabled && impulse > p.propStrikeImpulse) {
             // prop strike: kill motors on hard impact, flag crash
             for (let i = 0; i < MOTOR_COUNT; i++) {
