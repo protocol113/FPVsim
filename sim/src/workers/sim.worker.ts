@@ -113,6 +113,15 @@ async function bootFC(): Promise<Betaflight> {
 
 function runCliText(text: string): string {
   if (!loop) return 'FC not ready';
+  if (text.trim() === 'rcprobe') {
+    const bf = loop.bf;
+    return JSON.stringify({
+      rcIn: [...bf.rc.slice(0, 5)],
+      rcCommand: [0, 1, 2, 3].map((i) => Math.round(bf.rcCommand(i))),
+      armed: bf.armed,
+      flags: bf.armingDisableFlags.toString(16),
+    });
+  }
   const bf = loop.bf;
   let out = bf.cliEnter();
   for (const rawLine of text.split('\n')) {
