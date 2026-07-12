@@ -44,6 +44,10 @@ interface BfModule {
   _bf_sensors_mask(): number;
   _bf_rc_data(i: number): number;
   _bf_rc_command(i: number): number;
+  _bf_set_motor_rpm(motor: number, rpm: number): void;
+  _bf_gyro_prefilter(axis: number): number;
+  _bf_motor_hz(motor: number): number;
+  _bf_gyro_postfilter(axis: number): number;
   HEAPU8: Uint8Array;
   HEAPU16: Uint16Array;
   HEAPF32: Float32Array;
@@ -145,6 +149,23 @@ export class Betaflight {
 
   taskRunCount(taskId: number): number {
     return this.mod._bf_task_runcount(taskId);
+  }
+
+  /** Inject synthetic eRPM telemetry (mechanical rpm) for one motor. */
+  setMotorRpm(motor: number, rpm: number): void {
+    this.mod._bf_set_motor_rpm(motor, rpm);
+  }
+
+  motorHz(motor: number): number {
+    return this.mod._bf_motor_hz(motor);
+  }
+
+  gyroPrefilter(axis: number): number {
+    return this.mod._bf_gyro_prefilter(axis);
+  }
+
+  gyroPostfilter(axis: number): number {
+    return this.mod._bf_gyro_postfilter(axis);
   }
 
   readEeprom(): Uint8Array {

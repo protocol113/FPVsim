@@ -52,6 +52,12 @@ export interface PhysicsParams {
   groundEffectMaxRatio: number; // clamp on thrust multiplier
   groundEffectEnabled: boolean;
 
+  // gyro vibration synthesis (evaluated analytically at the SITL tick rate)
+  vibAmp1DegS: number; // 1st harmonic amplitude per motor at reference RPM, deg/s
+  vibHarm2Scale: number; // 2nd harmonic relative amplitude
+  vibHarm3Scale: number; // 3rd harmonic relative amplitude
+  vibNoiseDegS: number; // white noise floor RMS, deg/s
+
   // environment
   gravity: number; // m/s²
   airDensity: number; // kg/m³
@@ -105,6 +111,11 @@ export const defaultParams: PhysicsParams = {
 
   groundEffectMaxRatio: 1.25,
   groundEffectEnabled: true,
+
+  vibAmp1DegS: 5,
+  vibHarm2Scale: 0.5,
+  vibHarm3Scale: 0.25,
+  vibNoiseDegS: 0.3,
 
   gravity: 9.80665,
   airDensity: 1.225,

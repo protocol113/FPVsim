@@ -15,6 +15,20 @@ import { Betaflight, StateIndex } from '../fc/betaflight';
 import { QuadDynamics } from '../physics/quad';
 import { PhysicsParams } from '../physics/params';
 
+/** Deterministic PRNG (mulberry32) so vibration noise doesn't break replay. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const DEG2RAD = Math.PI / 180;
+
 export class SimLoop {
   readonly bf: Betaflight;
   readonly quad: QuadDynamics;
@@ -26,6 +40,27 @@ export class SimLoop {
   private sitlTicksPerPhysicsStep: number;
   private sitlDtUs: number;
   private physicsDtS: number;
+  /** Per-motor mechanical phase accumulators for vibration synthesis, rad. */
+  private vibPhase = new Float64Array(4);
+  private vibRand = mulberry32(0xf19e5);
+  /** Reference Ω for amplitude scaling (≈ full-throttle prop speed). */
+  private omegaRef = 3000;
+  /** Motor spin-plane phase offsets decorrelate the four sources. */
+  private static readonly MOTOR_PHASE = [0, 1.1, 2.7, 4.2];
+  /**
+   * Per-motor per-axis vibration coupling (roll, pitch, yaw). Signs/gains
+   * differ per arm as they do through a real frame — without this, four
+   * motors at identical hover RPM cancel coherently and no peak survives.
+   */
+  private static readonly MOTOR_AXIS_GAIN: ReadonlyArray<readonly number[]> = [
+    [1.0, 0.8, 0.5], // REAR_R
+    [-0.9, 0.85, -0.45], // FRONT_R
+    [0.95, -0.75, -0.55], // REAR_L
+    [-1.05, -0.9, 0.6], // FRONT_L
+  ];
+
+  /** Called after every SITL tick (8 kHz) — spectrum tests, blackbox taps. */
+  onSitlTick: (() => void) | null = null;
 
   constructor(bf: Betaflight, params: PhysicsParams) {
     this.bf = bf;
@@ -34,6 +69,7 @@ export class SimLoop {
     this.sitlDtUs = Math.round(1e6 / params.sitlRateHz);
     this.physicsDtS = 1 / params.physicsRateHz;
     this.sitlTicksPerPhysicsStep = Math.round(params.sitlRateHz / params.physicsRateHz);
+    this.applyParams(params);
   }
 
   applyParams(params: PhysicsParams): void {
@@ -42,6 +78,8 @@ export class SimLoop {
     this.sitlDtUs = Math.round(1e6 / params.sitlRateHz);
     this.physicsDtS = 1 / params.physicsRateHz;
     this.sitlTicksPerPhysicsStep = Math.round(params.sitlRateHz / params.physicsRateHz);
+    const hoverOmega = Math.sqrt((params.mass * params.gravity) / 4 / params.cT);
+    this.omegaRef = hoverOmega * 2.2; // ≈ full-send prop speed
   }
 
   /** Write current quad state into the FC state buffer (held between physics steps). */
@@ -65,13 +103,55 @@ export class SimLoop {
   /** Advance the closed loop by one physics step (all SITL ticks included). */
   stepPhysics(): void {
     this.pushStateToFC();
+    const p = this.params;
+    const st = this.bf.state;
+    const q = this.quad.s;
+    const tickDtS = this.sitlDtUs / 1e6;
+    const amp1 = p.vibAmp1DegS * DEG2RAD;
+    const noiseAmp = p.vibNoiseDegS * DEG2RAD * 1.732; // uniform → RMS match
+
     for (let t = 0; t < this.sitlTicksPerPhysicsStep; t++) {
+      // Gyro vibration synthesized analytically at the SITL tick rate — never
+      // sample-and-held from the physics rate (Nyquist rule, SPEC.md). Motor
+      // fundamentals live at 300-700 Hz; harmonic 3 reaches ~2 kHz, far above
+      // the 1 kHz physics Nyquist but well under the 4 kHz gyro Nyquist.
+      let vibRoll = 0;
+      let vibPitch = 0;
+      let vibYaw = 0;
+      for (let m = 0; m < 4; m++) {
+        const omega = q.motorOmega[m];
+        this.vibPhase[m] += omega * tickDtS;
+        const scale = (omega / this.omegaRef) * (omega / this.omegaRef);
+        const base = this.vibPhase[m] + SimLoop.MOTOR_PHASE[m];
+        const src =
+          amp1 *
+          scale *
+          (Math.sin(base) +
+            p.vibHarm2Scale * Math.sin(2 * base) +
+            p.vibHarm3Scale * Math.sin(3 * base));
+        const g = SimLoop.MOTOR_AXIS_GAIN[m];
+        vibRoll += src * g[0];
+        vibPitch += src * g[1];
+        vibYaw += src * g[2];
+        // fold phase to keep precision over long sessions
+        if (this.vibPhase[m] > 1e6) this.vibPhase[m] -= 1e6 - (1e6 % (2 * Math.PI));
+      }
+      st[StateIndex.GYRO_ROLL] = q.omega[0] + vibRoll + (this.vibRand() * 2 - 1) * noiseAmp;
+      st[StateIndex.GYRO_PITCH] = q.omega[1] + vibPitch + (this.vibRand() * 2 - 1) * noiseAmp;
+      st[StateIndex.GYRO_YAW] = q.omega[2] + vibYaw + (this.vibRand() * 2 - 1) * noiseAmp;
+
+      // synthetic eRPM at the gyro tick rate (matches bidir DShot cadence)
+      for (let m = 0; m < 4; m++) {
+        this.bf.setMotorRpm(m, (q.motorOmega[m] * 60) / (2 * Math.PI));
+      }
+
       if (this.virtualUs >= this.nextRcFrameUs) {
         this.bf.rcFrame();
         this.nextRcFrameUs += this.params.rcFrameIntervalUs;
       }
       this.bf.step(this.sitlDtUs);
       this.virtualUs += this.sitlDtUs;
+      this.onSitlTick?.();
     }
     this.quad.step(this.bf.motors, this.physicsDtS);
   }

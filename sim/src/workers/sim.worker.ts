@@ -14,7 +14,7 @@ import { defaultParams, mergeParams, PhysicsParams } from '../physics/params';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
-const EEPROM_KEY = 'eeprom';
+const EEPROM_KEY = 'eeprom-v2'; // bump when applyDefaultSimConfig changes
 
 let ctrl: Int32Array;
 let rcReader: SeqlockReader;
@@ -74,6 +74,7 @@ function applyDefaultSimConfig(bf: Betaflight): void {
     bf.cliCommand(`set ${ax}_srate = 67`); // 670 deg/s max
   }
   bf.cliCommand('set motor_poles = 14');
+  bf.cliCommand('set dshot_bidir = ON'); // enables synthetic eRPM -> RPM filter
   bf.cliCommand('set small_angle = 180'); // allow arming at any attitude
   bf.cliCommand('save', 500);
 }

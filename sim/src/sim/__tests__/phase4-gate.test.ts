@@ -1,0 +1,211 @@
+/**
+ * Phase 4 gate (ROADMAP.md): spectrum test.
+ *  - pre-filter gyro FFT shows motor peaks tracking RPM (proves the analytic
+ *    vibration synthesis reaches the FC at the gyro-callback rate)
+ *  - post-filter shows them notched (proves the filter chain — including the
+ *    RPM filter driven by synthetic eRPM — does real work)
+ *  - disabling the RPM filter in the CLI visibly changes the post-filter
+ *    spectrum at the motor fundamental
+ */
+import { describe, it, expect, beforeAll } from 'vitest';
+import { Betaflight } from '../../fc/betaflight';
+import { SimLoop } from '../loop';
+import { defaultParams } from '../../physics/params';
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore - no types for the emscripten module
+import createBetaflightModule from '../../../public/bf/bf_sitl.mjs';
+
+const FFT_N = 4096;
+const SAMPLE_HZ = 8000;
+
+/** Radix-2 in-place FFT, returns magnitude spectrum of a Hann-windowed input. */
+function magnitudeSpectrum(samples: Float64Array): Float64Array {
+  const n = samples.length;
+  const re = new Float64Array(n);
+  const im = new Float64Array(n);
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += samples[i];
+  mean /= n;
+  for (let i = 0; i < n; i++) {
+    const w = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (n - 1)));
+    re[i] = (samples[i] - mean) * w;
+  }
+  // bit reversal
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      const tr = re[i];
+      re[i] = re[j];
+      re[j] = tr;
+      const ti = im[i];
+      im[i] = im[j];
+      im[j] = ti;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (-2 * Math.PI) / len;
+    const wr = Math.cos(ang);
+    const wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cwr = 1;
+      let cwi = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const ur = re[i + k];
+        const ui = im[i + k];
+        const vr = re[i + k + len / 2] * cwr - im[i + k + len / 2] * cwi;
+        const vi = re[i + k + len / 2] * cwi + im[i + k + len / 2] * cwr;
+        re[i + k] = ur + vr;
+        im[i + k] = ui + vi;
+        re[i + k + len / 2] = ur - vr;
+        im[i + k + len / 2] = ui - vi;
+        const nwr = cwr * wr - cwi * wi;
+        cwi = cwr * wi + cwi * wr;
+        cwr = nwr;
+      }
+    }
+  }
+  const mag = new Float64Array(n / 2);
+  for (let i = 0; i < n / 2; i++) mag[i] = Math.hypot(re[i], im[i]) / n;
+  return mag;
+}
+
+const binHz = SAMPLE_HZ / FFT_N;
+const binOf = (hz: number) => Math.round(hz / binHz);
+/** Peak magnitude within ±3 bins of a frequency. */
+function peakNear(mag: Float64Array, hz: number): number {
+  const c = binOf(hz);
+  let m = 0;
+  for (let i = Math.max(1, c - 3); i <= Math.min(mag.length - 1, c + 3); i++) {
+    m = Math.max(m, mag[i]);
+  }
+  return m;
+}
+/** Median magnitude in a band, excluding ±4 bins around `excludeHz`. */
+function noiseFloor(mag: Float64Array, fromHz: number, toHz: number, excludeHz: number): number {
+  const vals: number[] = [];
+  const ex = binOf(excludeHz);
+  for (let i = binOf(fromHz); i <= binOf(toHz); i++) {
+    if (Math.abs(i - ex) > 4 && i > 0 && i < mag.length) vals.push(mag[i]);
+  }
+  vals.sort((a, b) => a - b);
+  return vals[Math.floor(vals.length / 2)] ?? 0;
+}
+
+let loop: SimLoop;
+
+async function makeLoop(extraCli: string[] = []): Promise<SimLoop> {
+  const bf = await Betaflight.create(createBetaflightModule, {
+    onPrint: () => {},
+    onPrintErr: () => {},
+  });
+  bf.state.fill(0);
+  bf.state[5] = -9.81;
+  bf.state[6] = 1;
+  bf.state[10] = 101325;
+  bf.rc.fill(1000);
+  bf.rc[0] = bf.rc[1] = bf.rc[3] = 1500;
+  bf.rcFrame();
+  bf.run(4000);
+  bf.cliEnter();
+  bf.cliCommand('aux 0 0 0 1700 2100 0 0');
+  bf.cliCommand('set motor_poles = 14');
+  bf.cliCommand('set dshot_bidir = ON');
+  for (const c of extraCli) bf.cliCommand(c);
+  bf.cliCommand('save', 500);
+  const l = new SimLoop(bf, defaultParams);
+  return l;
+}
+
+/** Arm at altitude and hold a steady mid throttle for stable motor RPM. */
+function armAndHover(l: SimLoop): void {
+  l.setRC(1500, 1500, 1000, 1500, 1000);
+  l.quad.reset(0);
+  l.run(6000);
+  l.setRC(1500, 1500, 1000, 1500, 1800);
+  l.run(300);
+  if (!l.bf.armed) {
+    throw new Error(`arm failed: 0x${l.bf.armingDisableFlags.toString(16)}`);
+  }
+  l.quad.s.position[2] = -30;
+  l.setRC(1500, 1500, 1320, 1500, 1800);
+  l.run(2500); // settle rpm + filters
+}
+
+/** Collect pre/post-filter roll-gyro samples at the SITL tick rate. */
+function collectSpectra(l: SimLoop): { pre: Float64Array; post: Float64Array; f0: number } {
+  const pre = new Float64Array(FFT_N);
+  const post = new Float64Array(FFT_N);
+  let idx = 0;
+  l.onSitlTick = () => {
+    if (idx < FFT_N) {
+      pre[idx] = l.bf.gyroPrefilter(0);
+      post[idx] = l.bf.gyroPostfilter(0);
+      idx++;
+    }
+  };
+  while (idx < FFT_N) l.stepPhysics();
+  l.onSitlTick = null;
+  const rpmMean =
+    ([0, 1, 2, 3].reduce((a, m) => a + l.quad.s.motorOmega[m], 0) / 4 / (2 * Math.PI)) * 60;
+  return { pre: magnitudeSpectrum(pre), post: magnitudeSpectrum(post), f0: rpmMean / 60 };
+}
+
+beforeAll(async () => {
+  loop = await makeLoop();
+}, 120_000);
+
+describe('Phase 4 gate: filters do real work', () => {
+  let preAtF0 = 0;
+  let postAtF0 = 0;
+  let f0 = 0;
+
+  it('pre-filter gyro spectrum shows the motor fundamental tracking RPM', () => {
+    armAndHover(loop);
+    const s = collectSpectra(loop);
+    f0 = s.f0;
+    preAtF0 = peakNear(s.pre, f0);
+    postAtF0 = peakNear(s.post, f0);
+    const floor = noiseFloor(s.pre, f0 - 60, f0 + 60, f0);
+    // eslint-disable-next-line no-console
+    console.log(
+      `f0=${f0.toFixed(0)} Hz, pre peak ${preAtF0.toFixed(4)}, floor ${floor.toFixed(5)}, post peak ${postAtF0.toFixed(5)}`,
+    );
+    // the RPM filter must be tracking the injected eRPM
+    // eslint-disable-next-line no-console
+    console.log('rpm filter sees:', [0,1,2,3].map((m) => loop.bf.motorHz(m).toFixed(0)).join(','), 'Hz');
+    expect(Math.abs(loop.bf.motorHz(0) - f0)).toBeLessThan(f0 * 0.1);
+    expect(f0).toBeGreaterThan(150); // sane motor fundamental
+    expect(f0).toBeLessThan(500);
+    expect(preAtF0).toBeGreaterThan(floor * 8); // clear peak above local floor
+  }, 120_000);
+
+  it('post-filter spectrum has the motor peak strongly attenuated', () => {
+    expect(postAtF0).toBeLessThan(preAtF0 / 8);
+  });
+
+  it('harmonic 2 also visible pre-filter and attenuated post-filter', () => {
+    const s = collectSpectra(loop);
+    const pre2 = peakNear(s.pre, 2 * s.f0);
+    const post2 = peakNear(s.post, 2 * s.f0);
+    // eslint-disable-next-line no-console
+    console.log(`2f0=${(2 * s.f0).toFixed(0)} Hz, pre ${pre2.toFixed(4)}, post ${post2.toFixed(5)}`);
+    expect(pre2).toBeGreaterThan(0.0005);
+    expect(post2).toBeLessThan(pre2 / 4);
+  }, 120_000);
+
+  it('disabling the RPM filter in the CLI visibly changes the post-filter spectrum', async () => {
+    const l2 = await makeLoop(['set rpm_filter_harmonics = 0']);
+    armAndHover(l2);
+    const s2 = collectSpectra(l2);
+    const post2AtF0 = peakNear(s2.post, s2.f0);
+    // eslint-disable-next-line no-console
+    console.log(
+      `RPM filter ON: post@f0 ${postAtF0.toFixed(5)} | OFF: post@f0 ${post2AtF0.toFixed(5)}`,
+    );
+    // without the RPM notches the fundamental leaks through measurably more
+    expect(post2AtF0).toBeGreaterThan(postAtF0 * 2);
+  }, 120_000);
+});
