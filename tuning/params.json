@@ -2,7 +2,8 @@
   "_comment": "Justin's 310 g all-up race build; 2026-07-12 momentum/propwash pass. See tuning/README.md.",
   "mass": 0.31,
   "inertia": [0.001004, 0.000843, 0.001726],
-  "rotorDragCoeff": [0.6, 0.6, 0.08],
+  "rotorDragCoeff": [0.72, 0.72, 0.08],
   "propDragScaleMax": 3.5,
-  "propwashOnset": 0.9
+  "propwashOnset": 0.9,
+  "rateDamping": [0.00015, 0.00015, 0.0001]
 }
