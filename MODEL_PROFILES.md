@@ -109,6 +109,11 @@ and more energy carried through the course—not a uniformly slowed 5-inch.
 | Lighting | Required along front/back or top/bottom of every arm |
 | Weight | Event minimum TBD/on-site in supplied rules |
 
+Owner-supplied ready-to-race AUW for the simulation baseline is **1.94 kg**.
+This supersedes the initial 2.50 kg engineering estimate. Until measured inertia
+is available, the provisional geometry tensor is mass-scaled by 1.94/2.50 to
+`[0.029488, 0.024832, 0.05044]` kg·m².
+
 The primary simulation profile should use the current 700 KV stock build. The
 legacy 900 KV equivalence is a verification case, not another menu item.
 

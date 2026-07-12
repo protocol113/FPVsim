@@ -165,10 +165,11 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
   'aer-elite-11': profile(
     'aer-elite-11',
     'AER Aero Elite 11”',
-    '2.50 kg baseline · APC 11×4.5 · dual 6S · 10.4K limit',
+    '1.94 kg AUW · APC 11×4.5 · dual 6S · 10.4K limit',
     {
-      mass: 2.5,
-      inertia: [0.038, 0.032, 0.065],
+      mass: 1.94,
+      // Same provisional geometry tensor, scaled by corrected AUW 1.94/2.50.
+      inertia: [0.029488, 0.024832, 0.05044],
       armLength: 0.255,
       cT: 2.08e-5,
       cQ: 5.2e-7,
