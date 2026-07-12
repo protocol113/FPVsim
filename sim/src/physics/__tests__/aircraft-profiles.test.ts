@@ -170,6 +170,26 @@ describe('aircraft profiles', () => {
     expect(quad.s.velocity[0]).toBeGreaterThan(8);
   });
 
+  it('slows a grounded skate continuously and forces a geometry-derived roughness catch', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const quad = new QuadDynamics(p);
+    quad.reset(0);
+    quad.s.velocity = [10, 0, 0.1];
+    quad.s.position[2] = 0;
+    quad.step([0, 0, 0, 0], 1 / p.physicsRateHz); // initial impact episode
+    let maxRoughnessTumble = 0;
+    for (let i = 0; i < p.physicsRateHz * 0.15; i++) {
+      quad.s.position[2] = 0;
+      quad.s.velocity[2] = 0.01;
+      quad.s.omega.fill(0);
+      quad.step([0, 0, 0, 0], 1 / p.physicsRateHz);
+      maxRoughnessTumble = Math.max(maxRoughnessTumble, Math.abs(quad.s.omega[1]));
+    }
+    expect(quad.s.velocity[0]).toBeGreaterThan(7);
+    expect(quad.s.velocity[0]).toBeLessThan(8.2);
+    expect(maxRoughnessTumble).toBeGreaterThan(10);
+  });
+
   it('tall grass stalls props until real turtle-mode drive clears them', () => {
     const p = AIRCRAFT_PROFILES['justin-5'].params;
     const quad = new QuadDynamics(p);

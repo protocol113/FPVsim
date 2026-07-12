@@ -152,6 +152,8 @@ export class QuadDynamics {
   private grassClearTime = new Float64Array(MOTOR_COUNT);
   private grassCleared = [false, false, false, false];
   private groundContactActive = false;
+  private groundSkimTravel = 0;
+  private groundCatchCooldownRemaining = 0;
 
   /** A glancing arm/prop contact sheds RPM from the nearest rotor without
    * permanently killing it. Normal motor torque then governs recovery. */
@@ -233,6 +235,8 @@ export class QuadDynamics {
     this.grassCleared.fill(false);
     this.s.crashed = false;
     this.groundContactActive = false;
+    this.groundSkimTravel = 0;
+    this.groundCatchCooldownRemaining = 0;
     this.s.batterySoC = 1.0;
     this.s.batteryVrc = 0;
     this.s.batteryCurrent = 0;
@@ -259,6 +263,7 @@ export class QuadDynamics {
   step(motorCmd: ArrayLike<number>, dt: number, crashFlipActive = false): void {
     const p = this.p;
     const s = this.s;
+    this.groundCatchCooldownRemaining = Math.max(0, this.groundCatchCooldownRemaining - dt);
 
     // ---- battery terminal voltage from last step's current (1-step lag) ----
     const vOC = this.openCircuitVoltage();
@@ -505,6 +510,7 @@ export class QuadDynamics {
     const penetratingGround = s.position[2] > -groundSupport;
     const newGroundContact = penetratingGround && !this.groundContactActive;
     this.groundContactActive = penetratingGround;
+    if (!penetratingGround) this.groundSkimTravel = 0;
     if (penetratingGround) {
       this.out.contact = true;
       s.position[2] = -groundSupport;
@@ -512,6 +518,18 @@ export class QuadDynamics {
         const vxBefore = s.velocity[0];
         const vyBefore = s.velocity[1];
         const vzBefore = s.velocity[2];
+        const horizontalSpeedBefore = Math.hypot(vxBefore, vyBefore);
+        if (!newGroundContact && horizontalSpeedBefore > 2) {
+          this.groundSkimTravel += horizontalSpeedBefore * dt;
+        }
+        const roughnessCatch = !newGroundContact
+          && this.groundCatchCooldownRemaining === 0
+          && this.groundSkimTravel >= p.groundCatchSpacing;
+        const catchEvent = newGroundContact || roughnessCatch;
+        if (catchEvent) {
+          this.groundSkimTravel = 0;
+          this.groundCatchCooldownRemaining = p.groundCatchCooldown;
+        }
         const impulse = -(1 + p.restitution) * s.velocity[2] * p.mass;
         s.velocity[2] = -p.restitution * s.velocity[2];
         // Tangential friction and arm-snag torque are impact events, not
@@ -520,6 +538,11 @@ export class QuadDynamics {
         const fr = newGroundContact ? Math.max(0, 1 - p.friction) : 1;
         s.velocity[0] *= fr;
         s.velocity[1] *= fr;
+        if (!newGroundContact && horizontalSpeedBefore > 1e-6) {
+          const retained = Math.max(0, 1 - p.groundSlideDecel * dt / horizontalSpeedBefore);
+          s.velocity[0] *= retained;
+          s.velocity[1] *= retained;
+        }
         // Couple the change in linear momentum at the leading lower edge into
         // body rotation. This lets a front arm catch during a fast shallow
         // touchdown and produces the recoverable nose-over seen on real race
@@ -527,7 +550,7 @@ export class QuadDynamics {
         vSet(this.tmp2, vxBefore, vyBefore, 0);
         qRotateInv(this.tmp, s.quat, this.tmp2);
         const horizontalBodySpeed = Math.hypot(this.tmp[0], this.tmp[1]);
-        if (newGroundContact && horizontalBodySpeed > 0.5) {
+        if (catchEvent && horizontalBodySpeed > 0.5) {
           this.groundContactBody[0] = gh[0] * this.tmp[0] / horizontalBodySpeed;
           this.groundContactBody[1] = gh[1] * this.tmp[1] / horizontalBodySpeed;
           this.groundContactBody[2] = gh[2];

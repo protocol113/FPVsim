@@ -82,10 +82,13 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 |---|---|---|---|
 | `groundEffectMaxRatio` | 1.25 | – | Thrust bonus ceiling near ground. Higher = more cushion/wobble on low hovers. `groundEffectEnabled` to kill it. |
 | `restitution` | 0.3 | – | Crash bounciness. |
-| `friction` | 0.08 | – | Fraction of tangential speed removed once per distinct impact/contact episode—not per 8 kHz penetration tick. Higher feels sticky; the low race-surface default lets repeated skips carry momentum while localized arm-catch torque still creates tumbles. |
+| `friction` | 0.18 | – | Fraction of tangential speed removed once per distinct impact/contact episode—not per 8 kHz penetration tick. Sets the initial touchdown bite; continuous skating is handled separately. |
 | `propStrikeImpulse` | 0.5 | N·s | Impact impulse that counts as a crash (kills motors until R). Higher = more forgiving landings. |
 | `groundArmCatchScale` | 1.0 | – | How strongly a fast shallow ground hit couples the leading arm's impulse into a tumble. Higher = more nose-over rotation and a harder Betaflight recovery; zero returns to center-of-mass sliding. Normal-impact crash threshold remains separate. |
 | `groundArmCatchGrip` | 0.35 | – | Localized tangential snag at the leading arm/prop, independent of low bulk surface friction. Higher creates more tumble and temporary prop RPM loss without making the whole quad stop sliding forward. |
+| `groundSlideDecel` | 3.0 | m/s² | Continuous Coulomb-style deceleration while grounded. Higher stops skating sooner without frame-rate/physics-rate compounding. |
+| `groundCatchSpacing` | 0.45 | m | Grounded travel before deterministic roughness snags the leading arm/prop again. Lower = more frequent end-over-end/cartwheel events. |
+| `groundCatchCooldown` | 0.12 | s | Minimum time between roughness snags. Prevents an 8 kHz contact manifold from replaying the tumble impulse continuously. |
 | `courseArmCatchScale` | 1.0 | – | How strongly an off-center gate/flag clip becomes roll, pitch, or yaw spin using Rapier's actual hull contact point. Higher = more violent single-arm spins. Hard-impact motor kill remains governed separately by `propStrikeImpulse`. |
 | `recoverablePropStrikeScale` | 0.28 | per (m/s) | Temporary RPM loss on the prop nearest a recoverable arm/prop impact. Higher makes armed recovery less perfect and more asymmetric; the motor spins back up through its real torque/inertia model. This does not permanently kill the motor. |
 
