@@ -141,7 +141,7 @@ export const AER_DERIVED_INERTIA = deriveAerInertia();
 /** Pilot feel correction over the component estimate. The unpublished mass
  * distribution of LEDs, arm bumpers, wiring, hardware, and dual-pack mounting
  * is farther from the CG than the conservative central-residual model. */
-export const AER_INERTIA_FEEL_SCALE = 1.20;
+export const AER_INERTIA_FEEL_SCALE = 1.40;
 export const AER_TUNED_INERTIA: [number, number, number] = AER_DERIVED_INERTIA.map(
   (value) => value * AER_INERTIA_FEEL_SCALE,
 ) as [number, number, number];

@@ -24,7 +24,7 @@ baselines until measured build inertia and thrust-stand data are available.
 The AER profile keeps its published official FC tune fixed as the reference;
 its provisional aerodynamic `rateDamping` is intentionally light so the
 physics model does not duplicate Betaflight's D-term damping.
-Its component-derived body inertia carries a 1.20 pilot-feel scale for the
+Its component-derived body inertia carries a 1.40 pilot-feel scale for the
 unpublished outboard distribution of LEDs, bumpers, wiring, hardware, and pack
 mounting. This makes turn entry and arrest less unnaturally snappy without
 altering the official FC tune or translational drag.

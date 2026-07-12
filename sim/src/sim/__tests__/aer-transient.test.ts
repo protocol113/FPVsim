@@ -10,7 +10,7 @@ import createBetaflightModule from '../../../public/bf/bf_sitl.mjs';
 
 interface SnapMetric { rotorInertia: number; peakAfter: number; lateRms: number; zeroCrossings: number }
 
-async function runSnap(rotorInertia: number): Promise<SnapMetric> {
+async function runSnap(rotorInertia: number, stickDeflection = 500): Promise<SnapMetric> {
   const bf = await Betaflight.create(createBetaflightModule, { onPrint: () => {}, onPrintErr: () => {} });
   bf.state.fill(0);
   bf.state[StateIndex.ACC_Z] = -9.81;
@@ -42,7 +42,7 @@ async function runSnap(rotorInertia: number): Promise<SnapMetric> {
   loop.run(800); // settle at the FC's RPM-limited full throttle
 
   for (let snap = 0; snap < 8; snap++) {
-    loop.setRC(snap % 2 === 0 ? 2000 : 1000, 1500, 2000, 1500, 1800);
+    loop.setRC(1500 + (snap % 2 === 0 ? stickDeflection : -stickDeflection), 1500, 2000, 1500, 1800);
     loop.run(70);
   }
   loop.setRC(1500, 1500, 2000, 1500, 1800);
@@ -67,6 +67,15 @@ describe('AER full-throttle snap transient', () => {
     // Powered-disk drag adds a small, non-oscillatory release transient while
     // the strict late-RMS gate below continues to catch the original fault.
     expect(result.peakAfter).toBeLessThan(4.1);
+    expect(result.lateRms).toBeLessThan(0.02);
+  }, 120_000);
+
+  it('characterizes quarter-stick roll reversals at full throttle', async () => {
+    const result = await runSnap(AIRCRAFT_PROFILES['aer-elite-11'].params.rotorInertia, 125);
+    // eslint-disable-next-line no-console
+    console.log('AER quarter-stick snap metric', result);
+    expect(result.peakAfter).toBeGreaterThan(0.05);
+    expect(result.peakAfter).toBeLessThan(2.0);
     expect(result.lateRms).toBeLessThan(0.02);
   }, 120_000);
 });
