@@ -132,6 +132,7 @@ function buildPanel(): void {
       (p) => `<option value="${p.id}" ${p.id === activeAircraftId ? 'selected' : ''}>${p.label}</option>`,
     ).join('')}</select></label>
     <div id="p-aircraft-description" style="color:#6b7f90"></div>
+    <div id="p-aircraft-active" style="color:#8fbf8f">waiting for worker confirmation…</div>
     <h3>gamepad</h3>
     <label>device <select id="p-gp-select"><option value="auto">auto</option></select></label>
     <div id="p-gp-live">none detected — focus this tab and move a stick / press a button</div>
@@ -185,10 +186,14 @@ function buildPanel(): void {
   aircraftSelect.addEventListener('change', () => {
     if (!isAircraftProfileId(aircraftSelect.value)) return;
     activeAircraftId = aircraftSelect.value;
+    const requestedAircraftId = activeAircraftId;
     localStorage.setItem(AIRCRAFT_KEY, activeAircraftId);
-    input.armed = false;
+    input.forceDisarmUntilSwitchOff();
     showAircraftDescription();
-    worker.postMessage({ type: 'aircraft-profile', id: activeAircraftId, applyFc: true });
+    // Give the 500 Hz RC path time to deliver AUX1 low before entering CLI.
+    setTimeout(() => {
+      worker.postMessage({ type: 'aircraft-profile', id: requestedAircraftId, applyFc: true });
+    }, 100);
   });
 
   // gamepad device selection + calibration
@@ -375,6 +380,8 @@ worker.onmessage = (e) => {
   } else if (msg?.type === 'params-applied') {
     toast(`params applied: ${msg.changed.join(', ') || '(defaults)'}`);
   } else if (msg?.type === 'aircraft-profile-applied') {
+    const active = document.getElementById('p-aircraft-active');
+    if (active) active.textContent = `active physics: ${msg.label} · ${Number(msg.mass).toFixed(2)} kg`;
     toast(
       msg.rebooting
         ? `${msg.label} loaded — ${msg.tuneSource} FC tune, rebooting (~6s)`
@@ -382,6 +389,19 @@ worker.onmessage = (e) => {
       5000,
     );
   } else if (msg?.type === 'aircraft-profile-error') {
+    if (isAircraftProfileId(msg.activeId)) {
+      activeAircraftId = msg.activeId;
+      localStorage.setItem(AIRCRAFT_KEY, activeAircraftId);
+      const select = document.getElementById('p-aircraft') as HTMLSelectElement | null;
+      if (select) select.value = activeAircraftId;
+      const description = document.getElementById('p-aircraft-description');
+      const profile = AIRCRAFT_PROFILE_LIST.find((candidate) => candidate.id === activeAircraftId)!;
+      if (description) {
+        description.textContent = `${profile.description}${profile.confidence === 'tuned' ? '' : ' · baseline estimate'}`;
+      }
+      const active = document.getElementById('p-aircraft-active');
+      if (active) active.textContent = `active physics: ${msg.activeLabel} · ${Number(msg.mass).toFixed(2)} kg`;
+    }
     toast(`aircraft tune failed: ${msg.error}`, 7000);
   } else if (msg?.type === 'cli-output') {
     const out = document.getElementById('cli-out');

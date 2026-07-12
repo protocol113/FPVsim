@@ -188,7 +188,17 @@ function runCliText(text: string): string {
   return out;
 }
 
-const tuneKey = (id: AircraftProfileId): string => `fc-tune-v1:${id}`;
+// v2 adds the current dynamic-notch/simplified-D field names. Old snapshots
+// can contain missing keys that serialize as `set name = undefined`.
+const tuneKey = (id: AircraftProfileId): string => `fc-tune-v2:${id}`;
+
+function isCompleteTuneSnapshot(value: unknown): value is FcTuneSnapshot {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as FcTuneSnapshot;
+  return FC_TUNE_SETTING_NAMES.every(
+    (name) => candidate[name] !== undefined && candidate[name] !== null && candidate[name] !== '',
+  );
+}
 
 function captureFcTune(): FcTuneSnapshot {
   if (!loop) return {};
@@ -447,7 +457,7 @@ self.onmessage = async (e: MessageEvent) => {
         const previousTune = captureFcTune();
         await idbSetValue(tuneKey(previousProfileId), previousTune);
         let nextTune = await idbGetValue<FcTuneSnapshot>(tuneKey(nextProfileId));
-        if (!nextTune) {
+        if (!isCompleteTuneSnapshot(nextTune)) {
           const officialSeed = AIRCRAFT_PROFILES[nextProfileId].fcTuneSeed;
           nextTune = officialSeed ? { ...officialSeed } : { ...previousTune };
           tuneSource = officialSeed ? 'official' : 'inherited';
@@ -458,7 +468,13 @@ self.onmessage = async (e: MessageEvent) => {
         applyAircraftFcConfig(nextProfileId, nextTune!);
       }
     } catch (err) {
-      post({ type: 'aircraft-profile-error', error: String(err) });
+      post({
+        type: 'aircraft-profile-error',
+        error: String(err),
+        activeId: activeProfileId,
+        activeLabel: AIRCRAFT_PROFILES[activeProfileId].label,
+        mass: params.mass,
+      });
       return;
     }
     activeProfileId = nextProfileId;
@@ -468,6 +484,7 @@ self.onmessage = async (e: MessageEvent) => {
       type: 'aircraft-profile-applied',
       id: activeProfileId,
       label: AIRCRAFT_PROFILES[activeProfileId].label,
+      mass: pendingParams.mass,
       rebooting: msg.applyFc === true,
       tuneSource,
     });

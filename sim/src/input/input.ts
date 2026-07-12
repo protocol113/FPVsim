@@ -143,6 +143,7 @@ export class InputManager {
   private keys = new Set<string>();
   private kbThrottle = 0; // 0..1, sticky
   private prevArmPressed = false;
+  private armInhibitUntilOff = false;
   private prevResetActive = false;
   private announcedIds = new Set<string>();
 
@@ -210,6 +211,21 @@ export class InputManager {
     }
   }
 
+  /** Aircraft/FC changes must not immediately re-arm from a held switch. */
+  forceDisarmUntilSwitchOff(): void {
+    this.armInhibitUntilOff = true;
+    this.setArm(false);
+  }
+
+  private followArmSwitch(on: boolean): void {
+    if (this.armInhibitUntilOff) {
+      if (!on) this.armInhibitUntilOff = false;
+      this.setArm(false);
+      return;
+    }
+    this.setArm(on);
+  }
+
   // ---- per-frame update ----
 
   /** Poll inputs and publish RC channels. Call once per rAF. */
@@ -272,17 +288,22 @@ export class InputManager {
       if (prof.arm?.type === 'button') {
         const pressed = pad.buttons[prof.arm.button] ?? false;
         if (prof.arm.behavior === 'toggle') {
-          if (pressed && !this.prevArmPressed) this.toggleArm();
+          if (this.armInhibitUntilOff) {
+            if (!pressed) this.armInhibitUntilOff = false;
+            this.setArm(false);
+          } else if (pressed && !this.prevArmPressed) {
+            this.toggleArm();
+          }
         } else {
           // A calibrated radio switch must follow its physical state. Treating
           // it as a momentary toggle can leave AUX1 opposite to the switch.
-          this.setArm(pressed);
+          this.followArmSwitch(pressed);
         }
         this.prevArmPressed = pressed;
       } else if (prof.arm?.type === 'axis') {
         const v = pad.axes[prof.arm.axis] ?? prof.arm.offRaw;
         // follow the switch: armed when raw is closer to the ON endpoint
-        this.setArm(Math.abs(v - prof.arm.onRaw) < Math.abs(v - prof.arm.offRaw));
+        this.followArmSwitch(Math.abs(v - prof.arm.onRaw) < Math.abs(v - prof.arm.offRaw));
       }
 
       // reset switch/button: fire on the OFF -> ON edge
