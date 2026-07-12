@@ -123,6 +123,10 @@ export class SimRenderer {
       depthBuffer: true,
       stencilBuffer: false,
     });
+    // Rendering through an offscreen target bypasses the default framebuffer's
+    // antialiasing. WebGL2 multisample resolve restores geometric edge quality
+    // before the nonlinear lens warp samples the image.
+    this.postTarget.samples = 4;
     this.postMaterial = new THREE.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
@@ -161,10 +165,20 @@ export class SimRenderer {
           vec2 lensUv=vec2(.5+.5*pin.x/(uTanHalfFov*uAspect),.5+.5*pin.y/uTanHalfFov);
           vec2 uv=mix(vUv,lensUv,uStrength);
           float cd=min(seg(vUv,vec2(.76,.19),vec2(.70,.44)),min(seg(vUv,vec2(.70,.44),vec2(.64,.72)),seg(vUv,vec2(.70,.44),vec2(.89,.53))));
-          float edge=1.-smoothstep(.002,.018,cd);float shard=(1.-smoothstep(.0,.20,length(vUv-vec2(.71,.45))))*uCrack;
-          vec2 refr=vec2(sin(vUv.y*31.+vUv.x*9.),cos(vUv.x*27.-vUv.y*8.))*uTexel*(2.+8.*shard);uv+=refr*shard;
+          float edge=1.-smoothstep(.002,.018,cd);
+          vec2 center=vec2(.71,.45),cp=vUv-center;float radius=length(cp);
+          float glass=(1.-smoothstep(.16,.255,radius))*uCrack;
+          // Broken lens facets redirect rays in piecewise-constant directions;
+          // unlike the old tiny sinusoidal line offset, scenery visibly jumps
+          // and magnifies across each shard boundary.
+          float sector=floor((atan(cp.y,cp.x)+3.14159265)/1.04719755);
+          float facetAngle=sector*1.04719755+0.41;
+          vec2 facetDir=vec2(cos(facetAngle),sin(facetAngle));
+          float facetMag=(5.+7.*mod(sector,2.))*uCrack;
+          uv=center+(uv-center)*(1.-.032*glass);
+          uv+=facetDir*uTexel*facetMag*glass;
           uv=clamp(uv,uTexel,vec2(1.)-uTexel);
-          if(edge*uCrack>.01){float ca=(1.5+4.*uCrack)*uTexel.x;vec3 c;c.r=sceneSample(uv+vec2(ca,0.)).r;c.g=sceneSample(uv).g;c.b=sceneSample(uv-vec2(ca,0.)).b;gl_FragColor=vec4(c,1.);}
+          if((edge+glass)*uCrack>.01){vec2 ca=facetDir*uTexel*(1.5+5.*uCrack);vec3 c;c.r=sceneSample(uv+ca).r;c.g=sceneSample(uv).g;c.b=sceneSample(uv-ca).b;gl_FragColor=vec4(c,1.);}
           else gl_FragColor=vec4(sceneSample(uv),1.);
         }`,
     });
