@@ -224,6 +224,9 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
     'AER Aero Elite 11”',
     '1.94 kg AUW · APC 11×4.5 · dual 6S · 10.4K limit',
     {
+      // Big-prop motor/thrust and rigid-body dynamics advance on every FC
+      // gyro/PID tick; no 2 kHz body-rate hold/prediction on the AER model.
+      physicsRateHz: 8000,
       mass: 1.94,
       inertia: AER_DERIVED_INERTIA,
       armLength: 0.255,

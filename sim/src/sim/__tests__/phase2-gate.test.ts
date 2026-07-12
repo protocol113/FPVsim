@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { Betaflight } from '../../fc/betaflight';
-import { SimLoop } from '../loop';
+import { predictBodyRate, SimLoop } from '../loop';
 import { defaultParams } from '../../physics/params';
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -13,6 +13,14 @@ import { defaultParams } from '../../physics/params';
 import createBetaflightModule from '../../../public/bf/bf_sitl.mjs';
 
 let loop: SimLoop;
+
+it('predicts physical gyro rate at 8 kHz sub-tick timestamps', () => {
+  const rate = 2;
+  const accel = 400;
+  expect([0, 1, 2, 3].map((tick) => predictBodyRate(rate, accel, tick / 8000))).toEqual([
+    2, 2.05, 2.1, 2.15,
+  ]);
+});
 
 async function makeConfiguredFC(): Promise<Betaflight> {
   const bf = await Betaflight.create(createBetaflightModule, {

@@ -27,6 +27,9 @@ physics model does not duplicate Betaflight's D-term damping.
 Its inertia is component-derived from the measured 1.94 kg AUW, published
 129 g motors and 17 g props, two central 254 g packs, distributed arms, and
 the exact remaining central mass—not a uniformly scaled generic quad tensor.
+The AER model also runs motor, thrust, gyro coupling, and rigid-body physics at
+8 kHz, one physics integration per Betaflight gyro/PID tick. Other profiles can
+retain 2 kHz physics with sub-tick body-rate prediction.
 
 Betaflight-side tuning (PIDs, rates, filters) is separate: paste CLI commands
 in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
