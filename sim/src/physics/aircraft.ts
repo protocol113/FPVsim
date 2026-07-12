@@ -240,7 +240,10 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       motorKvRpmPerVolt: 700,
       motorRpmLimit: 10400,
       motorResistance: 0.035,
-      rotorInertia: 1.8e-4,
+      // Published 17 g APC prop at 139.7 mm radius: blade-distribution
+      // estimate plus motor bell. The old 1.8e-4 added enough actuator phase
+      // lag to destabilize the official tune under full-throttle roll snaps.
+      rotorInertia: 1.1e-4,
       maxPhaseCurrent: 100,
       batteryCapacityAh: 2.96,
       batteryR0: 0.012,

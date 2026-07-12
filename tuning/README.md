@@ -39,7 +39,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 ### "Punch-out feels mushy / too violent" — motor response
 | Param | Default | Units | Effect |
 |---|---|---|---|
-| `rotorInertia` | 3.2e-6 | kg·m² | Higher = slower spool both ways = mushier punch AND softer braking. Spool τ ≈ 15 ms at default; real 5" feel lives ~15–30 ms. |
+| `rotorInertia` | 3.4e-6 | kg·m² | Higher = slower spool both ways and more control-loop phase lag. AER uses a component-derived 1.1e-4; 1.8e-4 caused a reproducible full-throttle snap oscillation with its official tune. |
 | `maxPhaseCurrent` | 60 | A | Caps accel/brake torque. Lower = weaker punch, gentler throttle. |
 | `motorKvRpmPerVolt` | 1900 | rpm/V | Higher = more top-end RPM, more violent everything. |
 | `motorRpmLimit` | 0 | rpm | Betaflight average-RPM target stored with the aircraft profile. It configures the real FC limiter; physics does not clamp individual motors. Pro Spec uses 13,000 and AER uses 10,400. |

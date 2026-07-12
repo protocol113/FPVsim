@@ -129,6 +129,12 @@ The arm/central split and 255 mm radius remain engineering estimates until an
 AER CAD export or physical component weigh/bifilar-pendulum measurement is
 available; they are explicit in `AER_MASS_MODEL` rather than hidden constants.
 
+The rotating prop+bell inertia is modeled separately at `1.1e-4 kg·m²`, based
+on the published 17 g APC prop and 139.7 mm radius plus bell allowance. The
+earlier `1.8e-4` estimate introduced enough motor/thrust phase lag to make the
+real official tune oscillate after alternating full-throttle roll snaps; the
+deterministic AER transient gate now prevents that regression.
+
 Ground/camera geometry uses the same component approximation: AER's X-layout
 arm/bumpers and central underside give a `[0.180,0.180,0.065]` m oriented
 support footprint, placing the level CG 65 mm above ground. The central FPV pod
