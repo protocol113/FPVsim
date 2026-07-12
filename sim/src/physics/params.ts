@@ -102,6 +102,7 @@ export interface PhysicsParams {
   propDamageVibrationGain: number; // extra RPM-tracked gyro vibration at full bend
   propCrumpleThreshold: number; // equivalent contact delta-v for blade crumpling, m/s
   propBladeBreakThreshold: number; // equivalent contact delta-v for snapping a blade, m/s
+  propImbalanceForceScale: number; // transmitted rotating imbalance force scale
 }
 
 export const defaultParams: PhysicsParams = {
@@ -191,6 +192,7 @@ export const defaultParams: PhysicsParams = {
   propDamageVibrationGain: 5,
   propCrumpleThreshold: 4.5,
   propBladeBreakThreshold: 7.5,
+  propImbalanceForceScale: 0.003,
 };
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */

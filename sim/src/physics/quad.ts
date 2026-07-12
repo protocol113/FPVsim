@@ -143,6 +143,7 @@ export class QuadDynamics {
   propwashLevel = 0;
 
   private fWorldPropwashZ = 0;
+  private propDamageForceBody = v3();
 
   /** Course-object collision world (Rapier). Optional: null = ground only. */
   private collisionWorld: CollisionWorld | null = null;
@@ -415,6 +416,7 @@ export class QuadDynamics {
     let tauX = 0;
     let tauY = 0;
     let tauZ = 0;
+    vZero(this.propDamageForceBody);
 
     // ground effect multiplier (single knob applied to all rotors)
     let geMult = 1.0;
@@ -479,6 +481,7 @@ export class QuadDynamics {
       const bendMagnitude = Math.abs(bend);
       const missingFraction = s.propBladesMissing[i] / p.propBladeCount;
       const crumple = s.propCrumple[i];
+      const damageSeverity = bendMagnitude + s.propBladesMissing[i] * 1.8 + crumple * 1.15;
       const downwardBend = Math.max(-bend, 0);
       const armStrike = Math.max(
         (downwardBend - p.propArmStrikeBend) / Math.max(p.propBindBend - p.propArmStrikeBend, 1e-6),
@@ -509,6 +512,28 @@ export class QuadDynamics {
       s.motorOmega[i] = newOmega;
       this.propAzimuth[i] += newOmega * dt * MOTOR_SPIN[i];
       if (Math.abs(this.propAzimuth[i]) > 1e6) this.propAzimuth[i] %= 2 * Math.PI;
+      const arm = this.motorArm[i];
+
+      // A damaged rotating mass physically shakes the frame; this cannot be
+      // removed by gyro filtering. Use rotor inertia/radius as an equivalent
+      // mass-radius term, then apply a small transmission factor representing
+      // blade flex, motor bearings, and frame compliance. Force rotates at
+      // mechanical RPM and grows with omega².
+      if (damageSeverity > 0) {
+        const imbalanceForce = p.propImbalanceForceScale
+          * (p.rotorInertia / Math.max(p.propRadius, 1e-4))
+          * omega * omega * damageSeverity;
+        const fx = imbalanceForce * Math.cos(this.propAzimuth[i]);
+        const fy = imbalanceForce * Math.sin(this.propAzimuth[i]);
+        this.propDamageForceBody[0] += fx;
+        this.propDamageForceBody[1] += fy;
+        // In-plane force at the motor arm creates a real yaw shake. A smaller
+        // out-of-plane rocking couple represents a warped blade disk.
+        tauZ += arm[0] * fy - arm[1] * fx;
+        const rocking = imbalanceForce * p.propRadius * 0.12;
+        tauX += rocking * Math.sin(this.propAzimuth[i] + 0.4);
+        tauY += rocking * Math.cos(this.propAzimuth[i] - 0.3);
+      }
 
       // electrical power draw (only positive draw counted into the pack;
       // regen braking exists but the pack sees ~none of it net of losses)
@@ -519,7 +544,6 @@ export class QuadDynamics {
       // τx = ry·Fz = -arm_y·thrust  (left motors arm_y<0: boost → +roll ✓)
       // τy = -rx·Fz = +arm_x·thrust (rear motors arm_x<0: boost → nose-down ✓)
       thrustTotalBody += thrust;
-      const arm = this.motorArm[i];
       tauX += -arm[1] * thrust;
       tauY += arm[0] * thrust;
       // reaction torque: prop spinning +z (CW from top) torques the frame -z
@@ -595,6 +619,11 @@ export class QuadDynamics {
     // thrust along -z_body in world (with propwash thrust fluctuation)
     vSet(this.tmp, 0, 0, -thrustTotalBody + this.fWorldPropwashZ);
     qRotate(this.tmp2, s.quat, this.tmp);
+    vAdd(this.fWorld, this.fWorld, this.tmp2);
+
+    // Rotating lateral imbalance is a physical frame force, separate from
+    // synthetic gyro sensor vibration and therefore visible in the pose.
+    qRotate(this.tmp2, s.quat, this.propDamageForceBody);
     vAdd(this.fWorld, this.fWorld, this.tmp2);
 
     // rotor drag: mass-normalized diag D applied to body velocity, scaled by

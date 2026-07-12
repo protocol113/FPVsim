@@ -286,6 +286,23 @@ describe('aircraft profiles', () => {
     expect([...quad.s.propCrumple]).toEqual([0, 0, 0, 0]);
   });
 
+  it('severe prop damage physically shakes the rigid body after gyro filtering', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const quad = new QuadDynamics(p);
+    quad.reset(100);
+    quad.s.propBladesMissing[0] = 1;
+    let peakRate = 0;
+    let peakLateralSpeed = 0;
+    for (let i = 0; i < p.physicsRateHz * 0.05; i++) {
+      quad.s.motorOmega.fill(1800);
+      quad.step([0, 0, 0, 0], 1 / p.physicsRateHz);
+      peakRate = Math.max(peakRate, Math.hypot(...quad.s.omega));
+      peakLateralSpeed = Math.max(peakLateralSpeed, Math.hypot(quad.s.velocity[0], quad.s.velocity[1]));
+    }
+    expect(peakRate).toBeGreaterThan(0.02);
+    expect(peakLateralSpeed).toBeGreaterThan(0.002);
+  });
+
   it('tall grass stalls props until real turtle-mode drive clears them', () => {
     const p = AIRCRAFT_PROFILES['justin-5'].params;
     const quad = new QuadDynamics(p);
