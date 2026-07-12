@@ -141,7 +141,7 @@ export const AER_DERIVED_INERTIA = deriveAerInertia();
 /** Pilot feel correction over the component estimate. The unpublished mass
  * distribution of LEDs, arm bumpers, wiring, hardware, and dual-pack mounting
  * is farther from the CG than the conservative central-residual model. */
-export const AER_INERTIA_FEEL_SCALE = 1.40;
+export const AER_INERTIA_FEEL_SCALE = 1.55;
 export const AER_TUNED_INERTIA: [number, number, number] = AER_DERIVED_INERTIA.map(
   (value) => value * AER_INERTIA_FEEL_SCALE,
 ) as [number, number, number];
@@ -244,7 +244,7 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       cameraOffsetBody: [0.055, 0, -0.055],
       cT: 2.08e-5,
       cQ: 5.2e-7,
-      cV: 6.6e-4,
+      cV: 6.85e-4,
       propRadius: 0.1397,
       motorKvRpmPerVolt: 700,
       motorRpmLimit: 10400,
@@ -258,7 +258,7 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       batteryR0: 0.012,
       batteryR1: 0.004,
       batteryC1: 2.0,
-      rotorDragCoeff: [0.42, 0.42, 0.07],
+      rotorDragCoeff: [0.28, 0.28, 0.07],
       propDragScaleMax: 2.0,
       poweredDiskDragCdA: 0,
       bodyDragCdA: [0.06, 0.06, 0.022],

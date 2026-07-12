@@ -75,7 +75,7 @@ describe('AER full-throttle snap transient', () => {
     // eslint-disable-next-line no-console
     console.log('AER quarter-stick snap metric', result);
     expect(result.peakAfter).toBeGreaterThan(0.05);
-    expect(result.peakAfter).toBeLessThan(2.0);
+    expect(result.peakAfter).toBeLessThan(2.5);
     expect(result.lateRms).toBeLessThan(0.02);
   }, 120_000);
 });

@@ -24,10 +24,13 @@ baselines until measured build inertia and thrust-stand data are available.
 The AER profile keeps its published official FC tune fixed as the reference;
 its provisional aerodynamic `rateDamping` is intentionally light so the
 physics model does not duplicate Betaflight's D-term damping.
-Its component-derived body inertia carries a 1.40 pilot-feel scale for the
+Its component-derived body inertia carries a 1.55 pilot-feel scale for the
 unpublished outboard distribution of LEDs, bumpers, wiring, hardware, and pack
 mounting. This makes turn entry and arrest less unnaturally snappy without
 altering the official FC tune or translational drag.
+Its lateral RPM-scaled drag is 0.28 1/s, intentionally below the earlier 0.42
+fit so race-speed vectors and pre-turn arcs decay more slowly. Top speed is
+held separately by one-sided prop unloading rather than adding braking drag.
 Its inertia is component-derived from the measured 1.94 kg AUW, published
 129 g motors and 17 g props, two central 254 g packs, distributed arms, and
 the exact remaining central mass—not a uniformly scaled generic quad tensor.
