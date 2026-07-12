@@ -53,10 +53,24 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `friction` | 0.6 | – | Horizontal velocity kept on touchdown. |
 | `propStrikeImpulse` | 0.5 | N·s | Impact impulse that counts as a crash (kills motors until R). Higher = more forgiving landings. |
 
-### "Forward flight pitch behavior" (Phase 5 — coefficients currently 0)
+### "Propwash too violent / too tame" — VRS disturbance
 | Param | Default | Units | Effect |
 |---|---|---|---|
-| `aeroMomentCoeff` | [0,0,0] | N·m/(m/s) | Lumped velocity-dependent moments [roll←sideslip, pitch←fwd speed, yaw←sideslip]. `[1]` positive = nose-up with speed (the classic forward-flight pitch-up). |
+| `propwashOnset` | 0.7 | – | Descent ratio V_d/v_h where shake begins. Lower = propwash appears in gentler descents. |
+| `propwashGain` | 0.15 | – | Max disturbance as a fraction of hover thrust. THE violence knob. |
+| `propwashBandLowHz` / `propwashBandHighHz` | 5 / 30 | Hz | Character of the shake: narrow low band = slow wallow, wider/higher = angrier buzz. |
+
+### "Feels too clean / too noisy" — gyro vibration (feeds the real filters)
+| Param | Default | Units | Effect |
+|---|---|---|---|
+| `vibAmp1DegS` | 5 | deg/s | Motor 1st-harmonic vibration at full-send RPM. What the dyn notch + RPM filter chew on. |
+| `vibHarm2Scale` / `vibHarm3Scale` | 0.5 / 0.25 | – | Relative 2nd/3rd harmonic content. |
+| `vibNoiseDegS` | 0.3 | deg/s | White noise floor RMS. |
+
+### "Forward flight pitch behavior"
+| Param | Default | Units | Effect |
+|---|---|---|---|
+| `aeroMomentCoeff` | [0, 0.002, 0] | N·m/(m/s) | Lumped velocity-dependent moments [roll←sideslip, pitch←fwd speed, yaw←sideslip]. `[1]` positive = nose-up with speed (the classic forward-flight pitch-up); 0.002 ≈ 13% of hover authority at 30 m/s. |
 | `rateDamping` | [0,0,0] | N·m/(rad/s) | Raw aerodynamic damping on body rates. Small values calm oscillation without touching PIDs. |
 
 ### Loop rates (don't touch casually)

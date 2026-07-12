@@ -56,6 +56,7 @@ interface BfModule {
     readFile(path: string): Uint8Array;
     writeFile(path: string, data: Uint8Array): void;
     analyzePath(path: string): { exists: boolean };
+    readdir(path: string): string[];
   };
 }
 
@@ -170,6 +171,16 @@ export class Betaflight {
 
   readEeprom(): Uint8Array {
     return this.mod.FS.readFile('/eeprom.bin');
+  }
+
+  /** Newest virtual blackbox log (LOGnnnnn.BFL on MEMFS), if any. */
+  readLatestBlackbox(): { name: string; data: Uint8Array } | null {
+    const logs = this.mod.FS.readdir('/')
+      .filter((f) => /^LOG\d{5}\.BFL$/.test(f))
+      .sort();
+    if (!logs.length) return null;
+    const name = logs[logs.length - 1];
+    return { name, data: this.mod.FS.readFile('/' + name) };
   }
 
   // ---- serial / CLI ----

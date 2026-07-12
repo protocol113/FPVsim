@@ -52,6 +52,12 @@ export interface PhysicsParams {
   groundEffectMaxRatio: number; // clamp on thrust multiplier
   groundEffectEnabled: boolean;
 
+  // propwash / VRS (SPEC: one threshold, one gain, one bandwidth)
+  propwashOnset: number; // V_d/v_h ratio where disturbance starts
+  propwashGain: number; // max disturbance as fraction of hover thrust
+  propwashBandLowHz: number; // bandpass low edge
+  propwashBandHighHz: number; // bandpass high edge
+
   // gyro vibration synthesis (evaluated analytically at the SITL tick rate)
   vibAmp1DegS: number; // 1st harmonic amplitude per motor at reference RPM, deg/s
   vibHarm2Scale: number; // 2nd harmonic relative amplitude
@@ -106,11 +112,18 @@ export const defaultParams: PhysicsParams = {
   // 150-180 km/h band — spec instructs "tune so terminal lands there".
   bodyDragCdA: [0.015, 0.015, 0.0061],
 
-  aeroMomentCoeff: [0, 0, 0], // Phase 5: forward-flight pitch-up
+  // small nose-up trim with forward speed (classic forward-flight pitch-up);
+  // 0.002 N·m/(m/s) ≈ 13%% of hover control authority at 30 m/s
+  aeroMomentCoeff: [0, 0.002, 0],
   rateDamping: [0, 0, 0],
 
   groundEffectMaxRatio: 1.25,
   groundEffectEnabled: true,
+
+  propwashOnset: 0.7,
+  propwashGain: 0.15,
+  propwashBandLowHz: 5,
+  propwashBandHighHz: 30,
 
   vibAmp1DegS: 5,
   vibHarm2Scale: 0.5,

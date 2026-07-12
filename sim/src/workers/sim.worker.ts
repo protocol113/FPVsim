@@ -14,7 +14,7 @@ import { defaultParams, mergeParams, PhysicsParams } from '../physics/params';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
-const EEPROM_KEY = 'eeprom-v2'; // bump when applyDefaultSimConfig changes
+const EEPROM_KEY = 'eeprom-v3'; // bump when applyDefaultSimConfig changes
 
 let ctrl: Int32Array;
 let rcReader: SeqlockReader;
@@ -75,6 +75,7 @@ function applyDefaultSimConfig(bf: Betaflight): void {
   }
   bf.cliCommand('set motor_poles = 14');
   bf.cliCommand('set dshot_bidir = ON'); // enables synthetic eRPM -> RPM filter
+  bf.cliCommand('set blackbox_device = VIRTUAL'); // in-memory logs, downloadable
   bf.cliCommand('set small_angle = 180'); // allow arming at any attitude
   bf.cliCommand('save', 500);
 }
@@ -324,6 +325,13 @@ self.onmessage = async (e: MessageEvent) => {
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
     const output = runCliText(msg.text);
     post({ type: 'cli-output', output });
+  } else if (msg?.type === 'download-blackbox') {
+    const log = loop?.bf.readLatestBlackbox() ?? null;
+    if (log) {
+      post({ type: 'blackbox', name: log.name, data: log.data.buffer });
+    } else {
+      post({ type: 'status', text: 'no blackbox log yet (arm + fly first)' });
+    }
   } else if (msg?.type === 'request-telemetry-session') {
     post({ type: 'telemetry-session', summary: sessionSummary() });
   } else if (msg?.type === 'stop') {

@@ -1,0 +1,89 @@
+# FPVsim — real Betaflight in the browser
+
+A web-based FPV drone simulator that runs **actual Betaflight firmware**
+(SITL compiled to WebAssembly, pinned at `2025.12.5`) against a
+first-principles quadrotor physics model, in lockstep, in a Web Worker —
+acro only, judged by feel.
+
+No reimplemented PID controller anywhere: the rate loop, filters (including
+the RPM filter fed by synthetic bidirectional-DShot eRPM), rc smoothing,
+feedforward, mixer, and CLI are the firmware's own code.
+
+## Run it
+
+```sh
+cd sim
+npm install
+npm run dev          # http://localhost:5173  (Chrome recommended)
+```
+
+- **Enter** — arm/disarm (throttle must be low to arm, like a real quad)
+- **W/S** — throttle up/down · **arrows** — roll/pitch · **A/D** — yaw
+- **Gamepad** — plug in and wiggle sticks; mapping/calibration in the panel
+- **R** — reset after a crash
+- **`** (backtick) — debug panel: view settings, gamepad mapping,
+  **Betaflight CLI paste box** (paste your own diff, `save` persists),
+  blackbox `.BFL` download
+
+Your FC config persists in the browser (IndexedDB). First boot applies a sane
+default: ARM on AUX1, ACTUAL rates 20/54/67, `dshot_bidir = ON`,
+`blackbox_device = VIRTUAL`.
+
+### Tuning by feel (the agent bridge)
+
+With the dev server running, edit **`tuning/params.json`** — changes apply
+to the running sim in under a second, mid-flight, with an on-screen toast.
+Every disarm writes a flight summary to **`tuning/telemetry/`**.
+**`tuning/README.md`** maps feel language ("punch feels mushy") to specific
+parameters. This is the intended tuning workflow: fly, describe, let the
+tuning agent edit, fly again.
+
+### Static build
+
+```sh
+cd sim && npm run build   # dist/ is a servable static site
+npm run preview           # serves dist/ with the required COOP/COEP headers
+```
+
+Any static host works **if** it sends `Cross-Origin-Opener-Policy:
+same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
+(SharedArrayBuffer requirement). The tuning bridge and telemetry are
+dev-server features and are inert in static builds.
+
+## Tests
+
+```sh
+cd sim && npm test
+```
+
+18 automated gate tests: SITL arming/RC/latency/perf, closed-loop hover
+(28–35% throttle), punch-out (spool τ 15–50 ms, battery sag, back-EMF
+bounds), rate accuracy (±5%), free-fall terminal speed, determinism,
+gyro-spectrum pre/post filter with RPM-filter A/B, propwash drop test,
+CLI-diff-changes-flight.
+
+## Architecture (short version)
+
+- `sim/` — TypeScript app (MIT-able, no Betaflight code): physics
+  (2 kHz semi-implicit Euler, torque-balance motors, 1-RC battery),
+  render (Three.js FPV), input, SAB seqlock protocol, sim worker.
+- `betaflight-sitl-wasm/` — **GPLv3** — Emscripten build of Betaflight SITL
+  with a ~120-line upstream patch (lockstep scheduler, PG registry for
+  wasm-ld, synthetic eRPM injection point) + an overlay platform layer
+  (virtual clock, ring-buffer serial, host-mediated reboot). Builds in
+  `~/.fpvsim-work` (this project path contains a space, which GNU make
+  cannot cope with); artifacts are published to `sim/public/bf/`.
+- The firmware runs 8 kHz gyro/PID with gyro vibration synthesized
+  analytically per tick (motor harmonics + noise) so the dynamic notch and
+  RPM filter operate on realistic spectra.
+
+`DECISIONS.md` is the full build log. `SPEC.md` is the authoritative design.
+
+## Licensing
+
+- `betaflight-sitl-wasm/` and the shipped `bf_sitl.wasm`/`bf_sitl.mjs` are
+  **GPLv3** (Betaflight derivative). That directory is its own git repo and
+  is the corresponding source for the binary.
+- The `sim/` app communicates with the firmware only through exported C
+  functions / typed-array buffers and contains no Betaflight code.
+- Betaflight is © the Betaflight team, GPLv3, github.com/betaflight/betaflight.

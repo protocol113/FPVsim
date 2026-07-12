@@ -33,6 +33,54 @@ import {
 } from './math3d';
 
 const MOTOR_COUNT = 4;
+
+/** Deterministic PRNG (mulberry32) — keeps the determinism gate honest. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** RBJ biquad bandpass (constant peak gain), stepped at the physics rate. */
+class BandpassChannel {
+  private b0 = 0;
+  private b1 = 0;
+  private b2 = 0;
+  private a1 = 0;
+  private a2 = 0;
+  private x1 = 0;
+  private x2 = 0;
+  private y1 = 0;
+  private y2 = 0;
+
+  configure(lowHz: number, highHz: number, sampleHz: number): void {
+    const fc = Math.sqrt(Math.max(lowHz, 0.1) * Math.max(highHz, lowHz + 0.1));
+    const bw = Math.max(highHz - lowHz, 0.1);
+    const q = fc / bw;
+    const w = (2 * Math.PI * fc) / sampleHz;
+    const alpha = Math.sin(w) / (2 * q);
+    const a0 = 1 + alpha;
+    this.b0 = alpha / a0;
+    this.b1 = 0;
+    this.b2 = -alpha / a0;
+    this.a1 = (-2 * Math.cos(w)) / a0;
+    this.a2 = (1 - alpha) / a0;
+  }
+
+  step(x: number): number {
+    const y = this.b0 * x + this.b1 * this.x1 + this.b2 * this.x2 - this.a1 * this.y1 - this.a2 * this.y2;
+    this.x2 = this.x1;
+    this.x1 = x;
+    this.y2 = this.y1;
+    this.y1 = y;
+    return y;
+  }
+}
 /** [x, y] arm sign per motor (NED body, unit before arm scaling). */
 const MOTOR_POS_SIGN: ReadonlyArray<readonly [number, number]> = [
   [-1, 1], // REAR_R
@@ -71,6 +119,16 @@ export class QuadDynamics {
   p: PhysicsParams;
   s: QuadState;
   out: StepOutputs;
+
+  // propwash state
+  private pwRand = mulberry32(0x9e377);
+  private pwRoll = new BandpassChannel();
+  private pwPitch = new BandpassChannel();
+  private pwThrust = new BandpassChannel();
+  /** Last computed propwash intensity 0..1 (telemetry/tests). */
+  propwashLevel = 0;
+
+  private fWorldPropwashZ = 0;
 
   // scratch (allocation-free stepping)
   private fWorld = v3();
@@ -112,6 +170,9 @@ export class QuadDynamics {
     for (let i = 0; i < MOTOR_COUNT; i++) {
       vSet(this.motorArm[i], MOTOR_POS_SIGN[i][0] * d, MOTOR_POS_SIGN[i][1] * d, 0);
     }
+    this.pwRoll.configure(params.propwashBandLowHz, params.propwashBandHighHz, params.physicsRateHz);
+    this.pwPitch.configure(params.propwashBandLowHz, params.propwashBandHighHz, params.physicsRateHz);
+    this.pwThrust.configure(params.propwashBandLowHz, params.propwashBandHighHz, params.physicsRateHz);
   }
 
   reset(heightAboveGround = 0.1): void {
@@ -237,10 +298,41 @@ export class QuadDynamics {
     tauZ -= p.rateDamping[2] * s.omega[2];
 
     // lumped velocity-dependent aero moment A·Rᵀv — the forward-flight
-    // pitch-up term. Coefficients fitted by feel in Phase 5; zero for now.
+    // pitch-up term.
     tauX += p.aeroMomentCoeff[0] * this.vBody[1]; // roll from sideslip
     tauY += p.aeroMomentCoeff[1] * this.vBody[0]; // pitch from forward speed
     tauZ += p.aeroMomentCoeff[2] * this.vBody[1]; // yaw from sideslip
+
+    // ---- propwash / VRS: descending into own wake (SPEC) ----
+    // V_d = rotor-normal descent component (positive descending), v_h = hover
+    // induced velocity. Band-limited noise on roll/pitch torque and thrust,
+    // ramping in from onset and scaled by mean throttle.
+    {
+      const mg = p.mass * p.gravity;
+      const vH = Math.sqrt(mg / MOTOR_COUNT / (2 * p.airDensity * Math.PI * p.propRadius * p.propRadius));
+      const vD = -vAxial; // vAxial > 0 = inflow from above (climb)
+      const ratio = vD / vH;
+      let uMean = 0;
+      for (let i = 0; i < MOTOR_COUNT; i++) uMean += Math.min(Math.max(motorCmd[i] ?? 0, 0), 1);
+      uMean /= MOTOR_COUNT;
+      const envelope =
+        Math.min(Math.max((ratio - p.propwashOnset) / (1.05 - p.propwashOnset), 0), 1) * uMean;
+      this.propwashLevel = envelope;
+      // keep filters warm (state continuity), gate by envelope
+      const nRoll = this.pwRoll.step(this.pwRand() * 2 - 1);
+      const nPitch = this.pwPitch.step(this.pwRand() * 2 - 1);
+      const nThrust = this.pwThrust.step(this.pwRand() * 2 - 1);
+      if (envelope > 0) {
+        // bandpass output RMS ≈ 0.1 for unit white noise; normalize ~10x
+        const tauAmp = p.propwashGain * mg * p.armLength * envelope * 10;
+        tauX += nRoll * tauAmp;
+        tauY += nPitch * tauAmp;
+        const fAmp = p.propwashGain * mg * envelope * 10;
+        this.fWorldPropwashZ = nThrust * fAmp;
+      } else {
+        this.fWorldPropwashZ = 0;
+      }
+    }
 
     // ---- battery integration ----
     s.batteryCurrent = packCurrent;
@@ -255,8 +347,8 @@ export class QuadDynamics {
     vZero(this.fWorld);
     this.fWorld[2] = p.gravity * p.mass;
 
-    // thrust along -z_body in world
-    vSet(this.tmp, 0, 0, -thrustTotalBody);
+    // thrust along -z_body in world (with propwash thrust fluctuation)
+    vSet(this.tmp, 0, 0, -thrustTotalBody + this.fWorldPropwashZ);
     qRotate(this.tmp2, s.quat, this.tmp);
     vAdd(this.fWorld, this.fWorld, this.tmp2);
 

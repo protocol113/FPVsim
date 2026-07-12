@@ -90,6 +90,8 @@ function buildPanel(): void {
     <textarea id="p-cli" placeholder="set p_pitch = 55&#10;set roll_srate = 70&#10;save"></textarea>
     <button id="p-cli-send">Apply to FC</button>
     <div id="cli-out"></div>
+    <h3>blackbox</h3>
+    <button id="p-bbl">Download latest .BFL</button>
     <h3>tuning bridge</h3>
     <div>edit <b>tuning/params.json</b> — applies live.<br>telemetry sessions →
     <b>tuning/telemetry/</b> on disarm.</div>
@@ -137,6 +139,10 @@ function buildPanel(): void {
     }),
   );
 
+  document.getElementById('p-bbl')!.addEventListener('click', () => {
+    worker.postMessage({ type: 'download-blackbox' });
+  });
+
   document.getElementById('p-cli-send')!.addEventListener('click', () => {
     const text = (document.getElementById('p-cli') as HTMLTextAreaElement).value;
     if (text.trim()) worker.postMessage({ type: 'cli', text });
@@ -160,6 +166,14 @@ worker.onmessage = (e) => {
   } else if (msg?.type === 'cli-output') {
     const out = document.getElementById('cli-out');
     if (out) out.textContent = msg.output.slice(-4000);
+  } else if (msg?.type === 'blackbox') {
+    const blob = new Blob([msg.data], { type: 'application/octet-stream' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = msg.name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast(`blackbox: ${msg.name}`);
   } else if (msg?.type === 'telemetry-session') {
     void fetch('/__tuning/telemetry', {
       method: 'POST',
