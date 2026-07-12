@@ -89,6 +89,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `groundArmCatchGrip` | 0.6 | – | Localized tangential snag at the leading arm/prop. It matches the strong bulk impact grab so one momentum change drives translation loss, tumble angular momentum, and temporary prop RPM loss together. |
 | `groundCatchSpacing` | 0.45 | m | Grounded travel before deterministic roughness snags the leading arm/prop again. Lower = more frequent end-over-end/cartwheel events. |
 | `groundCatchCooldown` | 0.12 | s | Minimum time between roughness snags. Prevents an 8 kHz contact manifold from replaying the tumble impulse continuously. |
+| `groundAngularDecel` | 20 | rad/s² | Rolling/revolving resistance while physically touching the ground. Higher makes disarmed tumbles settle sooner; implemented as angular deceleration, not multiplicative per-tick damping. |
 
 The panel's debug-only impact playback buttons launch repeatable 12 m/s forward,
 lateral, or diagonal ground strikes. They are intended for visual comparison of

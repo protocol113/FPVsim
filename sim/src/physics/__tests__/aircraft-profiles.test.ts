@@ -218,6 +218,20 @@ describe('aircraft profiles', () => {
     expect(diagonal.energyRatio).toBeLessThan(1);
   });
 
+  it('settles a disarmed ground tumble instead of rolling forever', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const quad = new QuadDynamics(p);
+    quad.crashEnabled = false;
+    quad.reset(0);
+    quad.s.position[2] = 0;
+    quad.s.velocity = [2, 0, 0.2];
+    quad.s.omega = [0, 12, 0];
+    for (let i = 0; i < p.physicsRateHz * 2; i++) {
+      quad.step([0, 0, 0, 0], 1 / p.physicsRateHz);
+    }
+    expect(Math.hypot(...quad.s.omega)).toBeLessThan(1);
+  });
+
   it('tall grass stalls props until real turtle-mode drive clears them', () => {
     const p = AIRCRAFT_PROFILES['justin-5'].params;
     const quad = new QuadDynamics(p);

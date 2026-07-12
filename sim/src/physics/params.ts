@@ -90,6 +90,7 @@ export interface PhysicsParams {
   groundArmCatchGrip: number; // localized tangential snag fraction, independent of bulk sliding friction
   groundCatchSpacing: number; // grounded travel between deterministic roughness snags, m
   groundCatchCooldown: number; // minimum time between roughness snags, s
+  groundAngularDecel: number; // rolling/tumbling angular deceleration while grounded, rad/s²
   courseArmCatchScale: number; // fraction of off-center course impact coupled into body rotation
   recoverablePropStrikeScale: number; // nearest-prop RPM loss per m/s equivalent contact impulse
 }
@@ -169,6 +170,7 @@ export const defaultParams: PhysicsParams = {
   groundArmCatchGrip: 0.6,
   groundCatchSpacing: 0.45,
   groundCatchCooldown: 0.12,
+  groundAngularDecel: 20,
   courseArmCatchScale: 1.0,
   recoverablePropStrikeScale: 0.7,
 };

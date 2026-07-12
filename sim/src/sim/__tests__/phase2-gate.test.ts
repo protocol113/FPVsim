@@ -99,7 +99,10 @@ describe('Phase 2 gate: closed-loop first flight', () => {
     let hoverThrottle = 0;
     for (let iter = 0; iter < 9; iter++) {
       const mid = Math.round((lo + hi) / 2);
-      resetAndArm(3); // 3 m up
+      // Keep every binary-search candidate airborne. Low-throttle trials can
+      // fall far enough in four seconds that ground contact would masquerade
+      // as a zero-vertical-speed hover result.
+      resetAndArm(200); // 200 m up
       loop.setRC(1500, 1500, mid, 1500, 1800);
       loop.run(4000);
       const vz = loop.quad.s.velocity[2]; // +down
@@ -112,7 +115,7 @@ describe('Phase 2 gate: closed-loop first flight', () => {
     console.log(`hover throttle: ${pct.toFixed(1)}%`);
 
     // stability at the found hover point
-    resetAndArm(3);
+    resetAndArm(200);
     loop.setRC(1500, 1500, hoverThrottle, 1500, 1800);
     loop.run(5000);
     const s = loop.quad.s;

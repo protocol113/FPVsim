@@ -635,6 +635,14 @@ export class QuadDynamics {
           true,
         );
       }
+      // Dry contact also has rolling/revolving resistance after translational
+      // slip approaches zero. Coulomb point friction alone cannot stop that
+      // mode, so apply a rate-independent angular deceleration while grounded.
+      const omegaMag = Math.hypot(s.omega[0], s.omega[1], s.omega[2]);
+      if (omegaMag > 1e-9) {
+        const retained = Math.max(0, 1 - p.groundAngularDecel * dt / omegaMag);
+        vScale(s.omega, s.omega, retained);
+      }
       if (impulse > 0 && this.crashEnabled
         && destructiveGroundSpeed > p.propStrikeMinSpeed
         && destructiveGroundImpulse > p.propStrikeImpulse) {
