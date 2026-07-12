@@ -43,14 +43,16 @@ describe('aircraft profiles', () => {
     }
   });
 
-  it('physically clamps the two spec aircraft at their RPM limits', () => {
+  it('does not clamp individual motors at Betaflight average-RPM targets', () => {
     for (const id of ['multigp-pro-7', 'aer-elite-11'] as const) {
       const p = AIRCRAFT_PROFILES[id].params;
       const quad = new QuadDynamics(p);
       for (let i = 0; i < p.physicsRateHz * 2; i++) quad.step([1, 1, 1, 1], 1 / p.physicsRateHz);
       const maxRpm = Math.max(...quad.s.motorOmega) * 60 / (2 * Math.PI);
-      expect(maxRpm).toBeLessThanOrEqual(p.motorRpmLimit + 1e-6);
-      expect(maxRpm).toBeGreaterThan(p.motorRpmLimit * 0.95);
+      // This deliberately bypasses the FC. Free motor dynamics must be able
+      // to cross the profile target; Betaflight limits filtered average RPM
+      // while preserving attitude-control differential between motors.
+      expect(maxRpm).toBeGreaterThan(p.motorRpmLimit * 1.01);
     }
   });
 

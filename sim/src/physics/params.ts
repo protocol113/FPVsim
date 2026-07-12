@@ -27,7 +27,8 @@ export interface PhysicsParams {
 
   // motor electrical (per motor)
   motorKvRpmPerVolt: number;
-  /** Physical/spec ceiling; 0 disables. The real FC limiter is configured too. */
+  /** Betaflight average-RPM target mirrored for profile config/telemetry.
+   * Physics must never clamp individual motors to this value. */
   motorRpmLimit: number;
   motorResistance: number; // Ω phase-to-phase equivalent
   rotorInertia: number; // kg·m², prop + bell

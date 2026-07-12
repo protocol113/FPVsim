@@ -36,7 +36,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `rotorInertia` | 3.2e-6 | kg·m² | Higher = slower spool both ways = mushier punch AND softer braking. Spool τ ≈ 15 ms at default; real 5" feel lives ~15–30 ms. |
 | `maxPhaseCurrent` | 60 | A | Caps accel/brake torque. Lower = weaker punch, gentler throttle. |
 | `motorKvRpmPerVolt` | 1900 | rpm/V | Higher = more top-end RPM, more violent everything. |
-| `motorRpmLimit` | 0 | rpm | Physical/spec ceiling; 0 disables. Pro Spec uses 13,000 and AER uses 10,400, alongside the real FC limiter. |
+| `motorRpmLimit` | 0 | rpm | Betaflight average-RPM target stored with the aircraft profile. It configures the real FC limiter; physics does not clamp individual motors. Pro Spec uses 13,000 and AER uses 10,400. |
 | `motorResistance` | 0.05 | Ω | Higher = more heat-soak feel, softer under load. |
 
 ### "Feels heavy / floaty" — mass & thrust

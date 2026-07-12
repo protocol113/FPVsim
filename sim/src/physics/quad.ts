@@ -279,9 +279,6 @@ export class QuadDynamics {
       const domega = (tauElec - q) / p.rotorInertia;
       let newOmega = omega + domega * dt;
       if (newOmega < 0) newOmega = 0;
-      if (p.motorRpmLimit > 0) {
-        newOmega = Math.min(newOmega, (p.motorRpmLimit * 2 * Math.PI) / 60);
-      }
       s.motorOmega[i] = newOmega;
 
       // electrical power draw (only positive draw counted into the pack;
