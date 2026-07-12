@@ -84,6 +84,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `restitution` | 0.3 | – | Crash bounciness. |
 | `friction` | 0.6 | – | Horizontal velocity kept on touchdown. |
 | `propStrikeImpulse` | 0.5 | N·s | Impact impulse that counts as a crash (kills motors until R). Higher = more forgiving landings. |
+| `groundArmCatchScale` | 0.45 | – | How strongly a fast shallow ground hit couples the leading arm's impulse into a tumble. Higher = more nose-over rotation and a harder Betaflight recovery; zero returns to center-of-mass sliding. Normal-impact crash threshold remains separate. |
 
 Short grass is visual only. Shared deterministic tall patches are 0.30–0.42 m
 high and can wrap individual props below the canopy. A snagged motor remains at

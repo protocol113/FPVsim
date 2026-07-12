@@ -154,6 +154,20 @@ describe('aircraft profiles', () => {
     expect(-quad.s.position[2]).toBeGreaterThan(0.16);
   });
 
+  it('turns a fast shallow front-arm ground catch into a recoverable tumble', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const quad = new QuadDynamics(p);
+    quad.reset(0);
+    quad.s.position[2] = 0; // force contact on this step
+    quad.s.velocity = [12, 0, 0.3];
+    quad.step([0.4, 0.4, 0.4, 0.4], 1 / p.physicsRateHz);
+    expect(quad.out.contact).toBe(true);
+    expect(quad.s.crashed).toBe(false);
+    expect(quad.s.motorAlive).toEqual([true, true, true, true]);
+    expect(Math.abs(quad.s.omega[1])).toBeGreaterThan(1);
+    expect(quad.s.velocity[0]).toBeGreaterThan(4);
+  });
+
   it('tall grass stalls props until real turtle-mode drive clears them', () => {
     const p = AIRCRAFT_PROFILES['justin-5'].params;
     const quad = new QuadDynamics(p);

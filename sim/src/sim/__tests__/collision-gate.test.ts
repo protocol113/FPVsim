@@ -159,6 +159,20 @@ describe('collision gate: course objects are solid', () => {
     expect(result.positionN).toBeLessThan(30.5); // still contacted/bounced
   }, 60_000);
 
+  it('feeds a nonlethal front-arm catch to Betaflight for active recovery', () => {
+    resetAndArm();
+    loop.quad.crashEnabled = true;
+    loop.setRC(1500, 1500, 1500, 1500, 1800);
+    placeQuad([0, 0, 0], [12, 0, 0.3]);
+    loop.stepPhysics();
+    expect(loop.quad.s.crashed).toBe(false);
+    expect(Math.abs(loop.quad.s.omega[1])).toBeGreaterThan(1);
+    loop.run(20);
+    const motors = Array.from(loop.bf.motors.slice(0, 4));
+    expect(Math.max(...motors) - Math.min(...motors)).toBeGreaterThan(0.05);
+    expect(loop.quad.s.motorAlive).toEqual([true, true, true, true]);
+  }, 60_000);
+
   it('resting on the ground far from objects: ground plane unaffected', () => {
     loop.setRC(1500, 1500, 1000, 1500, 1000); // disarmed
     loop.quad.reset(0.05);

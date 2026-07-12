@@ -145,6 +145,8 @@ export class QuadDynamics {
   private vBody = v3();
   private tmp = v3();
   private tmp2 = v3();
+  private groundContactBody = v3();
+  private groundImpulseBody = v3();
   private motorArm: Vec3[] = [v3(), v3(), v3(), v3()];
   private motorWorld: Vec3[] = [v3(), v3(), v3(), v3()];
   private grassClearTime = new Float64Array(MOTOR_COUNT);
@@ -481,14 +483,43 @@ export class QuadDynamics {
       this.out.contact = true;
       s.position[2] = -groundSupport;
       if (s.velocity[2] > 0) {
+        const vxBefore = s.velocity[0];
+        const vyBefore = s.velocity[1];
+        const vzBefore = s.velocity[2];
         const impulse = -(1 + p.restitution) * s.velocity[2] * p.mass;
         s.velocity[2] = -p.restitution * s.velocity[2];
         // friction: kill horizontal velocity proportionally
         const fr = Math.max(0, 1 - p.friction);
         s.velocity[0] *= fr;
         s.velocity[1] *= fr;
-        // crude touchdown attitude damping
-        vScale(s.omega, s.omega, 0.5);
+        // Couple the change in linear momentum at the leading lower edge into
+        // body rotation. This lets a front arm catch during a fast shallow
+        // touchdown and produces the recoverable nose-over seen on real race
+        // quads instead of applying every ground impulse through the CG.
+        vSet(this.tmp2, vxBefore, vyBefore, 0);
+        qRotateInv(this.tmp, s.quat, this.tmp2);
+        const horizontalBodySpeed = Math.hypot(this.tmp[0], this.tmp[1]);
+        if (horizontalBodySpeed > 0.5) {
+          this.groundContactBody[0] = gh[0] * this.tmp[0] / horizontalBodySpeed;
+          this.groundContactBody[1] = gh[1] * this.tmp[1] / horizontalBodySpeed;
+          this.groundContactBody[2] = gh[2];
+          vSet(
+            this.tmp2,
+            (s.velocity[0] - vxBefore) * p.mass,
+            (s.velocity[1] - vyBefore) * p.mass,
+            (s.velocity[2] - vzBefore) * p.mass,
+          );
+          qRotateInv(this.groundImpulseBody, s.quat, this.tmp2);
+          vCross(this.tmp, this.groundContactBody, this.groundImpulseBody);
+          for (let axis = 0; axis < 3; axis++) {
+            const delta = p.groundArmCatchScale * this.tmp[axis] / p.inertia[axis];
+            s.omega[axis] += Math.max(-15, Math.min(15, delta));
+          }
+        } else {
+          // A near-vertical landing has no leading arm; retain the old mild
+          // rotational damping for stable touchdowns.
+          vScale(s.omega, s.omega, 0.5);
+        }
         if (this.crashEnabled && impulse > p.propStrikeImpulse) {
           // prop strike: kill motors on hard impact, flag crash
           for (let i = 0; i < MOTOR_COUNT; i++) {
