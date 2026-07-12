@@ -32,8 +32,10 @@ export class SimRenderer {
   private tiltQuat = new THREE.Quaternion();
   private nedMatrix = new THREE.Matrix4();
   private threeMatrix = new THREE.Matrix4();
-  /** Solid local grass blades fill the near field when the camera is at launch height. */
+  /** Solid world-anchored wrapping grass fills the near field at launch height. */
   private nearGrass: THREE.Mesh;
+  private nearGrassCamera = { value: new THREE.Vector2() };
+  private nearGrassAltitude = { value: 0 };
   // T: columns are the three.js images of the NED basis vectors
   private T = new THREE.Matrix4().set(0, 1, 0, 0, 0, 0, -1, 0, -1, 0, 0, 0, 0, 0, 0, 1);
   private Tinv = this.T.clone().transpose();
@@ -91,13 +93,16 @@ export class SimRenderer {
    * A flat plane has no visible area when the highly-uptilted camera's bottom
    * ray is above the horizon. Real 8–16 cm grass rises around a camera only
    * 5 cm off the ground, so build a deterministic collar of solid crossed
-   * blades. One small draw call, no transparency/overdraw, hidden airborne.
+   * blades. They wrap only at the far edge, so world-relative motion remains
+   * visible. One small draw call, no transparency/overdraw, hidden airborne.
    */
   private buildNearGrass(): THREE.Mesh {
     const positions: number[] = [];
     const colors: number[] = [];
+    const centers: number[] = [];
     const color = new THREE.Color();
-    const bladeCount = 220;
+    const bladeCount = 520;
+    const tileSize = 2.6;
     const pushTri = (
       ax: number, ay: number, az: number,
       bx: number, by: number, bz: number,
@@ -105,18 +110,20 @@ export class SimRenderer {
       shade: number,
     ): void => {
       positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+      const centerX = (ax + bx + cx) / 3;
+      const centerZ = (az + bz + cz) / 3;
+      for (let i = 0; i < 3; i++) centers.push(centerX, centerZ);
       color.setHSL(0.27, 0.38, shade);
       for (let i = 0; i < 3; i++) colors.push(color.r, color.g, color.b);
     };
     for (let i = 0; i < bladeCount; i++) {
-      // Low-discrepancy polar placement avoids clumps without Math.random.
-      const u = (i + 0.5) / bladeCount;
+      // Low-discrepancy square tile. The vertex shader wraps each whole blade
+      // at the far edge, leaving it fixed in world space near the camera.
+      const x = (((i * 0.61803398875) % 1) - 0.5) * tileSize;
+      const z = (((i * 0.41421356237) % 1) - 0.5) * tileSize;
       const angle = i * 2.399963229728653;
-      const radius = 0.07 + Math.sqrt(u) * 1.15;
-      const x = Math.cos(angle) * radius;
-      const z = Math.sin(angle) * radius;
-      const h = 0.075 + 0.095 * (0.5 + 0.5 * Math.sin(i * 12.9898));
-      const w = 0.012 + 0.014 * (0.5 + 0.5 * Math.sin(i * 7.13));
+      const h = 0.060 + 0.060 * (0.5 + 0.5 * Math.sin(i * 12.9898));
+      const w = 0.004 + 0.006 * (0.5 + 0.5 * Math.sin(i * 7.13));
       const shade = 0.24 + 0.09 * (0.5 + 0.5 * Math.sin(i * 5.37));
       const dx = Math.cos(angle + 0.7) * w;
       const dz = Math.sin(angle + 0.7) * w;
@@ -127,12 +134,32 @@ export class SimRenderer {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setAttribute('bladeCenter', new THREE.Float32BufferAttribute(centers, 2));
     geometry.computeVertexNormals();
     const material = new THREE.MeshLambertMaterial({
       vertexColors: true,
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(geometry, material);
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uGrassCamera = this.nearGrassCamera;
+      shader.uniforms.uGrassAltitude = this.nearGrassAltitude;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nattribute vec2 bladeCenter;\nuniform vec2 uGrassCamera;\nuniform float uGrassAltitude;',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vec2 grassShift = floor((uGrassCamera - bladeCenter) / ${tileSize.toFixed(1)} + 0.5) * ${tileSize.toFixed(1)};
+          transformed.xz += grassShift;
+          vec2 grassWorldCenter = bladeCenter + grassShift;
+          float grassLensClearance = smoothstep(0.20, 0.42, distance(grassWorldCenter, uGrassCamera));
+          float grassAltitudeFade = 1.0 - smoothstep(0.65, 1.20, uGrassAltitude);
+          transformed.y *= grassLensClearance * grassAltitudeFade;`,
+        );
+    };
     mesh.frustumCulled = false;
     mesh.renderOrder = 1;
     return mesh;
@@ -156,8 +183,9 @@ export class SimRenderer {
 
     this.camera.position.copy(this.quadPos);
     this.camera.quaternion.copy(this.quadQuat).multiply(this.tiltQuat);
-    this.nearGrass.position.set(this.quadPos.x, 0, this.quadPos.z);
-    this.nearGrass.visible = this.quadPos.y < 0.32;
+    this.nearGrassCamera.value.set(this.quadPos.x, this.quadPos.z);
+    this.nearGrassAltitude.value = this.quadPos.y;
+    this.nearGrass.visible = this.quadPos.y < 1.25;
   }
 
   render(): void {
