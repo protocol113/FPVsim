@@ -102,49 +102,62 @@ export class SimRenderer {
   /**
    * A flat plane has no visible area when the highly-uptilted camera's bottom
    * ray is above the horizon. Real 8–16 cm grass rises around a camera only
-   * 5 cm off the ground, so build a deterministic collar of solid crossed
-   * blades. They wrap only at the far edge, so world-relative motion remains
-   * visible. One small draw call, no transparency/overdraw, hidden airborne.
+   * 5 cm off the ground, so build deterministic solid crossed blades. Three
+   * wrapped LOD tiles preserve world-relative optic flow while density,
+   * height, and contrast dissolve into the textured horizon. One draw call.
    */
   private buildNearGrass(): THREE.Mesh {
     const positions: number[] = [];
     const colors: number[] = [];
     const centers: number[] = [];
+    const tileSizes: number[] = [];
+    const lods: number[] = [];
     const color = new THREE.Color();
-    const bladeCount = 520;
-    const tileSize = 2.6;
     const pushTri = (
       ax: number, ay: number, az: number,
       bx: number, by: number, bz: number,
       cx: number, cy: number, cz: number,
       shade: number,
+      tileSize: number,
+      lod: number,
     ): void => {
       positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
       const centerX = (ax + bx + cx) / 3;
       const centerZ = (az + bz + cz) / 3;
-      for (let i = 0; i < 3; i++) centers.push(centerX, centerZ);
+      for (let i = 0; i < 3; i++) {
+        centers.push(centerX, centerZ);
+        tileSizes.push(tileSize);
+        lods.push(lod);
+      }
       color.setHSL(0.27, 0.38, shade);
       for (let i = 0; i < 3; i++) colors.push(color.r, color.g, color.b);
     };
-    for (let i = 0; i < bladeCount; i++) {
-      // Low-discrepancy square tile. The vertex shader wraps each whole blade
-      // at the far edge, leaving it fixed in world space near the camera.
-      const x = (((i * 0.61803398875) % 1) - 0.5) * tileSize;
-      const z = (((i * 0.41421356237) % 1) - 0.5) * tileSize;
-      const angle = i * 2.399963229728653;
-      const h = 0.060 + 0.060 * (0.5 + 0.5 * Math.sin(i * 12.9898));
-      const w = 0.004 + 0.006 * (0.5 + 0.5 * Math.sin(i * 7.13));
-      const shade = 0.24 + 0.09 * (0.5 + 0.5 * Math.sin(i * 5.37));
-      const dx = Math.cos(angle + 0.7) * w;
-      const dz = Math.sin(angle + 0.7) * w;
-      // Two crossed solid triangles per tuft read as grass from any heading.
-      pushTri(x - dx, 0, z - dz, x + dx, 0, z + dz, x, h, z, shade);
-      pushTri(x - dz, 0, z + dx, x + dz, 0, z - dx, x, h * 0.92, z, shade * 0.92);
-    }
+    const addTier = (count: number, tileSize: number, lod: number, h0: number, hRange: number, w0: number, wRange: number): void => {
+      for (let i = 0; i < count; i++) {
+        const seed = i + lod * 1777;
+        // Low-discrepancy square tile. Shader wrapping keeps each blade fixed
+        // in world space until it recycles beyond its tier's far boundary.
+        const x = (((seed * 0.61803398875) % 1) - 0.5) * tileSize;
+        const z = (((seed * 0.41421356237) % 1) - 0.5) * tileSize;
+        const angle = seed * 2.399963229728653;
+        const h = h0 + hRange * (0.5 + 0.5 * Math.sin(seed * 12.9898));
+        const w = w0 + wRange * (0.5 + 0.5 * Math.sin(seed * 7.13));
+        const shade = 0.24 + 0.09 * (0.5 + 0.5 * Math.sin(seed * 5.37));
+        const dx = Math.cos(angle + 0.7) * w;
+        const dz = Math.sin(angle + 0.7) * w;
+        pushTri(x - dx, 0, z - dz, x + dx, 0, z + dz, x, h, z, shade, tileSize, lod);
+        pushTri(x - dz, 0, z + dx, x + dz, 0, z - dx, x, h * 0.92, z, shade * 0.92, tileSize, lod);
+      }
+    };
+    addTier(520, 2.6, 0, 0.060, 0.060, 0.004, 0.006); // dense lens/ground-contact detail
+    addTier(900, 30, 1, 0.065, 0.065, 0.007, 0.009); // reduced-density mid field
+    addTier(1100, 140, 2, 0.070, 0.070, 0.012, 0.016); // sparse far silhouettes
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setAttribute('bladeCenter', new THREE.Float32BufferAttribute(centers, 2));
+    geometry.setAttribute('grassTileSize', new THREE.Float32BufferAttribute(tileSizes, 1));
+    geometry.setAttribute('grassLod', new THREE.Float32BufferAttribute(lods, 1));
     geometry.computeVertexNormals();
     const material = new THREE.MeshLambertMaterial({
       vertexColors: true,
@@ -157,19 +170,35 @@ export class SimRenderer {
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
-          '#include <common>\nattribute vec2 bladeCenter;\nuniform vec2 uGrassCamera;\nuniform float uGrassAltitude;',
+          '#include <common>\nattribute vec2 bladeCenter;\nattribute float grassTileSize;\nattribute float grassLod;\nuniform vec2 uGrassCamera;\nuniform float uGrassAltitude;\nvarying float vGrassDistance;',
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-          vec2 grassShift = floor((uGrassCamera - bladeCenter) / ${tileSize.toFixed(1)} + 0.5) * ${tileSize.toFixed(1)};
+          vec2 grassShift = floor((uGrassCamera - bladeCenter) / grassTileSize + 0.5) * grassTileSize;
           transformed.xz += grassShift;
           vec2 grassWorldCenter = bladeCenter + grassShift;
-          float grassLensClearance = smoothstep(0.20, 0.42, distance(grassWorldCenter, uGrassCamera));
-          float grassAltitudeFade = 1.0 - smoothstep(0.65, 1.20, uGrassAltitude);
+          vGrassDistance = distance(grassWorldCenter, uGrassCamera);
+          float grassLensClearance = smoothstep(0.20, 0.42, vGrassDistance);
+          float nearRange = 1.0 - smoothstep(1.05, 1.40, vGrassDistance);
+          float midRange = smoothstep(0.9, 2.2, vGrassDistance) * (1.0 - smoothstep(18.0, 24.0, vGrassDistance));
+          float farRange = smoothstep(15.0, 28.0, vGrassDistance) * (1.0 - smoothstep(90.0, 120.0, vGrassDistance));
+          float rangeFade = grassLod < 0.5 ? nearRange : (grassLod < 1.5 ? midRange : farRange);
+          float nearAltitudeFade = 1.0 - smoothstep(0.65, 1.20, uGrassAltitude);
+          float altitudeFade = grassLod < 0.5 ? nearAltitudeFade : 1.0;
           float grassPatchHeight = ${tallGrassGlsl('grassWorldCenter')};
           float grassHeightScale = max(1.0, grassPatchHeight / 0.10);
-          transformed.y *= grassLensClearance * grassAltitudeFade * grassHeightScale;`,
+          transformed.y *= grassLensClearance * altitudeFade * rangeFade * grassHeightScale;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vGrassDistance;')
+        .replace(
+          'vec4 diffuseColor = vec4( diffuse, opacity );',
+          `vec4 diffuseColor = vec4(diffuse, opacity);
+          // Distance-density/blur approximation: progressively remove blade
+          // contrast into the mip-filtered ground color before the far fade.
+          float grassBlur = smoothstep(22.0, 115.0, vGrassDistance);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.255, 0.390, 0.205), grassBlur * 0.88);`,
         );
     };
     mesh.frustumCulled = false;
@@ -199,7 +228,7 @@ export class SimRenderer {
     this.camera.quaternion.copy(this.quadQuat).multiply(this.tiltQuat);
     this.nearGrassCamera.value.set(this.cameraPos.x, this.cameraPos.z);
     this.nearGrassAltitude.value = this.cameraPos.y;
-    this.nearGrass.visible = this.cameraPos.y < 1.25;
+    this.nearGrass.visible = this.cameraPos.y < 100;
   }
 
   render(): void {
