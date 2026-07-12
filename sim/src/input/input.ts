@@ -36,6 +36,8 @@ export interface DeviceProfile {
   throttle: ChannelCal;
   yaw: ChannelCal;
   arm: ArmCal;
+  /** optional momentary/toggle switch that triggers a crash reset */
+  reset?: ArmCal;
   calibratedAt: string | null; // null = preset guess, not user-calibrated
 }
 
@@ -140,6 +142,7 @@ export class InputManager {
   private keys = new Set<string>();
   private kbThrottle = 0; // 0..1, sticky
   private prevArmPressed = false;
+  private prevResetActive = false;
   private announcedIds = new Set<string>();
 
   constructor(writer: SeqlockWriter) {
@@ -274,6 +277,18 @@ export class InputManager {
         // follow the switch: armed when raw is closer to the ON endpoint
         this.setArm(Math.abs(v - prof.arm.onRaw) < Math.abs(v - prof.arm.offRaw));
       }
+
+      // reset switch/button: fire on the OFF -> ON edge
+      const rst = prof.reset;
+      let resetActive = false;
+      if (rst?.type === 'button') {
+        resetActive = pad.buttons[rst.button] ?? false;
+      } else if (rst?.type === 'axis') {
+        const v = pad.axes[rst.axis] ?? rst.offRaw;
+        resetActive = Math.abs(v - rst.onRaw) < Math.abs(v - rst.offRaw);
+      }
+      if (resetActive && !this.prevResetActive) this.onReset?.();
+      this.prevResetActive = resetActive;
     } else if (!this.wizardActive) {
       // keyboard: arrows = roll/pitch, A/D = yaw, W/S = throttle
       const rate = 1.0;
