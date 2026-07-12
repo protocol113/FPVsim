@@ -23,6 +23,7 @@ const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
 const EEPROM_KEY = 'eeprom-v4'; // bump when applyDefaultSimConfig changes
 const HOST_ARM_AUX = 'aux 0 0 0 1700 2100 0 0';
+const HOST_TURTLE_AUX = 'aux 1 35 1 1700 2100 0 0';
 
 let ctrl: Int32Array;
 let rcReader: SeqlockReader;
@@ -100,6 +101,7 @@ function post(msg: object): void {
 function applyDefaultSimConfig(bf: Betaflight): void {
   bf.cliEnter();
   bf.cliCommand(HOST_ARM_AUX); // ARM on AUX1
+  bf.cliCommand(HOST_TURTLE_AUX); // FLIP OVER AFTER CRASH on AUX2
   // Owner's rates: ACTUAL, center 200 across the board,
   // max R540/P340/Y240, expo R0.1/P0.1/Y0.
   bf.cliCommand('set rates_type = ACTUAL');
@@ -123,6 +125,7 @@ function applyDefaultSimConfig(bf: Betaflight): void {
 function repairHostRequiredConfig(bf: Betaflight): void {
   bf.cliEnter();
   bf.cliCommand(HOST_ARM_AUX);
+  bf.cliCommand(HOST_TURTLE_AUX);
   bf.cliCommand('set small_angle = 180');
   bf.cliCommand('save', 500);
 }
@@ -223,6 +226,7 @@ function applyAircraftFcConfig(id: AircraftProfileId, tune: FcTuneSnapshot): voi
     [
       ...FC_TUNE_SETTING_NAMES.map((name) => `set ${name} = ${tune[name]}`),
       HOST_ARM_AUX,
+      HOST_TURTLE_AUX,
       `set motor_kv = ${fc.motorKv}`,
       `set rpm_limit = ${fc.rpmLimit > 0 ? 'ON' : 'OFF'}`,
       ...(fc.rpmLimit > 0 ? [`set rpm_limit_value = ${fc.rpmLimit}`] : []),
@@ -332,6 +336,19 @@ function tick(): void {
 
   const q = loop.quad.s;
 
+  let grassSnagMask = 0;
+  for (let i = 0; i < 4; i++) if (q.grassSnagged[i]) grassSnagMask |= 1 << i;
+  if (grassSnagMask !== grassSnagMaskPrev) {
+    const motors = [0, 1, 2, 3].filter((i) => grassSnagMask & (1 << i)).map((i) => i + 1);
+    post({
+      type: 'status',
+      text: grassSnagMask
+        ? `grass snag: motor${motors.length > 1 ? 's' : ''} ${motors.join(', ')} — disarm, T turtle, re-arm + stick`
+        : 'props clear',
+    });
+    grassSnagMaskPrev = grassSnagMask;
+  }
+
   // session accumulators
   const speed = Math.hypot(q.velocity[0], q.velocity[1], q.velocity[2]);
   session.minVbat = Math.min(session.minVbat, q.batteryVterm);
@@ -405,6 +422,7 @@ function tick(): void {
 }
 
 let crashedPrev = false;
+let grassSnagMaskPrev = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 
 self.onmessage = async (e: MessageEvent) => {

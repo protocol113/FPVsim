@@ -30,6 +30,7 @@ interface BfModule {
   _bf_step(dtUs: number): number;
   _bf_rc_frame(): void;
   _bf_armed(): number;
+  _bf_crashflip_active(): number;
   _bf_arming_disable_flags(): number;
   _bf_micros(): number;
   _bf_reset_pending(): number;
@@ -134,6 +135,10 @@ export class Betaflight {
 
   get armed(): boolean {
     return this.mod._bf_armed() === 1;
+  }
+
+  get crashFlipActive(): boolean {
+    return this.mod._bf_crashflip_active() === 1;
   }
 
   get armingDisableFlags(): number {

@@ -16,6 +16,7 @@
 
 import { PhysicsParams } from './params';
 import type { CollisionWorld } from './collision';
+import { tallGrassHeightAtThree } from '../map/grass';
 import {
   Vec3,
   Quat,
@@ -100,6 +101,7 @@ export interface QuadState {
   omega: Vec3; // body rates rad/s
   motorOmega: Float64Array; // rad/s per motor
   motorAlive: boolean[]; // false after prop strike
+  grassSnagged: boolean[]; // tall grass wrapped around each prop/motor
   batterySoC: number; // 0..1
   batteryVrc: number; // RC-branch voltage
   batteryVterm: number; // last terminal voltage
@@ -144,6 +146,9 @@ export class QuadDynamics {
   private tmp = v3();
   private tmp2 = v3();
   private motorArm: Vec3[] = [v3(), v3(), v3(), v3()];
+  private motorWorld: Vec3[] = [v3(), v3(), v3(), v3()];
+  private grassClearTime = new Float64Array(MOTOR_COUNT);
+  private grassCleared = [false, false, false, false];
 
   constructor(params: PhysicsParams) {
     this.p = params;
@@ -154,6 +159,7 @@ export class QuadDynamics {
       omega: v3(),
       motorOmega: new Float64Array(MOTOR_COUNT),
       motorAlive: [true, true, true, true],
+      grassSnagged: [false, false, false, false],
       batterySoC: 1.0,
       batteryVrc: 0,
       batteryVterm: 0,
@@ -192,12 +198,15 @@ export class QuadDynamics {
   }
 
   reset(heightAboveGround = 0.1): void {
-    vSet(this.s.position, 0, 0, -heightAboveGround);
+    vSet(this.s.position, 0, 0, -Math.max(heightAboveGround, this.p.groundHalfExtents[2]));
     vZero(this.s.velocity);
     qSet(this.s.quat, 1, 0, 0, 0);
     vZero(this.s.omega);
     this.s.motorOmega.fill(0);
     this.s.motorAlive = [true, true, true, true];
+    this.s.grassSnagged = [false, false, false, false];
+    this.grassClearTime.fill(0);
+    this.grassCleared.fill(false);
     this.s.crashed = false;
     this.s.batterySoC = 1.0;
     this.s.batteryVrc = 0;
@@ -222,7 +231,7 @@ export class QuadDynamics {
    * One physics step. `motorCmd` = normalized FC outputs [0,1] per motor
    * (Betaflight order). dt seconds.
    */
-  step(motorCmd: ArrayLike<number>, dt: number): void {
+  step(motorCmd: ArrayLike<number>, dt: number, crashFlipActive = false): void {
     const p = this.p;
     const s = this.s;
 
@@ -258,9 +267,39 @@ export class QuadDynamics {
     }
 
     for (let i = 0; i < MOTOR_COUNT; i++) {
+      qRotate(this.motorWorld[i], s.quat, this.motorArm[i]);
+      this.motorWorld[i][0] += s.position[0];
+      this.motorWorld[i][1] += s.position[1];
+      this.motorWorld[i][2] += s.position[2];
+      const grassHeight = tallGrassHeightAtThree(this.motorWorld[i][1], -this.motorWorld[i][0]);
+      const inTallGrass = grassHeight > 0.18 && -this.motorWorld[i][2] < grassHeight;
+      if (!inTallGrass) this.grassCleared[i] = false;
+
       const alive = s.motorAlive[i];
-      const u = alive ? Math.min(Math.max(motorCmd[i] ?? 0, 0), 1) : 0;
+      const requestedU = alive ? Math.min(Math.max(motorCmd[i] ?? 0, 0), 1) : 0;
       const omega = s.motorOmega[i];
+      if (inTallGrass && !this.grassCleared[i] && !s.grassSnagged[i] && omega > 80) {
+        s.grassSnagged[i] = true;
+        s.motorOmega[i] = 0;
+      }
+      if (s.grassSnagged[i]) {
+        if (crashFlipActive && requestedU > 0.12) {
+          this.grassClearTime[i] += dt;
+          if (this.grassClearTime[i] >= 0.12) {
+            s.grassSnagged[i] = false;
+            this.grassCleared[i] = true;
+            this.grassClearTime[i] = 0;
+          }
+        } else {
+          this.grassClearTime[i] = 0;
+        }
+      }
+      const u = s.grassSnagged[i] ? 0 : requestedU;
+      if (s.grassSnagged[i]) {
+        s.motorOmega[i] = 0;
+        this.out.thrust[i] = 0;
+        continue;
+      }
 
       // electrical torque with phase-current clamp (accel AND braking)
       let current = (vTerm * u - omega / kv) / p.motorResistance;
@@ -421,11 +460,19 @@ export class QuadDynamics {
     vAddScaled(s.position, s.position, s.velocity, dt);
     qIntegrate(s.quat, s.omega, dt);
 
-    // ---- ground plane (z=0) contact, simple impulse response ----
+    // ---- ground plane (z=0) contact, oriented airframe support response ----
     this.out.contact = false;
-    if (s.position[2] > 0) {
+    const [qw, qx, qy, qz] = s.quat;
+    // Down-world row of body→world rotation. Project the body-aligned contact
+    // box onto world vertical: banking onto an arm/motor raises the CG.
+    const r20 = 2 * (qx * qz - qw * qy);
+    const r21 = 2 * (qy * qz + qw * qx);
+    const r22 = 1 - 2 * (qx * qx + qy * qy);
+    const gh = p.groundHalfExtents;
+    const groundSupport = Math.abs(r20) * gh[0] + Math.abs(r21) * gh[1] + Math.abs(r22) * gh[2];
+    if (s.position[2] > -groundSupport) {
       this.out.contact = true;
-      s.position[2] = 0;
+      s.position[2] = -groundSupport;
       if (s.velocity[2] > 0) {
         const impulse = -(1 + p.restitution) * s.velocity[2] * p.mass;
         s.velocity[2] = -p.restitution * s.velocity[2];

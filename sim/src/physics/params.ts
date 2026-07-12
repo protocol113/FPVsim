@@ -18,6 +18,10 @@ export interface PhysicsParams {
   mass: number; // kg
   inertia: [number, number, number]; // Ixx, Iyy, Izz kg·m²
   armLength: number; // m, motor to CG
+  /** Body-aligned contact half-extents [forward,right,down], m. */
+  groundHalfExtents: [number, number, number];
+  /** FPV camera mount from CG in body NED [forward,right,down], m. */
+  cameraOffsetBody: [number, number, number];
 
   // rotor aero
   cT: number; // N/(rad/s)²
@@ -89,6 +93,8 @@ export const defaultParams: PhysicsParams = {
   mass: 0.772,
   inertia: [0.0025, 0.0021, 0.0043],
   armLength: 0.118,
+  groundHalfExtents: [0.083, 0.083, 0.025],
+  cameraOffsetBody: [0.030, 0, -0.015],
 
   // cT trimmed so hover duty lands in the SPEC's 28-35% band with the owner's
   // 1900KV motors (see DECISIONS.md); cQ keeps torque/thrust ratio ~0.0122 m.

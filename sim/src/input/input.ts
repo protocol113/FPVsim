@@ -135,6 +135,7 @@ export class InputManager {
   wizardActive = false;
 
   armed = false;
+  turtle = false;
   onReset: (() => void) | null = null;
   onArmToggle: ((armed: boolean) => void) | null = null;
   onStatus: ((text: string) => void) | null = null;
@@ -157,6 +158,10 @@ export class InputManager {
       this.keys.add(e.code);
       if (e.code === 'KeyR') this.onReset?.();
       if (e.code === 'Enter') this.toggleArm();
+      if (e.code === 'KeyT') {
+        this.turtle = !this.turtle;
+        this.onStatus?.(`turtle mode ${this.turtle ? 'ON — arm, then use roll/pitch stick' : 'OFF'}`);
+      }
     });
     window.addEventListener('keyup', (e: KeyboardEvent) => this.keys.delete(e.code));
     window.addEventListener('gamepadconnected', (e: GamepadEvent) => {
@@ -339,11 +344,13 @@ export class InputManager {
       this.channels[2] = 1000 + thr * 1000;
       this.channels[3] = 1500 + yaw * 500;
       this.channels[4] = this.armed ? 1800 : 1000;
+      this.channels[5] = this.turtle ? 1800 : 1000;
     } else {
       // hold neutral, disarmed while calibrating
       this.channels[0] = this.channels[1] = this.channels[3] = 1500;
       this.channels[2] = 1000;
       this.channels[4] = 1000;
+      this.channels[5] = 1000;
     }
 
     this.writer.write(() => {

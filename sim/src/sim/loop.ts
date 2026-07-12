@@ -156,7 +156,7 @@ export class SimLoop {
       this.virtualUs += this.sitlDtUs;
       this.onSitlTick?.();
     }
-    this.quad.step(this.bf.motors, this.physicsDtS);
+    this.quad.step(this.bf.motors, this.physicsDtS, this.bf.crashFlipActive);
   }
 
   /** Advance `ms` of virtual time. */

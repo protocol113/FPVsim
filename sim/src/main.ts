@@ -9,6 +9,7 @@ import { startCalibration } from './input/wizard';
 import { SimRenderer, defaultRenderSettings } from './render/scene';
 import {
   AIRCRAFT_PROFILE_LIST,
+  AIRCRAFT_PROFILES,
   AircraftProfileId,
   isAircraftProfileId,
 } from './physics/aircraft';
@@ -380,6 +381,7 @@ worker.onmessage = (e) => {
   } else if (msg?.type === 'params-applied') {
     toast(`params applied: ${msg.changed.join(', ') || '(defaults)'}`);
   } else if (msg?.type === 'aircraft-profile-applied') {
+    renderer.setCameraOffsetBody(AIRCRAFT_PROFILES[msg.id as AircraftProfileId].params.cameraOffsetBody);
     const active = document.getElementById('p-aircraft-active');
     if (active) active.textContent = `active physics: ${msg.label} · ${Number(msg.mass).toFixed(2)} kg`;
     toast(

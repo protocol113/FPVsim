@@ -52,6 +52,8 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `cT` | 8.9e-7 | N/(rad/s)² | Prop thrust constant. Higher = hover at lower throttle, more total grunt. Hover throttle currently ≈ 31%. |
 | `cV` | 1.5e-5 | N/(rad/s)/(m/s) | Inflow correction: higher = thrust dies faster in a climb / builds in descent — and CUSHIONS fast descents (too high = floaty gravity). |
 | `inertia` | [0.0025, 0.0021, 0.0043] | kg·m² | Body inertia [roll, pitch, yaw]. Higher = lazier rotations for the same rates (FC compensates; shows up as PID strain/overshoot). |
+| `groundHalfExtents` | [0.083,0.083,0.025] | m | Oriented airframe/bumper contact footprint. Determines CG height at rest and when an arm hits first. |
+| `cameraOffsetBody` | [0.03,0,-0.015] | m | FPV camera mount from CG in body NED [forward,right,down]. Negative z raises the camera. Profile-owned from aircraft geometry. |
 
 ### "Too floaty in dives / glides forever" — drag
 | Param | Default | Units | Effect |
@@ -74,6 +76,12 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `restitution` | 0.3 | – | Crash bounciness. |
 | `friction` | 0.6 | – | Horizontal velocity kept on touchdown. |
 | `propStrikeImpulse` | 0.5 | N·s | Impact impulse that counts as a crash (kills motors until R). Higher = more forgiving landings. |
+
+Short grass is visual only. Shared deterministic tall patches are 0.30–0.42 m
+high and can wrap individual props below the canopy. A snagged motor remains at
+zero RPM under normal drive. Press `T` while disarmed to enable Betaflight FLIP
+OVER AFTER CRASH on AUX2, arm, and hold the appropriate roll/pitch stick for at
+least 120 ms to reverse and clear that prop; press `T` again before normal arm.
 
 ### "Propwash too violent / too tame" — VRS disturbance
 | Param | Default | Units | Effect |

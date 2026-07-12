@@ -193,6 +193,8 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       mass: 1.2,
       inertia: [0.0076, 0.0064, 0.0131],
       armLength: 0.165,
+      groundHalfExtents: [0.117, 0.117, 0.045],
+      cameraOffsetBody: [0.045, 0, -0.030],
       cT: 3.4e-6,
       cQ: 5.8e-8,
       cV: 5.7e-5,
@@ -227,6 +229,10 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       mass: 1.94,
       inertia: AER_DERIVED_INERTIA,
       armLength: 0.255,
+      // X-layout arm/bumpers and central underside support the CG 65 mm up;
+      // the camera pod is another 55 mm above and 55 mm forward.
+      groundHalfExtents: [0.180, 0.180, 0.065],
+      cameraOffsetBody: [0.055, 0, -0.055],
       cT: 2.08e-5,
       cQ: 5.2e-7,
       cV: 3.0e-4,

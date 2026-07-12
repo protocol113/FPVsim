@@ -98,4 +98,35 @@ describe('aircraft profiles', () => {
       expect(profile.params.physicsRateHz).toBe(profile.params.sitlRateHz);
     }
   });
+
+  it('models AER resting CG/camera height and arm-first ground support', () => {
+    const p = AIRCRAFT_PROFILES['aer-elite-11'].params;
+    const quad = new QuadDynamics(p);
+    quad.reset(0);
+    expect(-quad.s.position[2]).toBeCloseTo(0.065);
+    expect(-quad.s.position[2] - p.cameraOffsetBody[2]).toBeCloseTo(0.12);
+    const a = Math.PI / 8;
+    quad.s.quat = [Math.cos(a), Math.sin(a), 0, 0]; // 45° roll
+    quad.s.position[2] = 0;
+    quad.step([0, 0, 0, 0], 1 / p.physicsRateHz);
+    expect(-quad.s.position[2]).toBeGreaterThan(0.16);
+  });
+
+  it('tall grass stalls props until real turtle-mode drive clears them', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const quad = new QuadDynamics(p);
+    quad.reset(0);
+    // Center of shared three.js patch (12, -42) -> NED (42, 12).
+    quad.s.position[0] = 42;
+    quad.s.position[1] = 12;
+    quad.s.motorOmega.fill(100);
+    quad.step([0.5, 0.5, 0.5, 0.5], 1 / p.physicsRateHz, false);
+    expect(quad.s.grassSnagged).toEqual([true, true, true, true]);
+    for (let i = 0; i < p.physicsRateHz * 0.15; i++) {
+      quad.step([1, 0, 0, 0], 1 / p.physicsRateHz, true);
+    }
+    expect(quad.s.grassSnagged[0]).toBe(false);
+    expect(quad.s.grassSnagged.slice(1)).toEqual([true, true, true]);
+    expect(quad.s.motorOmega[0]).toBeGreaterThan(0);
+  });
 });

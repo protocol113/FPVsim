@@ -129,6 +129,14 @@ The arm/central split and 255 mm radius remain engineering estimates until an
 AER CAD export or physical component weigh/bifilar-pendulum measurement is
 available; they are explicit in `AER_MASS_MODEL` rather than hidden constants.
 
+Ground/camera geometry uses the same component approximation: AER's X-layout
+arm/bumpers and central underside give a `[0.180,0.180,0.065]` m oriented
+support footprint, placing the level CG 65 mm above ground. The central FPV pod
+camera is modeled 55 mm forward and 55 mm above the CG, for a level resting
+lens height of about 120 mm. When an arm/motor touches first, the oriented
+support projection raises the CG/lens further rather than letting the CG sink
+to the grass plane.
+
 The primary simulation profile should use the current 700 KV stock build. The
 legacy 900 KV equivalence is a verification case, not another menu item.
 

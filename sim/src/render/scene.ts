@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { buildCourseAssets } from '../map/assets';
+import { tallGrassGlsl } from '../map/grass';
 
 export interface RenderSettings {
   fovDeg: number; // vertical FOV
@@ -29,6 +30,9 @@ export class SimRenderer {
   settings: RenderSettings;
   private quadPos = new THREE.Vector3();
   private quadQuat = new THREE.Quaternion();
+  private cameraOffsetBody = new THREE.Vector3();
+  private cameraOffsetWorld = new THREE.Vector3();
+  private cameraPos = new THREE.Vector3();
   private tiltQuat = new THREE.Quaternion();
   private nedMatrix = new THREE.Matrix4();
   private threeMatrix = new THREE.Matrix4();
@@ -80,6 +84,12 @@ export class SimRenderer {
     this.camera.fov = this.settings.fovDeg;
     this.camera.updateProjectionMatrix();
     this.applyResolutionScale();
+  }
+
+  /** Configure FPV camera mount in body-NED coordinates [forward,right,down]. */
+  setCameraOffsetBody(offset: ArrayLike<number>): void {
+    // Body NED → body three.js: (x,y,z) → (y,-z,-x).
+    this.cameraOffsetBody.set(offset[1], -offset[2], -offset[0]);
   }
 
   private buildMap(): void {
@@ -157,7 +167,9 @@ export class SimRenderer {
           vec2 grassWorldCenter = bladeCenter + grassShift;
           float grassLensClearance = smoothstep(0.20, 0.42, distance(grassWorldCenter, uGrassCamera));
           float grassAltitudeFade = 1.0 - smoothstep(0.65, 1.20, uGrassAltitude);
-          transformed.y *= grassLensClearance * grassAltitudeFade;`,
+          float grassPatchHeight = ${tallGrassGlsl('grassWorldCenter')};
+          float grassHeightScale = max(1.0, grassPatchHeight / 0.10);
+          transformed.y *= grassLensClearance * grassAltitudeFade * grassHeightScale;`,
         );
     };
     mesh.frustumCulled = false;
@@ -181,11 +193,13 @@ export class SimRenderer {
       (this.settings.cameraTiltDeg * Math.PI) / 180,
     );
 
-    this.camera.position.copy(this.quadPos);
+    this.cameraOffsetWorld.copy(this.cameraOffsetBody).applyQuaternion(this.quadQuat);
+    this.cameraPos.copy(this.quadPos).add(this.cameraOffsetWorld);
+    this.camera.position.copy(this.cameraPos);
     this.camera.quaternion.copy(this.quadQuat).multiply(this.tiltQuat);
-    this.nearGrassCamera.value.set(this.quadPos.x, this.quadPos.z);
-    this.nearGrassAltitude.value = this.quadPos.y;
-    this.nearGrass.visible = this.quadPos.y < 1.25;
+    this.nearGrassCamera.value.set(this.cameraPos.x, this.cameraPos.z);
+    this.nearGrassAltitude.value = this.cameraPos.y;
+    this.nearGrass.visible = this.cameraPos.y < 1.25;
   }
 
   render(): void {

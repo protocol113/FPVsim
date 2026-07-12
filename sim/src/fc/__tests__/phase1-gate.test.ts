@@ -26,13 +26,14 @@ function setLevelState() {
   bf.state[StateIndex.BARO_PA] = 101325.0;
 }
 
-function setRC(roll: number, pitch: number, thr: number, yaw: number, aux1: number) {
+function setRC(roll: number, pitch: number, thr: number, yaw: number, aux1: number, aux2 = 1000) {
   bf.rc[0] = roll;
   bf.rc[1] = pitch;
   bf.rc[2] = thr;
   bf.rc[3] = yaw;
   bf.rc[4] = aux1;
-  for (let i = 5; i < 16; i++) bf.rc[i] = 1000;
+  bf.rc[5] = aux2;
+  for (let i = 6; i < 16; i++) bf.rc[i] = 1000;
   bf.rcFrame();
 }
 
@@ -57,6 +58,7 @@ beforeAll(async () => {
   // map ARM to AUX1 via CLI, save (soft-reboots), wait out grace again
   bf.cliEnter();
   bf.cliCommand('aux 0 0 0 1700 2100 0 0');
+  bf.cliCommand('aux 1 35 1 1700 2100 0 0');
   bf.cliCommand('set rc_smoothing = OFF');
   bf.cliCommand('save', 500);
   setLevelState();
@@ -97,6 +99,17 @@ describe('Phase 1 gate: SITL-in-WASM lockstep bridge', () => {
     const spread = Math.max(...m) - Math.min(...m);
     expect(spread).toBeGreaterThan(0.3); // strong differential (no gyro feedback)
     setRC(1500, 1500, 1000, 1500, 1000); // disarm for later tests
+    fly(300);
+  });
+
+  it('exports genuine Betaflight turtle/crash-flip mode state', () => {
+    setRC(1500, 1500, 1000, 1500, 1000, 1800);
+    fly(200);
+    setRC(1900, 1500, 1000, 1500, 1800, 1800);
+    fly(500);
+    expect(bf.armed).toBe(true);
+    expect(bf.crashFlipActive).toBe(true);
+    setRC(1500, 1500, 1000, 1500, 1000, 1000);
     fly(300);
   });
 
