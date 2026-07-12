@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FPVsim</title>
     <style>
+      :root { color-scheme: dark; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #101418; }
       #app { position: fixed; inset: 0; }
       canvas { display: block; }
@@ -13,15 +14,50 @@
         background: #300; color: #fff; font: 16px/1.5 monospace; padding: 2rem;
         white-space: pre-wrap; z-index: 100;
       }
-      #hud {
-        position: fixed; top: 8px; left: 8px; color: #9f9; z-index: 10;
-        font: 12px/1.4 monospace; text-shadow: 0 0 2px #000;
+      .hud { position: fixed; z-index: 10; font: 13px/1.45 monospace; color: #d9ffe0;
+        text-shadow: 0 1px 2px #000a; pointer-events: none; user-select: none; }
+      #hud-tl { top: 10px; left: 12px; }
+      #hud-tr { top: 10px; right: 12px; text-align: right; }
+      #hud-bc { bottom: 34px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 15px; }
+      #armed-banner { font-size: 17px; font-weight: 700; letter-spacing: 0.1em; }
+      .disarmed { color: #9db3c0; }
+      .armed { color: #57ff7a; }
+      .crashed { color: #ff5757; }
+      #toast {
+        position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+        background: #123a18e0; border: 1px solid #2c7a3d; color: #baffca;
+        font: 12px/1.5 monospace; padding: 6px 14px; border-radius: 6px;
+        opacity: 0; transition: opacity 0.25s; z-index: 30; max-width: 70vw;
+        white-space: pre-wrap;
       }
+      #throttle-bar { position: fixed; left: 12px; bottom: 34px; width: 10px; height: 130px;
+        border: 1px solid #ffffff55; border-radius: 3px; z-index: 10; }
+      #throttle-fill { position: absolute; bottom: 0; left: 0; right: 0; background: #57ff7a99; height: 0%; }
+      #panel {
+        position: fixed; top: 0; right: 0; bottom: 0; width: 330px; z-index: 20;
+        background: #0e1319ee; border-left: 1px solid #2a3540; color: #cfe3f0;
+        font: 12px/1.6 monospace; padding: 14px; overflow-y: auto; display: none;
+      }
+      #panel h3 { margin: 12px 0 4px; font-size: 12px; color: #7fd0ff; }
+      #panel label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 2px 0; }
+      #panel input[type=range] { width: 150px; }
+      #panel select, #panel input[type=number] { width: 70px; background: #16202b; color: inherit; border: 1px solid #2a3540; }
+      #panel textarea { width: 100%; height: 90px; background: #16202b; color: #cfe3f0; border: 1px solid #2a3540; font: 11px/1.4 monospace; }
+      #panel button { background: #1d3a55; color: #cfe3f0; border: 1px solid #35597c; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+      #cli-out { max-height: 160px; overflow-y: auto; white-space: pre-wrap; background: #0a0e13; padding: 6px; border-radius: 4px; font-size: 11px; }
+      #help { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 10;
+        font: 11px/1.4 monospace; color: #ffffff70; user-select: none; }
     </style>
   </head>
   <body>
     <div id="app"></div>
-    <div id="hud"></div>
+    <div class="hud" id="hud-tl"></div>
+    <div class="hud" id="hud-tr"></div>
+    <div class="hud" id="hud-bc"><span id="armed-banner" class="disarmed">DISARMED</span></div>
+    <div id="throttle-bar"><div id="throttle-fill"></div></div>
+    <div id="toast"></div>
+    <div id="help">Enter arm/disarm · WASD+arrows or gamepad · R reset · ` panel</div>
+    <div id="panel"></div>
     <div id="fatal"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

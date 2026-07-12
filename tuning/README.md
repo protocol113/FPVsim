@@ -1,0 +1,80 @@
+# Tuning bridge — how to tune the sim by feel
+
+**Workflow:** fly → describe the feel in plain language → the tuning agent edits
+`tuning/params.json` → the running sim applies it live (toast shows what
+changed, no reload, no re-arm) → fly again. Telemetry lands in
+`tuning/telemetry/session-<n>.json` on every disarm (flight stats + the exact
+params in force), so the agent can verify effects objectively.
+
+`params.json` is a **partial override** of the built-in defaults in
+`sim/src/physics/params.ts`. Only put keys you want to change. Invalid JSON is
+ignored (dev server logs a warning, sim keeps last good values).
+
+Betaflight-side tuning (PIDs, rates, filters) is separate: paste CLI commands
+in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
+
+## Param dictionary — feel language → knob
+
+### "Punch-out feels mushy / too violent" — motor response
+| Param | Default | Units | Effect |
+|---|---|---|---|
+| `rotorInertia` | 2.5e-6 | kg·m² | Higher = slower spool both ways = mushier punch AND softer braking. Spool τ ≈ 15 ms at default; real 5" feel lives ~15–30 ms. |
+| `maxPhaseCurrent` | 60 | A | Caps accel/brake torque. Lower = weaker punch, gentler throttle. |
+| `motorKvRpmPerVolt` | 1750 | rpm/V | Higher = more top-end RPM, more violent everything. |
+| `motorResistance` | 0.06 | Ω | Higher = more heat-soak feel, softer under load. |
+
+### "Feels heavy / floaty" — mass & thrust
+| Param | Default | Units | Effect |
+|---|---|---|---|
+| `mass` | 0.772 | kg | Directly: heavier = more momentum, slower direction changes. |
+| `cT` | 9.7e-7 | N/(rad/s)² | Prop thrust constant. Higher = hover at lower throttle, more total grunt. Hover throttle currently ≈ 31%. |
+| `cV` | 4.5e-5 | N/(rad/s)/(m/s) | Inflow correction: higher = thrust dies faster in a climb / builds in descent. Affects "prop grip" in vertical moves. |
+| `inertia` | [0.0025, 0.0021, 0.0043] | kg·m² | Body inertia [roll, pitch, yaw]. Higher = lazier rotations for the same rates (FC compensates; shows up as PID strain/overshoot). |
+
+### "Too floaty in dives / glides forever" — drag
+| Param | Default | Units | Effect |
+|---|---|---|---|
+| `rotorDragCoeff` | [0.3, 0.3, 0.15] | 1/s | Prop-induced linear drag [x fwd, y right, z]. THE translational-feel knob: higher xy = quad "bites" and stops sooner, lower = icy/slippery. Scales with prop speed (vanishes motors-off). |
+| `bodyDragCdA` | [0.015, 0.015, 0.0061] | m² | Quadratic frame drag per body axis. z entry sets motors-off terminal speed (~160 km/h). x/y matter at speed: higher = lower top speed, harder wind-braking. |
+
+### "Battery feels wrong" — sag & endurance
+| Param | Default | Units | Effect |
+|---|---|---|---|
+| `batteryR0` | 0.035 | Ω | Instant sag per amp. Higher = punches pull the pack down harder (soft/tired pack feel). |
+| `batteryR1` / `batteryC1` | 0.01 / 1.0 | Ω / F | Slow-recovery sag component (τ = 10 ms·… seconds-scale droop under sustained load). |
+| `batteryCapacityAh` | 1.3 | Ah | Endurance. |
+| `batteryCells` | 6 | – | Pack voltage (with Kv sets the whole power envelope). |
+
+### "Ground behavior" 
+| Param | Default | Units | Effect |
+|---|---|---|---|
+| `groundEffectMaxRatio` | 1.25 | – | Thrust bonus ceiling near ground. Higher = more cushion/wobble on low hovers. `groundEffectEnabled` to kill it. |
+| `restitution` | 0.3 | – | Crash bounciness. |
+| `friction` | 0.6 | – | Horizontal velocity kept on touchdown. |
+| `propStrikeImpulse` | 0.5 | N·s | Impact impulse that counts as a crash (kills motors until R). Higher = more forgiving landings. |
+
+### "Forward flight pitch behavior" (Phase 5 — coefficients currently 0)
+| Param | Default | Units | Effect |
+|---|---|---|---|
+| `aeroMomentCoeff` | [0,0,0] | N·m/(m/s) | Lumped velocity-dependent moments [roll←sideslip, pitch←fwd speed, yaw←sideslip]. `[1]` positive = nose-up with speed (the classic forward-flight pitch-up). |
+| `rateDamping` | [0,0,0] | N·m/(rad/s) | Raw aerodynamic damping on body rates. Small values calm oscillation without touching PIDs. |
+
+### Loop rates (don't touch casually)
+| Param | Default | Effect |
+|---|---|---|
+| `physicsRateHz` | 2000 | Body integration rate. |
+| `sitlRateHz` | 8000 | Betaflight gyro/PID virtual rate. Must be an integer multiple of physicsRateHz. |
+| `rcFrameIntervalUs` | 20000 | Virtual radio frame interval (50 Hz). Lower = crisper stick feel (250 Hz ELRS ≈ 4000). Must stay strictly periodic. |
+
+## Telemetry session contents
+
+Each `session-<n>.json`: timestamp, flight duration, full param snapshot,
+`minVbat`, `maxSpeedMs`, `maxRpm`, `maxCurrentA`, `crashes`,
+`hoverThrottlePct` (mean throttle while altitude-stable — compare to the
+28–35% target band).
+
+## Reference numbers (defaults)
+
+Hover ≈ 31% throttle · punch-out spool τ ≈ 15 ms · full-stick roll = 670°/s
+(ACTUAL rates 20/54/67) · motors-off terminal dive ≈ 160 km/h · 6S sags
+25.2 V → ~16 V on a full-throttle punch.

@@ -1,42 +1,40 @@
 /**
  * SharedArrayBuffer layout — the single source of truth for every offset.
  *
- * All cross-thread state exchange in the sim goes through one SAB, divided
- * into fixed-size regions. Each region that carries multi-word payloads is
- * guarded by a seqlock (see seqlock.ts). Regions that are single int32 flags
- * are accessed with plain Atomics.
+ * All cross-thread state exchange goes through one SAB, divided into fixed
+ * regions. Multi-word payloads are guarded by a seqlock (seqlock.ts, word 0
+ * of the region, payload at +8). Single int32 flags use plain Atomics.
  *
- * Layout (all offsets in BYTES, all regions 8-byte aligned):
+ * Regions (offsets in BYTES, 8-byte aligned):
+ *   [0..64)      CONTROL    — int32 flags/counters (Atomics only)
+ *   [64..192)    RC_INPUT   — seqlock + f32[16] channels (main → worker),
+ *                             raw 1000..2000, AETR + AUX order
+ *   [192..448)   FC_OUT     — reserved (motor outputs live in TELEMETRY)
+ *   [448..1216)  POSE       — seqlock + f64[15] pose snapshot (worker → main)
+ *   [1216..2240) TELEMETRY  — seqlock + f32[32] (worker → main, ~20 Hz)
  *
- *   [0..64)      CONTROL      — int32 flags: run state, counters (Atomics only)
- *   [64..192)    RC_INPUT     — seqlock + 16 float32 channels, written by main
- *                               thread (gamepad/keyboard), read by FC worker
- *   [192..448)   FC_OUT       — seqlock + motor outputs + arming/FC status,
- *                               written by FC side of the sim worker
- *   [448..1216)  POSE         — seqlock + double-buffered pose snapshots
- *                               (position, quaternion, velocity, timestamps),
- *                               written by physics, read by render
- *   [1216..2240) TELEMETRY    — seqlock + loop rates, V_batt, RPM[4], SoC,
- *                               gyro stats, written by physics worker at low
- *                               rate, read by UI
- *
- * Writer pattern (seqlock): Atomics.store(seq, odd) → write payload →
- * Atomics.store(seq, even). Readers retry while seq is odd or changed.
- * No Atomics.wait anywhere on the main thread.
+ * Writer: Atomics.store(seq, odd) → write payload → Atomics.store(seq, even).
+ * Readers retry on odd/changed seq. No Atomics.wait on the main thread.
  */
 
 export const SAB_SIZE = 4096;
 
-// ---- CONTROL region: int32 indices (use with Int32Array view) ----
+// ---- CONTROL region: int32 indices (Int32Array view at offset 0) ----
 export const CTRL_I32 = {
   /** 1 while the sim loop should run; 0 requests worker shutdown. */
   RUN: 0,
-  /** Physics steps executed (wraps; UI reads for loop-rate display). */
+  /** Physics steps executed (wraps). */
   PHYS_STEP_COUNT: 1,
-  /** SITL scheduler invocations executed (wraps). */
+  /** SITL scheduler ticks executed (wraps). */
   FC_STEP_COUNT: 2,
-  /** Set to 1 by UI to request re-arm-safe reset (worker clears). */
+  /** Set to 1 by UI to request physics reset (worker clears). */
   RESET_REQUEST: 3,
+  /** 1 when FC is armed (worker-written). */
+  ARMED: 4,
+  /** 1 after a crash until reset (worker-written). */
+  CRASHED: 5,
+  /** FC soft reboot count (worker-written). */
+  FC_REBOOTS: 6,
 } as const;
 
 export const REGION = {
@@ -47,13 +45,48 @@ export const REGION = {
   TELEMETRY: { byteOffset: 1216, byteLength: 1024 },
 } as const;
 
-// ---- RC_INPUT payload (float32 words after the seqlock word) ----
 export const RC_CHANNELS = 16;
 
-// ---- POSE payload layout (float64 words) ----
-// [0] t_virtual_s, [1..3] position NED m, [4..7] quat wxyz,
-// [8..10] velocity NED m/s, [11..13] angular velocity body rad/s
-export const POSE_F64_WORDS = 14;
+// ---- POSE payload (f64 indices after the seqlock header) ----
+export const POSE_F64 = {
+  T_VIRTUAL_US: 0,
+  POS_N: 1,
+  POS_E: 2,
+  POS_D: 3,
+  QUAT_W: 4,
+  QUAT_X: 5,
+  QUAT_Y: 6,
+  QUAT_Z: 7,
+  VEL_N: 8,
+  VEL_E: 9,
+  VEL_D: 10,
+  OMEGA_X: 11,
+  OMEGA_Y: 12,
+  OMEGA_Z: 13,
+  WORDS: 15,
+} as const;
+
+// ---- TELEMETRY payload (f32 indices after the seqlock header) ----
+export const TELEM_F32 = {
+  PHYS_HZ: 0, // achieved physics rate
+  REALTIME_FACTOR: 1, // virtual/wall speed of the sim loop (should be ~1)
+  VBAT: 2,
+  SOC: 3,
+  CURRENT: 4,
+  MAH: 5,
+  RPM_0: 6,
+  RPM_1: 7,
+  RPM_2: 8,
+  RPM_3: 9,
+  MOTOR_0: 10, // normalized FC outputs
+  MOTOR_1: 11,
+  MOTOR_2: 12,
+  MOTOR_3: 13,
+  SPEED: 14, // m/s ground speed
+  ALTITUDE: 15, // m above ground
+  ARMING_FLAGS: 16, // Betaflight armingDisableFlags bits (as float, <2^24)
+  WORDS: 32,
+} as const;
 
 export function createSAB(): SharedArrayBuffer {
   if (typeof SharedArrayBuffer === 'undefined') {

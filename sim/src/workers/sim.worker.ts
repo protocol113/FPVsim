@@ -1,53 +1,332 @@
 /**
- * Sim worker — hosts Betaflight SITL (WASM) and the physics loop, co-located
- * per SPEC.md (lockstep makes co-location natural).
+ * Sim worker — hosts Betaflight SITL (WASM) + physics in lockstep, paced to
+ * wall clock with a fixed-timestep accumulator (never stepped from rAF).
  *
- * Phase 1: boots SITL in-browser, runs a 1-virtual-second lockstep benchmark,
- * reports to the main thread. Phase 2 adds the physics loop.
+ * main thread → worker: RC via SAB seqlock, params via postMessage,
+ *   reset via CONTROL flag.
+ * worker → main: pose + telemetry via SAB seqlocks, status via CONTROL.
  */
-import { CTRL_I32 } from '../sab/layout';
+import { CTRL_I32, REGION, POSE_F64, TELEM_F32, RC_CHANNELS } from '../sab/layout';
+import { SeqlockReader, SeqlockWriter } from '../sab/seqlock';
 import { Betaflight, StateIndex } from '../fc/betaflight';
+import { SimLoop } from '../sim/loop';
+import { defaultParams, mergeParams, PhysicsParams } from '../physics/params';
 
-let ctrl: Int32Array | null = null;
+const EEPROM_DB = 'fpvsim';
+const EEPROM_STORE = 'kv';
+const EEPROM_KEY = 'eeprom';
 
-async function bootSITL(): Promise<void> {
-  // served from public/bf/ — same origin, COEP-safe. URL built at runtime so
-  // Vite's import analysis doesn't try to bundle a /public asset.
+let ctrl: Int32Array;
+let rcReader: SeqlockReader;
+let poseWriter: SeqlockWriter;
+let telemWriter: SeqlockWriter;
+let loop: SimLoop | null = null;
+let params: PhysicsParams = { ...defaultParams };
+let pendingParams: PhysicsParams | null = null;
+
+const rcScratch = new Float32Array(RC_CHANNELS);
+
+// ---------------- IndexedDB persistence for eeprom.bin ----------------
+
+function idbOpen(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(EEPROM_DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(EEPROM_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGet(key: string): Promise<Uint8Array | undefined> {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(EEPROM_STORE, 'readonly');
+    const req = tx.objectStore(EEPROM_STORE).get(key);
+    req.onsuccess = () => resolve(req.result as Uint8Array | undefined);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbSet(key: string, value: Uint8Array): Promise<void> {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(EEPROM_STORE, 'readwrite');
+    tx.objectStore(EEPROM_STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// ---------------- FC boot + default sim config ----------------
+
+function post(msg: object): void {
+  (self as unknown as Worker).postMessage(msg);
+}
+
+/** Apply the sim's default config on a factory-fresh FC and save. */
+function applyDefaultSimConfig(bf: Betaflight): void {
+  bf.cliEnter();
+  bf.cliCommand('aux 0 0 0 1700 2100 0 0'); // ARM on AUX1
+  bf.cliCommand('set rates_type = ACTUAL');
+  for (const ax of ['roll', 'pitch', 'yaw']) {
+    bf.cliCommand(`set ${ax}_rc_rate = 20`); // 200 deg/s center
+    bf.cliCommand(`set ${ax}_expo = 54`);
+    bf.cliCommand(`set ${ax}_srate = 67`); // 670 deg/s max
+  }
+  bf.cliCommand('set motor_poles = 14');
+  bf.cliCommand('set small_angle = 180'); // allow arming at any attitude
+  bf.cliCommand('save', 500);
+}
+
+async function bootFC(): Promise<Betaflight> {
   const bfUrl = new URL('/bf/bf_sitl.mjs', self.location.origin).href;
   const factory = (await import(/* @vite-ignore */ bfUrl)).default;
+  const savedEeprom = await idbGet(EEPROM_KEY).catch(() => undefined);
   const bf = await Betaflight.create(factory, {
+    eeprom: savedEeprom,
     onPrint: () => {},
-    onPrintErr: (t) => console.warn('[bf!]', t),
+    onPrintErr: (t: string) => console.warn('[bf!]', t),
   });
 
+  // level, still state for gyro calibration
   bf.state.fill(0);
   bf.state[StateIndex.ACC_Z] = -9.81;
   bf.state[StateIndex.QUAT_W] = 1;
   bf.state[StateIndex.BARO_PA] = 101325;
+  bf.rc.fill(1000);
+  bf.rc[0] = bf.rc[1] = bf.rc[3] = 1500;
+  bf.rcFrame();
+  bf.run(4000); // boot + gyro cal
 
-  const t0 = performance.now();
-  for (let i = 0; i < 8000; i++) {
-    bf.step(125);
-    if (ctrl) Atomics.add(ctrl, CTRL_I32.FC_STEP_COUNT, 1);
+  if (!savedEeprom) {
+    post({ type: 'status', text: 'first boot: applying default sim config' });
+    applyDefaultSimConfig(bf);
+    bf.run(2000);
+    await idbSet(EEPROM_KEY, bf.readEeprom());
   }
-  const wallMs = performance.now() - t0;
-
-  (self as unknown as Worker).postMessage({
-    type: 'sitl-ready',
-    armed: bf.armed,
-    virtualSecPerWallSec: 1000 / wallMs,
-    micros: bf.microsVirtual,
-  });
+  return bf;
 }
 
-self.onmessage = (e: MessageEvent) => {
+// ---------------- CLI passthrough (diff paste box, debug console) ----------------
+
+function runCliText(text: string): string {
+  if (!loop) return 'FC not ready';
+  const bf = loop.bf;
+  let out = bf.cliEnter();
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    out += bf.cliCommand(line, 60);
+  }
+  // leave CLI cleanly unless the script already saved/exited (rebooted)
+  out += bf.cliCommand('exit', 400);
+  void idbSet(EEPROM_KEY, bf.readEeprom());
+  return out;
+}
+
+// ---------------- real-time loop ----------------
+
+let lastWall = 0;
+let telemAccumUs = 0;
+let statSteps = 0;
+let statWindowStart = 0;
+let physHzAchieved = 0;
+let armedPrev = false;
+
+// session telemetry accumulators (for the tuning bridge)
+const session = {
+  startUs: 0,
+  minVbat: 99,
+  maxSpeed: 0,
+  maxRpm: 0,
+  maxCurrent: 0,
+  crashes: 0,
+  throttleSamplesNearHover: [] as number[],
+};
+
+function resetSessionStats(): void {
+  session.startUs = loop ? loop.virtualUs : 0;
+  session.minVbat = 99;
+  session.maxSpeed = 0;
+  session.maxRpm = 0;
+  session.maxCurrent = 0;
+  session.crashes = 0;
+  session.throttleSamplesNearHover = [];
+}
+
+function sessionSummary(): object {
+  const hover = session.throttleSamplesNearHover;
+  const hoverThrottle =
+    hover.length > 20 ? hover.reduce((a, b) => a + b, 0) / hover.length : null;
+  return {
+    at: new Date().toISOString(),
+    durationS: loop ? (loop.virtualUs - session.startUs) / 1e6 : 0,
+    params,
+    minVbat: session.minVbat,
+    maxSpeedMs: session.maxSpeed,
+    maxRpm: session.maxRpm,
+    maxCurrentA: session.maxCurrent,
+    crashes: session.crashes,
+    hoverThrottlePct: hoverThrottle,
+  };
+}
+
+function tick(): void {
+  if (!loop || !ctrl) return;
+  const now = performance.now();
+  let wallDtMs = now - lastWall;
+  lastWall = now;
+  if (wallDtMs > 50) wallDtMs = 50; // stall clamp: sim slows instead of spiraling
+
+  // params hot-apply between macro ticks
+  if (pendingParams) {
+    params = pendingParams;
+    pendingParams = null;
+    loop.applyParams(params);
+  }
+
+  // RC in
+  rcReader.read(() => {
+    for (let i = 0; i < RC_CHANNELS; i++) rcScratch[i] = rcReader.payloadF32[i];
+  });
+  for (let i = 0; i < RC_CHANNELS; i++) {
+    const v = rcScratch[i];
+    loop.bf.rc[i] = v >= 900 && v <= 2100 ? v : 1000;
+  }
+
+  // reset request
+  if (Atomics.load(ctrl, CTRL_I32.RESET_REQUEST) === 1) {
+    loop.quad.reset(0.05);
+    Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 0);
+  }
+
+  // fixed-timestep accumulator
+  const steps = Math.round((wallDtMs / 1000) * params.physicsRateHz);
+  for (let i = 0; i < steps; i++) {
+    loop.stepPhysics();
+    Atomics.add(ctrl, CTRL_I32.PHYS_STEP_COUNT, 1);
+  }
+  statSteps += steps;
+  telemAccumUs += steps * (1e6 / params.physicsRateHz);
+  // achieved physics rate over a rolling ~1 s wall window
+  if (statWindowStart === 0) statWindowStart = now;
+  if (now - statWindowStart >= 1000) {
+    physHzAchieved = (statSteps * 1000) / (now - statWindowStart);
+    statSteps = 0;
+    statWindowStart = now;
+  }
+
+  const q = loop.quad.s;
+
+  // session accumulators
+  const speed = Math.hypot(q.velocity[0], q.velocity[1], q.velocity[2]);
+  session.minVbat = Math.min(session.minVbat, q.batteryVterm);
+  session.maxSpeed = Math.max(session.maxSpeed, speed);
+  session.maxCurrent = Math.max(session.maxCurrent, q.batteryCurrent);
+  for (let i = 0; i < 4; i++) {
+    session.maxRpm = Math.max(session.maxRpm, (q.motorOmega[i] * 60) / (2 * Math.PI));
+  }
+  if (loop.bf.armed && Math.abs(q.velocity[2]) < 0.3 && -q.position[2] > 0.5) {
+    if (session.throttleSamplesNearHover.length < 5000) {
+      session.throttleSamplesNearHover.push((loop.bf.rc[2] - 1000) / 10);
+    }
+  }
+
+  // pose out (every macro tick)
+  poseWriter.write(() => {
+    const p = poseWriter.payloadF64;
+    p[POSE_F64.T_VIRTUAL_US] = loop!.virtualUs;
+    p[POSE_F64.POS_N] = q.position[0];
+    p[POSE_F64.POS_E] = q.position[1];
+    p[POSE_F64.POS_D] = q.position[2];
+    p[POSE_F64.QUAT_W] = q.quat[0];
+    p[POSE_F64.QUAT_X] = q.quat[1];
+    p[POSE_F64.QUAT_Y] = q.quat[2];
+    p[POSE_F64.QUAT_Z] = q.quat[3];
+    p[POSE_F64.VEL_N] = q.velocity[0];
+    p[POSE_F64.VEL_E] = q.velocity[1];
+    p[POSE_F64.VEL_D] = q.velocity[2];
+    p[POSE_F64.OMEGA_X] = q.omega[0];
+    p[POSE_F64.OMEGA_Y] = q.omega[1];
+    p[POSE_F64.OMEGA_Z] = q.omega[2];
+  });
+
+  Atomics.store(ctrl, CTRL_I32.ARMED, loop.bf.armed ? 1 : 0);
+  Atomics.store(ctrl, CTRL_I32.CRASHED, q.crashed ? 1 : 0);
+  Atomics.store(ctrl, CTRL_I32.FC_REBOOTS, loop.bf.rebootCount);
+
+  // crash bookkeeping (rising edge)
+  if (q.crashed && !crashedPrev) session.crashes++;
+  crashedPrev = q.crashed;
+
+  // telemetry out at ~20 Hz
+  if (telemAccumUs >= 50_000) {
+    telemAccumUs = 0;
+    telemWriter.write(() => {
+      const t = telemWriter.payloadF32;
+      t[TELEM_F32.PHYS_HZ] = physHzAchieved;
+      t[TELEM_F32.REALTIME_FACTOR] = physHzAchieved / params.physicsRateHz;
+      t[TELEM_F32.VBAT] = q.batteryVterm;
+      t[TELEM_F32.SOC] = q.batterySoC;
+      t[TELEM_F32.CURRENT] = q.batteryCurrent;
+      t[TELEM_F32.MAH] = q.mahDrawn;
+      for (let i = 0; i < 4; i++) {
+        t[TELEM_F32.RPM_0 + i] = (q.motorOmega[i] * 60) / (2 * Math.PI);
+        t[TELEM_F32.MOTOR_0 + i] = loop!.bf.motors[i];
+      }
+      t[TELEM_F32.SPEED] = speed;
+      t[TELEM_F32.ALTITUDE] = -q.position[2];
+      t[TELEM_F32.ARMING_FLAGS] = loop!.bf.armingDisableFlags;
+    });
+  }
+
+  // disarm edge → emit tuning session summary
+  const armedNow = loop.bf.armed;
+  if (armedPrev && !armedNow) {
+    post({ type: 'telemetry-session', summary: sessionSummary() });
+    void idbSet(EEPROM_KEY, loop.bf.readEeprom());
+    resetSessionStats();
+  }
+  armedPrev = armedNow;
+}
+
+let crashedPrev = false;
+let timer: ReturnType<typeof setInterval> | null = null;
+
+self.onmessage = async (e: MessageEvent) => {
   const msg = e.data;
   if (msg?.type === 'init' && msg.sab instanceof SharedArrayBuffer) {
-    ctrl = new Int32Array(msg.sab, 0, 16);
+    ctrl = new Int32Array(msg.sab, REGION.CONTROL.byteOffset, 16);
+    rcReader = new SeqlockReader(msg.sab, REGION.RC_INPUT.byteOffset, REGION.RC_INPUT.byteLength);
+    poseWriter = new SeqlockWriter(msg.sab, REGION.POSE.byteOffset, REGION.POSE.byteLength);
+    telemWriter = new SeqlockWriter(
+      msg.sab,
+      REGION.TELEMETRY.byteOffset,
+      REGION.TELEMETRY.byteLength,
+    );
     Atomics.store(ctrl, CTRL_I32.RUN, 1);
-    (self as unknown as Worker).postMessage({ type: 'ready' });
-    bootSITL().catch((err) => {
-      (self as unknown as Worker).postMessage({ type: 'sitl-error', error: String(err) });
-    });
+    try {
+      const bf = await bootFC();
+      loop = new SimLoop(bf, params);
+      loop.quad.reset(0.05);
+      resetSessionStats();
+      lastWall = performance.now();
+      timer = setInterval(tick, 4);
+      post({ type: 'sim-ready' });
+    } catch (err) {
+      post({ type: 'sim-error', error: String(err) });
+      console.error(err);
+    }
+  } else if (msg?.type === 'params' && msg.params) {
+    pendingParams = mergeParams(defaultParams, msg.params as Partial<PhysicsParams>);
+    post({ type: 'params-applied', changed: msg.changed ?? [] });
+  } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
+    const output = runCliText(msg.text);
+    post({ type: 'cli-output', output });
+  } else if (msg?.type === 'request-telemetry-session') {
+    post({ type: 'telemetry-session', summary: sessionSummary() });
+  } else if (msg?.type === 'stop') {
+    if (timer) clearInterval(timer);
+    Atomics.store(ctrl, CTRL_I32.RUN, 0);
   }
 };

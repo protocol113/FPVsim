@@ -1,0 +1,3 @@
+{
+  "_comment": "Partial override of sim/src/physics/params.ts defaults. See tuning/README.md."
+}

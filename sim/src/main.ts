@@ -1,9 +1,11 @@
 /**
- * Main thread: orchestration, cross-origin-isolation check, hello scene.
- * Gamepad polling / UI arrive in Phase 3.
+ * Main thread: orchestration, input polling, rendering, HUD, debug panel,
+ * tuning-bridge client. Physics/FC live in the sim worker.
  */
-import * as THREE from 'three';
-import { createSAB, CTRL_I32 } from './sab/layout';
+import { createSAB, CTRL_I32, REGION, POSE_F64, TELEM_F32 } from './sab/layout';
+import { SeqlockWriter, SeqlockReader } from './sab/seqlock';
+import { InputManager } from './input/input';
+import { SimRenderer, defaultRenderSettings } from './render/scene';
 
 function fatal(message: string): never {
   const el = document.getElementById('fatal')!;
@@ -12,88 +14,287 @@ function fatal(message: string): never {
   throw new Error(message);
 }
 
-// ---- Gate: cross-origin isolation (SPEC non-negotiable #6) ----
 if (!crossOriginIsolated) {
   fatal(
     'crossOriginIsolated === false.\n' +
-      'SharedArrayBuffer is unavailable, so the FC/physics workers cannot run.\n' +
-      'Serve with COOP: same-origin and COEP: require-corp (vite.config.ts sets ' +
-      'these; if you are behind a proxy or static host, fix the headers there).',
+      'SharedArrayBuffer is unavailable, so the sim workers cannot run.\n' +
+      'Serve with COOP: same-origin and COEP: require-corp.',
   );
 }
 
-const hud = document.getElementById('hud')!;
-hud.textContent = 'crossOriginIsolated: true';
+// ---------------- SAB + worker ----------------
 
-// ---- SAB handshake with the sim worker (stub in Phase 0) ----
 const sab = createSAB();
-const ctrl = new Int32Array(sab, 0, 16);
-const simWorker = new Worker(new URL('./workers/sim.worker.ts', import.meta.url), {
-  type: 'module',
-});
-simWorker.onmessage = (e) => {
-  if (e.data?.type === 'ready') {
-    hud.textContent += ` | sim worker: ready (RUN=${Atomics.load(ctrl, CTRL_I32.RUN)})`;
-  } else if (e.data?.type === 'sitl-ready') {
-    hud.textContent += ` | SITL: booted, ${e.data.virtualSecPerWallSec.toFixed(0)}x real-time @8kHz`;
-  } else if (e.data?.type === 'sitl-error') {
-    hud.textContent += ` | SITL ERROR: ${e.data.error}`;
+const ctrl = new Int32Array(sab, REGION.CONTROL.byteOffset, 16);
+const rcWriter = new SeqlockWriter(sab, REGION.RC_INPUT.byteOffset, REGION.RC_INPUT.byteLength);
+const poseReader = new SeqlockReader(sab, REGION.POSE.byteOffset, REGION.POSE.byteLength);
+const telemReader = new SeqlockReader(sab, REGION.TELEMETRY.byteOffset, REGION.TELEMETRY.byteLength);
+
+const worker = new Worker(new URL('./workers/sim.worker.ts', import.meta.url), { type: 'module' });
+
+// ---------------- UI elements ----------------
+
+const hudTL = document.getElementById('hud-tl')!;
+const hudTR = document.getElementById('hud-tr')!;
+const armedBanner = document.getElementById('armed-banner')!;
+const throttleFill = document.getElementById('throttle-fill')!;
+const toastEl = document.getElementById('toast')!;
+const panel = document.getElementById('panel')!;
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+function toast(text: string, ms = 2600): void {
+  toastEl.textContent = text;
+  toastEl.style.opacity = '1';
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toastEl.style.opacity = '0'), ms);
+}
+
+// ---------------- input ----------------
+
+const input = new InputManager(rcWriter);
+input.onReset = () => {
+  input.armed = false;
+  Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
+  toast('reset');
+};
+input.onArmToggle = (armed) => {
+  if (armed && Atomics.load(ctrl, CTRL_I32.CRASHED) === 1) {
+    Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   }
 };
-simWorker.postMessage({ type: 'init', sab });
 
-// ---- Three.js hello scene: ground grid + a gate + orbiting camera ----
-const app = document.getElementById('app')!;
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
-renderer.setSize(innerWidth, innerHeight);
-app.appendChild(renderer.domElement);
+// ---------------- renderer ----------------
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87b5d8);
-scene.fog = new THREE.Fog(0x87b5d8, 80, 300);
+const settings = { ...defaultRenderSettings };
+const renderer = new SimRenderer(document.getElementById('app')!, settings);
 
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 500);
+// ---------------- debug panel ----------------
 
-const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x3a4a30, 1.2);
-scene.add(hemi);
-
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(400, 400),
-  new THREE.MeshLambertMaterial({ color: 0x4a6b3a }),
-);
-ground.rotation.x = -Math.PI / 2;
-scene.add(ground);
-scene.add(new THREE.GridHelper(400, 80, 0x304828, 0x304828));
-
-// one placeholder gate so there is something 3D to look at
-const gate = new THREE.Mesh(
-  new THREE.TorusGeometry(2.5, 0.15, 8, 24),
-  new THREE.MeshLambertMaterial({ color: 0xff5522 }),
-);
-gate.position.set(0, 3, -10);
-scene.add(gate);
-
-let frames = 0;
-let lastFpsT = performance.now();
-function frame(t: number) {
-  const a = t * 0.0003;
-  camera.position.set(Math.sin(a) * 18, 6, Math.cos(a) * 18);
-  camera.lookAt(0, 2, 0);
-  renderer.render(scene, camera);
-  frames++;
-  const now = performance.now();
-  if (now - lastFpsT > 1000) {
-    hud.textContent = hud.textContent.replace(/ \| \d+ fps$/, '') + ` | ${frames} fps`;
-    frames = 0;
-    lastFpsT = now;
+let panelOpen = false;
+window.addEventListener('keydown', (e: KeyboardEvent) => {
+  if (e.code === 'Backquote') {
+    panelOpen = !panelOpen;
+    panel.style.display = panelOpen ? 'block' : 'none';
   }
-  requestAnimationFrame(frame);
-}
-requestAnimationFrame(frame);
-
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
 });
+
+function buildPanel(): void {
+  panel.innerHTML = `
+    <h3>view</h3>
+    <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
+    <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
+    <label>resolution <input id="p-res" type="range" min="30" max="100" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${Math.round(settings.resolutionScale * 100)}%</span></label>
+    <h3>gamepad (detected: <span id="p-gp">none</span>)</h3>
+    <div id="p-map"></div>
+    <h3>Betaflight CLI (paste diff, then Apply)</h3>
+    <textarea id="p-cli" placeholder="set p_pitch = 55&#10;set roll_srate = 70&#10;save"></textarea>
+    <button id="p-cli-send">Apply to FC</button>
+    <div id="cli-out"></div>
+    <h3>tuning bridge</h3>
+    <div>edit <b>tuning/params.json</b> — applies live.<br>telemetry sessions →
+    <b>tuning/telemetry/</b> on disarm.</div>
+  `;
+  const bind = (id: string, cb: (v: number) => void, label: string, fmt: (v: number) => string) => {
+    const el = document.getElementById(id) as HTMLInputElement;
+    el.addEventListener('input', () => {
+      const v = Number(el.value);
+      cb(v);
+      document.getElementById(`${id}-v`)!.textContent = fmt(v);
+      renderer.applySettings();
+    });
+    void label;
+  };
+  bind('p-fov', (v) => (settings.fovDeg = v), 'fov', (v) => `${v}`);
+  bind('p-tilt', (v) => (settings.cameraTiltDeg = v), 'tilt', (v) => `${v}°`);
+  bind('p-res', (v) => (settings.resolutionScale = v / 100), 'res', (v) => `${v}%`);
+
+  // gamepad mapping
+  const mapDiv = document.getElementById('p-map')!;
+  const chans: Array<keyof typeof input.mapping> = ['roll', 'pitch', 'throttle', 'yaw'];
+  mapDiv.innerHTML = chans
+    .map((c) => {
+      const m = input.mapping[c] as { axis: number; invert: boolean };
+      return `<label>${c}
+        axis <select data-ch="${c}" class="p-axis">${[0, 1, 2, 3, 4, 5]
+          .map((a) => `<option value="${a}" ${a === m.axis ? 'selected' : ''}>${a}</option>`)
+          .join('')}</select>
+        inv <input type="checkbox" class="p-inv" data-ch="${c}" ${m.invert ? 'checked' : ''}>
+      </label>`;
+    })
+    .join('');
+  mapDiv.querySelectorAll('.p-axis').forEach((el) =>
+    el.addEventListener('change', () => {
+      const ch = (el as HTMLSelectElement).dataset.ch as 'roll';
+      input.mapping[ch].axis = Number((el as HTMLSelectElement).value);
+      input.saveMapping();
+    }),
+  );
+  mapDiv.querySelectorAll('.p-inv').forEach((el) =>
+    el.addEventListener('change', () => {
+      const ch = (el as HTMLInputElement).dataset.ch as 'roll';
+      input.mapping[ch].invert = (el as HTMLInputElement).checked;
+      input.saveMapping();
+    }),
+  );
+
+  document.getElementById('p-cli-send')!.addEventListener('click', () => {
+    const text = (document.getElementById('p-cli') as HTMLTextAreaElement).value;
+    if (text.trim()) worker.postMessage({ type: 'cli', text });
+  });
+}
+buildPanel();
+
+// ---------------- worker messages ----------------
+
+worker.onmessage = (e) => {
+  const msg = e.data;
+  if (msg?.type === 'sim-ready') {
+    toast('sim ready — Enter to arm, W for throttle', 4000);
+    void loadInitialParams();
+  } else if (msg?.type === 'sim-error') {
+    fatal(`sim worker failed:\n${msg.error}`);
+  } else if (msg?.type === 'status') {
+    toast(msg.text);
+  } else if (msg?.type === 'params-applied') {
+    toast(`params applied: ${msg.changed.join(', ') || '(defaults)'}`);
+  } else if (msg?.type === 'cli-output') {
+    const out = document.getElementById('cli-out');
+    if (out) out.textContent = msg.output.slice(-4000);
+  } else if (msg?.type === 'telemetry-session') {
+    void fetch('/__tuning/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(msg.summary),
+    })
+      .then((r) => r.json())
+      .then((r) => r?.file && toast(`telemetry saved: ${r.file}`))
+      .catch(() => {});
+  }
+};
+
+worker.postMessage({ type: 'init', sab });
+
+// ---------------- tuning bridge client ----------------
+
+let lastParams: Record<string, unknown> = {};
+function pushParams(params: Record<string, unknown>): void {
+  const changed = Object.keys(params).filter(
+    (k) => JSON.stringify(params[k]) !== JSON.stringify(lastParams[k]) && !k.startsWith('_'),
+  );
+  lastParams = params;
+  worker.postMessage({ type: 'params', params, changed });
+}
+
+async function loadInitialParams(): Promise<void> {
+  try {
+    const r = await fetch('/__tuning/params');
+    const p = await r.json();
+    if (p && Object.keys(p).length) pushParams(p);
+  } catch {
+    /* static build: no tuning server */
+  }
+}
+
+if (import.meta.hot) {
+  import.meta.hot.on('fpvsim:params', (data: Record<string, unknown>) => pushParams(data));
+}
+
+// ---------------- pose interpolation + render loop ----------------
+
+const poseA = new Float64Array(POSE_F64.WORDS); // older
+const poseB = new Float64Array(POSE_F64.WORDS); // newer
+const poseScratch = new Float64Array(POSE_F64.WORDS);
+const renderPos = [0, 0, 0];
+const renderQuat = [1, 0, 0, 0];
+let lastPoseWall = 0;
+
+const telem = new Float32Array(TELEM_F32.WORDS);
+
+let fpsFrames = 0;
+let fpsT = performance.now();
+let fps = 0;
+let lastFrameT = performance.now();
+
+function frame(now = performance.now()): void {
+  const dtS = Math.min((now - lastFrameT) / 1000, 0.1);
+  lastFrameT = now;
+
+  input.update(dtS);
+
+  // pull newest pose; keep previous for interpolation
+  const got = poseReader.read(() => {
+    for (let i = 0; i < POSE_F64.WORDS; i++) poseScratch[i] = poseReader.payloadF64[i];
+  });
+  if (got && poseScratch[POSE_F64.T_VIRTUAL_US] !== poseB[POSE_F64.T_VIRTUAL_US]) {
+    poseA.set(poseB);
+    poseB.set(poseScratch);
+    lastPoseWall = now;
+  }
+
+  // interpolate between the two latest worker snapshots (~4 ms apart)
+  const span = poseB[POSE_F64.T_VIRTUAL_US] - poseA[POSE_F64.T_VIRTUAL_US];
+  let alpha = span > 0 ? (now - lastPoseWall) * 1000 / span : 1;
+  alpha = Math.max(0, Math.min(1, alpha));
+  for (let i = 0; i < 3; i++) {
+    renderPos[i] =
+      poseA[POSE_F64.POS_N + i] + (poseB[POSE_F64.POS_N + i] - poseA[POSE_F64.POS_N + i]) * alpha;
+  }
+  // nlerp quats
+  let dot = 0;
+  for (let i = 0; i < 4; i++) dot += poseA[POSE_F64.QUAT_W + i] * poseB[POSE_F64.QUAT_W + i];
+  const sgn = dot < 0 ? -1 : 1;
+  let norm = 0;
+  for (let i = 0; i < 4; i++) {
+    renderQuat[i] =
+      poseA[POSE_F64.QUAT_W + i] + (sgn * poseB[POSE_F64.QUAT_W + i] - poseA[POSE_F64.QUAT_W + i]) * alpha;
+    norm += renderQuat[i] * renderQuat[i];
+  }
+  norm = Math.sqrt(norm) || 1;
+  for (let i = 0; i < 4; i++) renderQuat[i] /= norm;
+
+  renderer.setPoseNED(renderPos, renderQuat);
+  renderer.render();
+
+  // HUD
+  telemReader.read(() => {
+    for (let i = 0; i < TELEM_F32.WORDS; i++) telem[i] = telemReader.payloadF32[i];
+  });
+  fpsFrames++;
+  if (now - fpsT > 500) {
+    fps = (fpsFrames * 1000) / (now - fpsT);
+    fpsFrames = 0;
+    fpsT = now;
+  }
+
+  const armed = Atomics.load(ctrl, CTRL_I32.ARMED) === 1;
+  const crashed = Atomics.load(ctrl, CTRL_I32.CRASHED) === 1;
+  armedBanner.textContent = crashed ? 'CRASHED — press R' : armed ? 'ARMED' : 'DISARMED';
+  armedBanner.className = crashed ? 'crashed' : armed ? 'armed' : 'disarmed';
+
+  hudTL.textContent =
+    `${telem[TELEM_F32.VBAT].toFixed(1)} V  ${(telem[TELEM_F32.SOC] * 100).toFixed(0)}%  ` +
+    `${telem[TELEM_F32.CURRENT].toFixed(0)} A  ${telem[TELEM_F32.MAH].toFixed(0)} mAh\n` +
+    `rpm ${[0, 1, 2, 3].map((i) => (telem[TELEM_F32.RPM_0 + i] / 1000).toFixed(1)).join(' ')} k\n` +
+    `${(telem[TELEM_F32.SPEED] * 3.6).toFixed(0)} km/h   alt ${telem[TELEM_F32.ALTITUDE].toFixed(1)} m`;
+
+  hudTR.textContent =
+    (telem[TELEM_F32.ARMING_FLAGS] ? `arm blocked: 0x${telem[TELEM_F32.ARMING_FLAGS].toString(16)}\n` : '') +
+    `${fps.toFixed(0)} fps\n` +
+    `physics ${(telem[TELEM_F32.PHYS_HZ] / 1000).toFixed(2)} kHz ` +
+    `(${(telem[TELEM_F32.REALTIME_FACTOR] * 100).toFixed(0)}% rt)\n` +
+    `${input.gamepadActive ? 'gamepad' : 'keyboard'}`;
+
+  throttleFill.style.height = `${input.throttlePct}%`;
+}
+
+function rafLoop(): void {
+  frame();
+  requestAnimationFrame(rafLoop);
+}
+requestAnimationFrame(rafLoop);
+
+// rAF is suspended entirely in hidden/embedded tabs; keep input + HUD alive
+// at a low rate so the FC keeps receiving RC frames (no failsafe surprises).
+setInterval(() => {
+  if (performance.now() - lastFrameT > 150) frame();
+}, 100);
