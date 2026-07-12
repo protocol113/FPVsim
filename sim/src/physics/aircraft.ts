@@ -210,6 +210,7 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       propRadius: 0.0889,
       motorKvRpmPerVolt: 1300,
       motorRpmLimit: 13000,
+      propBladeCount: 3,
       motorResistance: 0.045,
       rotorInertia: 1.85e-5,
       maxPhaseCurrent: 80,
@@ -249,6 +250,7 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       propRadius: 0.1397,
       motorKvRpmPerVolt: 700,
       motorRpmLimit: 10400,
+      propBladeCount: 2,
       motorResistance: 0.035,
       // Published 17 g APC prop at 139.7 mm radius: blade-distribution
       // estimate plus motor bell. The old 1.8e-4 added enough actuator phase

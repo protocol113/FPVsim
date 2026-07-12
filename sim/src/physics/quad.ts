@@ -101,6 +101,10 @@ export interface QuadState {
   omega: Vec3; // body rates rad/s
   motorOmega: Float64Array; // rad/s per motor
   motorAlive: boolean[]; // false after prop strike
+  /** Signed permanent blade deformation: +up, -down toward the arm, -1..1. */
+  propBend: Float64Array;
+  /** True when a severely downward-bent prop mechanically binds its motor. */
+  propBound: boolean[];
   grassSnagged: boolean[]; // tall grass wrapped around each prop/motor
   batterySoC: number; // 0..1
   batteryVrc: number; // RC-branch voltage
@@ -157,6 +161,7 @@ export class QuadDynamics {
   private motorArm: Vec3[] = [v3(), v3(), v3(), v3()];
   private motorWorld: Vec3[] = [v3(), v3(), v3(), v3()];
   private grassClearTime = new Float64Array(MOTOR_COUNT);
+  private propAzimuth = new Float64Array(MOTOR_COUNT);
   private grassCleared = [false, false, false, false];
   private groundContactActive = false;
   private groundSkimTravel = 0;
@@ -181,6 +186,31 @@ export class QuadDynamics {
     }
     const rpmLoss = Math.min(equivalentDeltaSpeed * p.recoverablePropStrikeScale, 0.9);
     this.s.motorOmega[nearest] *= 1 - rpmLoss;
+
+    // A prop strike is phase-dependent: the disk can pass the obstacle while
+    // the blades miss it. This deterministic azimuth test is the physical
+    // source of "chance" and preserves replay determinism.
+    const relX = contactBody[0] - this.motorArm[nearest][0];
+    const relY = contactBody[1] - this.motorArm[nearest][1];
+    const contactAngle = Math.atan2(relY, relX);
+    const bladeAlignment = Math.abs(Math.cos(
+      p.propBladeCount * (this.propAzimuth[nearest] - contactAngle),
+    ));
+    const excess = equivalentDeltaSpeed * bladeAlignment - p.propBendThreshold;
+    if (excess <= 0) return;
+
+    const impulseMag = Math.hypot(impulseBody[0], impulseBody[1], impulseBody[2]);
+    // Force from below bends upward; force from above bends down toward the
+    // arm. Side strikes twist either way according to the exposed blade.
+    let direction: number;
+    if (Math.abs(impulseBody[2]) > impulseMag * 0.3) {
+      direction = impulseBody[2] < 0 ? 1 : -1;
+    } else {
+      direction = Math.sin(this.propAzimuth[nearest] - contactAngle) >= 0 ? 1 : -1;
+    }
+    const delta = Math.min(excess * p.propBendGain, 0.7) * direction;
+    this.s.propBend[nearest] = Math.max(-1, Math.min(1, this.s.propBend[nearest] + delta));
+    this.s.propBound[nearest] = this.s.propBend[nearest] <= -p.propBindBend;
   }
 
   /** Paper-equivalent classical reset (Gaucher & Zhang Eq. 2-3): contact
@@ -259,6 +289,8 @@ export class QuadDynamics {
       omega: v3(),
       motorOmega: new Float64Array(MOTOR_COUNT),
       motorAlive: [true, true, true, true],
+      propBend: new Float64Array(MOTOR_COUNT),
+      propBound: [false, false, false, false],
       grassSnagged: [false, false, false, false],
       batterySoC: 1.0,
       batteryVrc: 0,
@@ -304,6 +336,9 @@ export class QuadDynamics {
     vZero(this.s.omega);
     this.s.motorOmega.fill(0);
     this.s.motorAlive = [true, true, true, true];
+    this.s.propBend.fill(0);
+    this.s.propBound = [false, false, false, false];
+    this.propAzimuth.fill(0);
     this.s.grassSnagged = [false, false, false, false];
     this.grassClearTime.fill(0);
     this.grassCleared.fill(false);
@@ -398,7 +433,12 @@ export class QuadDynamics {
           this.grassClearTime[i] = 0;
         }
       }
-      const u = s.grassSnagged[i] ? 0 : requestedU;
+      const u = s.grassSnagged[i] || s.propBound[i] ? 0 : requestedU;
+      if (s.propBound[i]) {
+        s.motorOmega[i] = 0;
+        this.out.thrust[i] = 0;
+        continue;
+      }
       if (s.grassSnagged[i]) {
         s.motorOmega[i] = 0;
         this.out.thrust[i] = 0;
@@ -414,9 +454,26 @@ export class QuadDynamics {
       // Aero load torque + one-sided inflow correction. Climb/forward axial
       // inflow unloads the prop. Descent inflow is handled by VRS/propwash;
       // allowing the linear term to add thrust there creates a false cushion.
-      const q = p.cQ * omega * omega;
+      const bend = s.propBend[i];
+      const bendMagnitude = Math.abs(bend);
+      const downwardBend = Math.max(-bend, 0);
+      const armStrike = Math.max(
+        (downwardBend - p.propArmStrikeBend) / Math.max(p.propBindBend - p.propArmStrikeBend, 1e-6),
+        0,
+      );
+      const bladePulse = 0.5 + 0.5 * Math.max(
+        Math.cos(p.propBladeCount * this.propAzimuth[i]),
+        0,
+      );
+      // Bent blades cost aerodynamic efficiency; downward bends additionally
+      // strike the arm at blade-pass frequency and impose a pulsed motor load.
+      const q = p.cQ * omega * omega * (1 + 5 * armStrike * bladePulse);
       let thrust = p.cT * omega * omega - p.cV * omega * Math.max(vAxial, 0);
       if (thrust < 0) thrust = 0;
+      thrust *= Math.max(1 - p.propThrustLossMax * bendMagnitude, 0);
+      thrust *= Math.max(1 - 0.16 * bendMagnitude * Math.sin(
+        p.propBladeCount * this.propAzimuth[i],
+      ), 0);
       thrust *= geMult;
       this.out.thrust[i] = thrust;
 
@@ -425,6 +482,8 @@ export class QuadDynamics {
       let newOmega = omega + domega * dt;
       if (newOmega < 0) newOmega = 0;
       s.motorOmega[i] = newOmega;
+      this.propAzimuth[i] += newOmega * dt * MOTOR_SPIN[i];
+      if (Math.abs(this.propAzimuth[i]) > 1e6) this.propAzimuth[i] %= 2 * Math.PI;
 
       // electrical power draw (only positive draw counted into the pack;
       // regen braking exists but the pack sees ~none of it net of losses)

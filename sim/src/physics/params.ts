@@ -93,6 +93,13 @@ export interface PhysicsParams {
   groundAngularDecel: number; // rolling/tumbling angular deceleration while grounded, rad/s²
   courseArmCatchScale: number; // fraction of off-center course impact coupled into body rotation
   recoverablePropStrikeScale: number; // nearest-prop RPM loss per m/s equivalent contact impulse
+  propBladeCount: number; // physical blades per prop (damage exposure/load cadence)
+  propBendThreshold: number; // contact equivalent delta-v before permanent bending, m/s
+  propBendGain: number; // signed bend accumulated per excess m/s
+  propThrustLossMax: number; // maximum thrust-coefficient loss at full bend
+  propArmStrikeBend: number; // downward bend magnitude where blade begins hitting arm
+  propBindBend: number; // downward bend magnitude that mechanically binds the motor
+  propDamageVibrationGain: number; // extra RPM-tracked gyro vibration at full bend
 }
 
 export const defaultParams: PhysicsParams = {
@@ -173,6 +180,13 @@ export const defaultParams: PhysicsParams = {
   groundAngularDecel: 20,
   courseArmCatchScale: 1.0,
   recoverablePropStrikeScale: 0.7,
+  propBladeCount: 3,
+  propBendThreshold: 1.5,
+  propBendGain: 0.11,
+  propThrustLossMax: 0.45,
+  propArmStrikeBend: 0.42,
+  propBindBend: 0.88,
+  propDamageVibrationGain: 5,
 };
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */

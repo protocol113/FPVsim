@@ -94,8 +94,17 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 The panel's debug-only impact playback buttons launch repeatable 12 m/s forward,
 lateral, or diagonal ground strikes. They are intended for visual comparison of
 end-over-end, cartwheel, and mixed-axis behavior across aircraft profiles.
+The adjacent prop-damage buttons inject an upward bend, downward arm-striking
+bend, or full bind into motor 1 so each persistent failure mode can be evaluated
+without waiting for the correct blade phase during a real impact.
 | `courseArmCatchScale` | 1.0 | – | How strongly an off-center gate/flag clip becomes roll, pitch, or yaw spin using Rapier's actual hull contact point. Higher = more violent single-arm spins. Hard-impact motor kill remains governed separately by `propStrikeImpulse`. |
 | `recoverablePropStrikeScale` | 0.7 | per (m/s) | Temporary RPM loss on the prop nearest a recoverable arm/prop impact. Higher makes armed recovery less perfect and more asymmetric; the motor spins back up through its real torque/inertia model. This does not permanently kill the motor. |
+| `propBladeCount` | 3 | – | Actual blade count used for impact exposure, thrust ripple, and arm-strike cadence. AER bi-blades use 2; both tri-blade racers use 3. |
+| `propBendThreshold` | 1.5 | m/s equivalent | Contact severity before an exposed blade permanently bends. Blade azimuth makes damage phase-dependent and deterministic rather than a random dice roll. |
+| `propBendGain` | 0.11 | bend/(m/s) | Permanent deformation accumulated above the threshold. Signed bend is positive upward and negative down toward the arm; reset represents replacing props. |
+| `propThrustLossMax` | 0.45 | – | Maximum local thrust loss at full bend. Bent props also create blade-pass thrust ripple. |
+| `propArmStrikeBend` / `propBindBend` | 0.42 / 0.88 | bend | Downward bend where periodic arm strikes begin / where the motor becomes mechanically bound. |
+| `propDamageVibrationGain` | 5 | – | Extra gyro vibration at full bend, before the real Betaflight filters: dominant RPM 1/rev imbalance, smaller blade-pass content, and harmonic-rich blade/arm contact pulses for downward bends. All components track each motor's analytic phase at 8 kHz. |
 
 Short grass is visual only. Shared deterministic tall patches are 0.30–0.42 m
 high and can wrap individual props below the canopy. A snagged motor remains at

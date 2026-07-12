@@ -169,6 +169,11 @@ function buildPanel(): void {
       <button id="p-impact-lateral">cartwheel</button>
       <button id="p-impact-diagonal">diagonal</button>
     </div>
+    <div>
+      <button id="p-prop-up">bend prop up</button>
+      <button id="p-prop-down">bend prop down</button>
+      <button id="p-prop-bind">bind prop</button>
+    </div>
     <h3>tuning bridge</h3>
     <div>edit <b>tuning/params.json</b> — applies live.<br>telemetry sessions →
     <b>tuning/telemetry/</b> on disarm.</div>
@@ -371,6 +376,12 @@ function buildPanel(): void {
   for (const direction of ['forward', 'lateral', 'diagonal'] as const) {
     document.getElementById(`p-impact-${direction}`)!.addEventListener('click', () => {
       worker.postMessage({ type: 'impact-playback', direction });
+      setPanelOpen(false);
+    });
+  }
+  for (const [id, bend] of [['p-prop-up', 0.55], ['p-prop-down', -0.62], ['p-prop-bind', -1]] as const) {
+    document.getElementById(id)!.addEventListener('click', () => {
+      worker.postMessage({ type: 'prop-damage-playback', motor: 0, bend });
       setPanelOpen(false);
     });
   }

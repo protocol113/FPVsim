@@ -126,12 +126,32 @@ export class SimLoop {
         this.vibPhase[m] += omega * tickDtS;
         const scale = (omega / this.omegaRef) * (omega / this.omegaRef);
         const base = this.vibPhase[m] + SimLoop.MOTOR_PHASE[m];
-        const src =
+        const healthySrc =
           amp1 *
           scale *
           (Math.sin(base) +
             p.vibHarm2Scale * Math.sin(2 * base) +
             p.vibHarm3Scale * Math.sin(3 * base));
+        const bend = q.propBend[m];
+        const damageAmp = amp1 * p.propDamageVibrationGain * Math.abs(bend) * scale;
+        // Permanent bend has two deterministic spectral signatures:
+        //  - mass/aero imbalance at mechanical 1/rev (dominant), and
+        //  - blade-pass loading at bladeCount × RPM (smaller).
+        // A downward prop beyond arm clearance adds a narrow contact pulse at
+        // blade-pass cadence. The half-wave pulse is intentionally rich in
+        // harmonics, matching an actual blade/arm tap rather than white noise.
+        const imbalance = damageAmp * Math.sin(base + (bend < 0 ? Math.PI / 3 : 0));
+        const bladePass = damageAmp * 0.28 * Math.sin(p.propBladeCount * base + 0.7);
+        const downwardBend = Math.max(-bend, 0);
+        const strikeLevel = Math.max(
+          (downwardBend - p.propArmStrikeBend)
+            / Math.max(p.propBindBend - p.propArmStrikeBend, 1e-6),
+          0,
+        );
+        const contactPulse = Math.max(Math.cos(p.propBladeCount * base), 0);
+        // subtract half-wave mean (1/pi) so contact buzz does not bias gyro DC
+        const armStrike = damageAmp * 1.8 * strikeLevel * (contactPulse - 1 / Math.PI);
+        const src = healthySrc + imbalance + bladePass + armStrike;
         const g = SimLoop.MOTOR_AXIS_GAIN[m];
         vibRoll += src * g[0];
         vibPitch += src * g[1];

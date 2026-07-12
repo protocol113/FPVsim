@@ -349,6 +349,23 @@ function tick(): void {
     grassSnagMaskPrev = grassSnagMask;
   }
 
+  for (let i = 0; i < 4; i++) {
+    const bend = q.propBend[i];
+    if (Math.abs(bend - propBendPrev[i]) >= 0.02 || q.propBound[i] !== propBoundPrev[i]) {
+      const direction = bend < 0 ? 'down' : 'up/twisted';
+      post({
+        type: 'status',
+        text: Math.abs(bend) < 0.01
+          ? 'props replaced — damage clear'
+          : q.propBound[i]
+          ? `prop ${i + 1} bound against arm — reset to replace`
+          : `prop ${i + 1} bent ${direction} ${Math.round(Math.abs(bend) * 100)}%`,
+      });
+      propBendPrev[i] = bend;
+      propBoundPrev[i] = q.propBound[i];
+    }
+  }
+
   // session accumulators
   const speed = Math.hypot(q.velocity[0], q.velocity[1], q.velocity[2]);
   session.minVbat = Math.min(session.minVbat, q.batteryVterm);
@@ -423,6 +440,8 @@ function tick(): void {
 
 let crashedPrev = false;
 let grassSnagMaskPrev = 0;
+const propBendPrev = new Float64Array(4);
+const propBoundPrev = [false, false, false, false];
 let timer: ReturnType<typeof setInterval> | null = null;
 
 self.onmessage = async (e: MessageEvent) => {
@@ -522,6 +541,18 @@ self.onmessage = async (e: MessageEvent) => {
     q.velocity[1] = msg.direction === 'forward' ? 0 : component;
     q.velocity[2] = 3;
     post({ type: 'status', text: `impact playback: ${msg.direction}` });
+  } else if (msg?.type === 'prop-damage-playback' && loop
+    && Number.isInteger(msg.motor) && msg.motor >= 0 && msg.motor < 4
+    && typeof msg.bend === 'number') {
+    const q = loop.quad.s;
+    q.propBend[msg.motor] = Math.max(-1, Math.min(1, msg.bend));
+    q.propBound[msg.motor] = q.propBend[msg.motor] <= -params.propBindBend;
+    post({
+      type: 'status',
+      text: q.propBound[msg.motor]
+        ? `debug: prop ${msg.motor + 1} bound against arm`
+        : `debug: prop ${msg.motor + 1} bent ${q.propBend[msg.motor] < 0 ? 'down' : 'up/twisted'}`,
+    });
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
     const output = runCliText(msg.text);
     post({ type: 'cli-output', output });

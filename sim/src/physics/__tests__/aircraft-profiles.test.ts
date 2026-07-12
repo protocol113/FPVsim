@@ -232,6 +232,43 @@ describe('aircraft profiles', () => {
     expect(Math.hypot(...quad.s.omega)).toBeLessThan(1);
   });
 
+  it('permanently bends only an exposed prop during a recoverable impact', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const quad = new QuadDynamics(p);
+    quad.crashEnabled = false;
+    quad.reset(0);
+    quad.s.position[2] = 0;
+    quad.s.velocity = [20, 0, 0.5];
+    quad.s.motorOmega.fill(1200);
+    quad.step([0.5, 0.5, 0.5, 0.5], 1 / p.physicsRateHz);
+    const damaged = Array.from(quad.s.propBend).filter((bend) => Math.abs(bend) > 0.01);
+    expect(damaged).toHaveLength(1);
+    expect(quad.s.motorAlive).toEqual([true, true, true, true]);
+    const bendAfter = [...quad.s.propBend];
+    for (let i = 0; i < 100; i++) quad.step([0, 0, 0, 0], 1 / p.physicsRateHz);
+    expect([...quad.s.propBend]).toEqual(bendAfter);
+  });
+
+  it('bent props lose local thrust and a severe downward bend binds', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const quad = new QuadDynamics(p);
+    quad.reset(100);
+    quad.s.motorOmega.fill(1500);
+    quad.s.propBend[0] = 0.6;
+    quad.step([0.5, 0.5, 0.5, 0.5], 1 / p.physicsRateHz);
+    expect(quad.out.thrust[0]).toBeLessThan(quad.out.thrust[1] * 0.8);
+
+    quad.s.propBend[0] = -1;
+    quad.s.propBound[0] = true;
+    quad.step([1, 1, 1, 1], 1 / p.physicsRateHz);
+    expect(quad.s.motorOmega[0]).toBe(0);
+    expect(quad.out.thrust[0]).toBe(0);
+    expect(quad.s.motorAlive[0]).toBe(true);
+    quad.reset(100);
+    expect([...quad.s.propBend]).toEqual([0, 0, 0, 0]);
+    expect(quad.s.propBound).toEqual([false, false, false, false]);
+  });
+
   it('tall grass stalls props until real turtle-mode drive clears them', () => {
     const p = AIRCRAFT_PROFILES['justin-5'].params;
     const quad = new QuadDynamics(p);

@@ -196,6 +196,21 @@ describe('Phase 4 gate: filters do real work', () => {
     expect(post2).toBeLessThan(pre2 / 4);
   }, 120_000);
 
+  it('bent-prop gyro signature follows RPM and physical blade count', () => {
+    const healthy = collectSpectra(loop);
+    loop.quad.s.propBend[0] = -0.65; // downward, arm-striking tri-blade
+    const damaged = collectSpectra(loop);
+    loop.quad.s.propBend[0] = 0;
+    const healthy1x = peakNear(healthy.pre, healthy.f0);
+    const damaged1x = peakNear(damaged.pre, damaged.f0);
+    const damagedBladePass = peakNear(damaged.pre, damaged.f0 * loop.quad.p.propBladeCount);
+    // Coherent damage can add or subtract at a particular FFT window phase;
+    // require a material RPM-locked spectral change rather than assuming the
+    // amplitudes always sum constructively.
+    expect(Math.abs(damaged1x - healthy1x)).toBeGreaterThan(healthy1x * 0.2);
+    expect(damagedBladePass).toBeGreaterThan(0.001);
+  }, 120_000);
+
   it('disabling the RPM filter in the CLI visibly changes the post-filter spectrum', async () => {
     // Isolate RPM filtering: the real dynamic notch now also catches f0, so
     // leave it disabled on both sides of this comparison.
