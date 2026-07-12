@@ -5,6 +5,7 @@
 import { createSAB, CTRL_I32, REGION, POSE_F64, TELEM_F32 } from './sab/layout';
 import { SeqlockWriter, SeqlockReader } from './sab/seqlock';
 import { InputManager } from './input/input';
+import { startCalibration } from './input/wizard';
 import { SimRenderer, defaultRenderSettings } from './render/scene';
 
 function fatal(message: string): never {
@@ -85,9 +86,15 @@ function buildPanel(): void {
     <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
     <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
     <label>resolution <input id="p-res" type="range" min="30" max="100" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${Math.round(settings.resolutionScale * 100)}%</span></label>
-    <h3>gamepad <button id="p-preset-radio">radio (AETR)</button> <button id="p-preset-xbox">xbox</button></h3>
+    <h3>gamepad</h3>
+    <label>device <select id="p-gp-select"><option value="auto">auto</option></select></label>
     <div id="p-gp-live">none detected — focus this tab and move a stick / press a button</div>
-    <div id="p-map"></div>
+    <div id="p-gp-status"></div>
+    <div>
+      <button id="p-cal">Calibrate…</button>
+      <button id="p-preset-radio">radio preset</button>
+      <button id="p-preset-xbox">xbox preset</button>
+    </div>
     <h3>Betaflight CLI (paste diff, then Apply)</h3>
     <textarea id="p-cli" placeholder="set p_pitch = 55&#10;set roll_srate = 70&#10;save"></textarea>
     <button id="p-cli-send">Apply to FC</button>
@@ -112,67 +119,56 @@ function buildPanel(): void {
   bind('p-tilt', (v) => (settings.cameraTiltDeg = v), 'tilt', (v) => `${v}°`);
   bind('p-res', (v) => (settings.resolutionScale = v / 100), 'res', (v) => `${v}%`);
 
-  // gamepad mapping (rebuilt on preset change)
-  const AXES = [0, 1, 2, 3, 4, 5, 6, 7];
-  const buildMapping = (): void => {
-    const mapDiv = document.getElementById('p-map')!;
-    const chans = ['roll', 'pitch', 'throttle', 'yaw'] as const;
-    mapDiv.innerHTML =
-      chans
-        .map((c) => {
-          const m = input.mapping[c];
-          return `<label>${c}
-        axis <select data-ch="${c}" class="p-axis">${AXES.map(
-          (a) => `<option value="${a}" ${a === m.axis ? 'selected' : ''}>${a}</option>`,
-        ).join('')}</select>
-        inv <input type="checkbox" class="p-inv" data-ch="${c}" ${m.invert ? 'checked' : ''}>
-      </label>`;
-        })
-        .join('') +
-      `<label>arm switch axis (radio CH5+; -1 = off)
-        <select id="p-armaxis">${[-1, ...AXES].map(
-          (a) => `<option value="${a}" ${a === input.mapping.armAxis ? 'selected' : ''}>${a}</option>`,
-        ).join('')}</select>
-      </label>
-      <label>arm button (pads)
-        <select id="p-armbtn">${AXES.map(
-          (a) => `<option value="${a}" ${a === input.mapping.armButton ? 'selected' : ''}>${a}</option>`,
-        ).join('')}</select>
-      </label>`;
-    mapDiv.querySelectorAll('.p-axis').forEach((el) =>
-      el.addEventListener('change', () => {
-        const ch = (el as HTMLSelectElement).dataset.ch as 'roll';
-        input.mapping[ch].axis = Number((el as HTMLSelectElement).value);
-        input.saveMapping();
-      }),
-    );
-    mapDiv.querySelectorAll('.p-inv').forEach((el) =>
-      el.addEventListener('change', () => {
-        const ch = (el as HTMLInputElement).dataset.ch as 'roll';
-        input.mapping[ch].invert = (el as HTMLInputElement).checked;
-        input.saveMapping();
-      }),
-    );
-    document.getElementById('p-armaxis')!.addEventListener('change', (e) => {
-      input.mapping.armAxis = Number((e.target as HTMLSelectElement).value);
-      input.saveMapping();
-    });
-    document.getElementById('p-armbtn')!.addEventListener('change', (e) => {
-      input.mapping.armButton = Number((e.target as HTMLSelectElement).value);
-      input.saveMapping();
-    });
+  // gamepad device selection + calibration
+  const gpSelect = document.getElementById('p-gp-select') as HTMLSelectElement;
+  let knownIds = '';
+  const refreshDeviceList = (): void => {
+    const ids = input.rawPads.map((p) => p.id);
+    const sig = ids.join('|') + '::' + input.selectedDeviceId;
+    if (sig === knownIds) return;
+    knownIds = sig;
+    gpSelect.innerHTML =
+      `<option value="auto">auto</option>` +
+      ids
+        .map(
+          (id) =>
+            `<option value="${id.replace(/"/g, '&quot;')}" ${id === input.selectedDeviceId ? 'selected' : ''}>${id.slice(0, 44)}</option>`,
+        )
+        .join('');
+    if (input.selectedDeviceId === 'auto') gpSelect.value = 'auto';
   };
-  buildMapping();
+  gpSelect.addEventListener('change', () => {
+    input.selectDevice(gpSelect.value);
+    toast(`input device: ${gpSelect.value === 'auto' ? 'auto-select' : gpSelect.value.slice(0, 40)}`);
+  });
+
+  const calTargetId = (): string | null =>
+    input.activePad?.id ?? (input.selectedDeviceId !== 'auto' ? input.selectedDeviceId : null);
+
+  document.getElementById('p-cal')!.addEventListener('click', () => {
+    const id = calTargetId();
+    if (!id || !input.rawPads.some((p) => p.id === id)) {
+      toast('no gamepad detected — connect it, focus this tab, move a stick');
+      return;
+    }
+    startCalibration(input, id, (saved) => {
+      toast(saved ? 'calibration saved — sticks are live' : 'calibration cancelled');
+    });
+  });
   document.getElementById('p-preset-radio')!.addEventListener('click', () => {
-    input.applyPreset('radio');
-    buildMapping();
+    const id = calTargetId();
+    if (!id) return toast('no gamepad detected');
+    input.applyPreset(id, 'radio');
     toast('radio preset: AETR on axes 0-3, arm switch on axis 4 (CH5)');
   });
   document.getElementById('p-preset-xbox')!.addEventListener('click', () => {
-    input.applyPreset('xbox');
-    buildMapping();
+    const id = calTargetId();
+    if (!id) return toast('no gamepad detected');
+    input.applyPreset(id, 'xbox');
     toast('xbox preset applied');
   });
+  // expose for the frame loop
+  (window as unknown as { __refreshDeviceList?: () => void }).__refreshDeviceList = refreshDeviceList;
 
   document.getElementById('p-bbl')!.addEventListener('click', () => {
     worker.postMessage({ type: 'download-blackbox' });
@@ -336,11 +332,21 @@ function frame(now = performance.now()): void {
   throttleFill.style.height = `${input.throttlePct}%`;
 
   if (panelOpen) {
+    (window as unknown as { __refreshDeviceList?: () => void }).__refreshDeviceList?.();
     const live = document.getElementById('p-gp-live');
+    const pad = input.activePad;
     if (live) {
-      live.textContent = input.gamepadId
-        ? `${input.gamepadId}\naxes: ${input.gamepadAxes.map((a, i) => `${i}:${a.toFixed(2)}`).join('  ')}\nbuttons down: ${input.gamepadButtons.map((b, i) => (b ? i : null)).filter((x) => x !== null).join(',') || '-'}`
+      live.textContent = pad
+        ? `${pad.id.slice(0, 52)}\naxes: ${pad.axes.map((a, i) => `${i}:${a.toFixed(2)}`).join('  ')}\nbuttons down: ${pad.buttons.map((b, i) => (b ? i : null)).filter((x) => x !== null).join(',') || '-'}`
         : 'none detected — focus this tab and move a stick / press a button';
+    }
+    const status = document.getElementById('p-gp-status');
+    if (status) {
+      status.textContent = pad
+        ? input.isCalibrated(pad.id)
+          ? `✓ calibrated ${new Date(input.activeProfile?.calibratedAt ?? 0).toLocaleString()}`
+          : 'not calibrated — using preset guess (run Calibrate…)'
+        : '';
     }
   }
 }

@@ -1,70 +1,136 @@
 /**
- * Input: gamepad (Gamepad API, polled on the main thread per SPEC) with a
- * configurable axis mapping, plus a keyboard fallback so the sim is testable
- * without hardware. Writes raw 1000..2000 RC channels into the SAB seqlock.
+ * Input: gamepad (Gamepad API, polled on the main thread per SPEC) with
+ * per-device calibration profiles, plus a keyboard fallback so the sim is
+ * testable without hardware. Writes raw 1000..2000 RC channels into the SAB.
  *
  * Channel order (AETR + AUX): 0 roll, 1 pitch, 2 throttle, 3 yaw, 4 AUX1(arm).
  *
- * RC radios in joystick mode (EdgeTX/OpenTX — RadioMaster, Jumper, …) present
- * their channels as axes in radio channel order: with a standard AETR model,
- * axes 0..3 = roll, pitch, throttle, yaw, and switches appear as MORE AXES
- * (CH5+ → axis 4+), not buttons. Game pads (Xbox layout) use 0/1 = left stick,
- * 2/3 = right stick. Both defaults are provided; everything is remappable.
+ * A DeviceProfile stores, per flight channel, the axis index and the RAW
+ * values seen at full-plus / center / full-minus during calibration — so
+ * inversion and gimbal asymmetry fall out of the math with no flags. Profiles
+ * persist in localStorage keyed by the gamepad id. Devices without a profile
+ * get a preset guess (EdgeTX/OpenTX radios → AETR, everything else → Xbox).
  */
 import { SeqlockWriter } from '../sab/seqlock';
 import { RC_CHANNELS } from '../sab/layout';
 
-export interface AxisMap {
+export interface ChannelCal {
   axis: number;
-  invert: boolean;
+  /** raw axis value at the +1 deflection (right/forward/full-throttle) */
+  plus: number;
+  /** raw axis value at the -1 deflection */
+  minus: number;
+  /** raw axis value at stick center (for throttle: unused, full range) */
+  center: number;
 }
 
-export interface GamepadMapping {
-  roll: AxisMap;
-  pitch: AxisMap;
-  throttle: AxisMap;
-  yaw: AxisMap;
-  /** Arm from a gamepad button… */
-  armButton: number;
-  /** …or from an axis crossing +0.5 (radio switch on CH5+). -1 = disabled. */
-  armAxis: number;
+export type ArmCal =
+  | { type: 'axis'; axis: number; onRaw: number; offRaw: number }
+  | { type: 'button'; button: number }
+  | null;
+
+export interface DeviceProfile {
+  id: string;
+  roll: ChannelCal;
+  pitch: ChannelCal;
+  throttle: ChannelCal;
+  yaw: ChannelCal;
+  arm: ArmCal;
+  calibratedAt: string | null; // null = preset guess, not user-calibrated
+}
+
+export interface RawPad {
+  index: number;
+  id: string;
+  axes: number[];
+  buttons: boolean[];
+}
+
+const PROFILES_KEY = 'fpvsim-gamepad-profiles-v1';
+const SELECTED_KEY = 'fpvsim-gamepad-selected-v1';
+const RADIO_ID_RE = /edgetx|opentx|elrs|expresslrs|radiomaster|boxer|tx16|tx12|zorro|pocket|jumper|frsky|taranis|betafpv|crsf/i;
+
+const ch = (axis: number, plus = 1, minus = -1, center = 0): ChannelCal => ({
+  axis,
+  plus,
+  minus,
+  center,
+});
+
+/** EdgeTX/OpenTX joystick with an AETR model: axes 0..3 = A,E,T,R, CH5 = arm. */
+export function radioPresetProfile(id: string): DeviceProfile {
+  return {
+    id,
+    roll: ch(0),
+    pitch: ch(1, -1, 1), // stick forward reads negative on most HID gimbals
+    throttle: ch(2),
+    yaw: ch(3),
+    arm: { type: 'axis', axis: 4, onRaw: 1, offRaw: -1 },
+    calibratedAt: null,
+  };
 }
 
 /** Xbox-style dual-stick pad, Mode 2. */
-export const xboxMapping: GamepadMapping = {
-  yaw: { axis: 0, invert: false }, // left stick X
-  throttle: { axis: 1, invert: true }, // left stick Y (up = +)
-  roll: { axis: 2, invert: false }, // right stick X
-  pitch: { axis: 3, invert: true },
-  armButton: 0,
-  armAxis: -1,
-};
+export function xboxPresetProfile(id: string): DeviceProfile {
+  return {
+    id,
+    yaw: ch(0),
+    throttle: ch(1, -1, 1), // stick up reads negative
+    roll: ch(2),
+    pitch: ch(3, -1, 1),
+    arm: { type: 'button', button: 0 },
+    calibratedAt: null,
+  };
+}
 
-/** EdgeTX/OpenTX joystick mode with an AETR model: axes 0..3 = A,E,T,R. */
-export const radioMapping: GamepadMapping = {
-  roll: { axis: 0, invert: false },
-  pitch: { axis: 1, invert: true },
-  throttle: { axis: 2, invert: false },
-  yaw: { axis: 3, invert: false },
-  armButton: 0,
-  armAxis: 4, // CH5 — put your arm switch there on the radio
-};
+/** Piecewise-normalize a raw axis value to [-1, 1] via calibration points. */
+function normalize(cal: ChannelCal, v: number): number {
+  const span = cal.plus - cal.minus;
+  if (Math.abs(span) < 1e-6) return 0;
+  const t = (v - cal.minus) / span; // 0 at minus, 1 at plus (any inversion)
+  const tc = (cal.center - cal.minus) / span;
+  let n: number;
+  if (tc <= 0.02 || tc >= 0.98) {
+    n = t * 2 - 1; // degenerate center (e.g. preset) — linear full range
+  } else {
+    n = t <= tc ? t / tc - 1 : (t - tc) / (1 - tc);
+  }
+  if (Math.abs(n) < 0.02) n = 0; // deadzone
+  return Math.max(-1, Math.min(1, n));
+}
 
-const LS_KEY = 'fpvsim-gamepad-mapping-v2';
-const RADIO_ID_RE = /edgetx|opentx|radiomaster|boxer|tx16|tx12|zorro|pocket|jumper|frsky|taranis|betafpv/i;
+/** Throttle: full range minus→plus mapped to 0..1 (center is irrelevant). */
+function normalizeThrottle(cal: ChannelCal, v: number): number {
+  const span = cal.plus - cal.minus;
+  if (Math.abs(span) < 1e-6) return 0;
+  return Math.max(0, Math.min(1, (v - cal.minus) / span));
+}
+
+function loadProfiles(): Record<string, DeviceProfile> {
+  try {
+    return JSON.parse(localStorage.getItem(PROFILES_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
 
 export class InputManager {
   private writer: SeqlockWriter;
   private channels = new Float32Array(RC_CHANNELS);
-  mapping: GamepadMapping;
-  /** 'default' until the user saves or a radio is auto-detected. */
-  private mappingSource: 'default' | 'radio-auto' | 'saved' = 'default';
+  private profiles: Record<string, DeviceProfile> = loadProfiles();
+  /** device id to use, or 'auto' */
+  selectedDeviceId: string = localStorage.getItem(SELECTED_KEY) ?? 'auto';
+
   /** true once any gamepad input was seen; keyboard is fallback until then */
   gamepadActive = false;
-  /** live info for the panel */
-  gamepadId: string | null = null;
-  gamepadAxes: number[] = [];
-  gamepadButtons: boolean[] = [];
+  /** all connected pads, refreshed every update() — for UI/wizard */
+  rawPads: RawPad[] = [];
+  /** the pad currently driving the sim (null = keyboard) */
+  activePad: RawPad | null = null;
+  activeProfile: DeviceProfile | null = null;
+  /** wizard sets this to suspend Enter/R handling and arm processing */
+  wizardActive = false;
+
   armed = false;
   onReset: (() => void) | null = null;
   onArmToggle: ((armed: boolean) => void) | null = null;
@@ -72,29 +138,17 @@ export class InputManager {
 
   // keyboard state
   private keys = new Set<string>();
-  private kbThrottle = 0; // 0..1, sticky (increment/decrement)
+  private kbThrottle = 0; // 0..1, sticky
   private prevArmPressed = false;
-  private prevArmAxisHigh = false;
+  private announcedIds = new Set<string>();
 
   constructor(writer: SeqlockWriter) {
     this.writer = writer;
     this.channels.fill(1000);
     this.channels[0] = this.channels[1] = this.channels[3] = 1500;
-    let saved: GamepadMapping | null = null;
-    try {
-      saved = JSON.parse(localStorage.getItem(LS_KEY) ?? 'null');
-    } catch {
-      saved = null;
-    }
-    if (saved) {
-      this.mapping = { ...xboxMapping, ...saved };
-      this.mappingSource = 'saved';
-    } else {
-      this.mapping = structuredClone(xboxMapping);
-    }
 
     window.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.repeat) return;
+      if (e.repeat || this.wizardActive) return;
       this.keys.add(e.code);
       if (e.code === 'KeyR') this.onReset?.();
       if (e.code === 'Enter') this.toggleArm();
@@ -105,15 +159,40 @@ export class InputManager {
     });
   }
 
-  saveMapping(): void {
-    this.mappingSource = 'saved';
-    localStorage.setItem(LS_KEY, JSON.stringify(this.mapping));
+  // ---- profile management ----
+
+  profileFor(id: string): DeviceProfile {
+    return (
+      this.profiles[id] ??
+      (RADIO_ID_RE.test(id) ? radioPresetProfile(id) : xboxPresetProfile(id))
+    );
   }
 
-  applyPreset(preset: 'radio' | 'xbox'): void {
-    this.mapping = structuredClone(preset === 'radio' ? radioMapping : xboxMapping);
-    this.saveMapping();
+  isCalibrated(id: string): boolean {
+    return !!this.profiles[id]?.calibratedAt;
   }
+
+  saveProfile(profile: DeviceProfile): void {
+    this.profiles[profile.id] = profile;
+    localStorage.setItem(PROFILES_KEY, JSON.stringify(this.profiles));
+    this.onStatus?.(`calibration saved for ${profile.id.slice(0, 40)}`);
+  }
+
+  clearProfile(id: string): void {
+    delete this.profiles[id];
+    localStorage.setItem(PROFILES_KEY, JSON.stringify(this.profiles));
+  }
+
+  applyPreset(id: string, preset: 'radio' | 'xbox'): void {
+    this.saveProfile(preset === 'radio' ? radioPresetProfile(id) : xboxPresetProfile(id));
+  }
+
+  selectDevice(idOrAuto: string): void {
+    this.selectedDeviceId = idOrAuto;
+    localStorage.setItem(SELECTED_KEY, idOrAuto);
+  }
+
+  // ---- arming ----
 
   toggleArm(): void {
     this.armed = !this.armed;
@@ -127,42 +206,51 @@ export class InputManager {
     }
   }
 
-  private readAxis(gp: Gamepad, m: AxisMap): number {
-    let v = gp.axes[m.axis] ?? 0;
-    if (m.invert) v = -v;
-    if (Math.abs(v) < 0.03) v = 0; // small deadzone against drift
-    return Math.max(-1, Math.min(1, v));
-  }
+  // ---- per-frame update ----
 
   /** Poll inputs and publish RC channels. Call once per rAF. */
   update(dtS: number): void {
-    // Pick the most plausible device: an RC radio by name beats anything,
-    // then any device showing stick/button activity, then the first found.
-    // (Keyboards/dongles sometimes enumerate as phantom gamepads and would
-    // otherwise mask the real one.)
     const pads = navigator.getGamepads?.() ?? [];
-    let gp: Gamepad | null = null;
-    let active: Gamepad | null = null;
-    let first: Gamepad | null = null;
+    this.rawPads = [];
     for (const p of pads) {
       if (!p || !p.connected) continue;
-      first ??= p;
-      if (!gp && RADIO_ID_RE.test(p.id)) gp = p;
-      if (!active && (p.axes.some((a) => Math.abs(a) > 0.08) || p.buttons.some((b) => b.pressed))) {
-        active = p;
+      this.rawPads.push({
+        index: p.index,
+        id: p.id,
+        axes: p.axes.slice(0, 12) as number[],
+        buttons: p.buttons.slice(0, 16).map((b) => b.pressed),
+      });
+      if (!this.announcedIds.has(p.id)) {
+        this.announcedIds.add(p.id);
+        this.onStatus?.(
+          `gamepad: ${p.id.slice(0, 48)} — ${this.isCalibrated(p.id) ? 'calibrated ✓' : 'not calibrated (panel: \`)'}`,
+        );
       }
     }
-    gp ??= active ?? first;
 
-    // live panel info
-    if (gp) {
-      this.gamepadId = gp.id;
-      this.gamepadAxes = gp.axes.slice(0, 8) as number[];
-      this.gamepadButtons = gp.buttons.slice(0, 8).map((b) => b.pressed);
-    } else {
-      this.gamepadId = null;
-      this.gamepadAxes = [];
-      this.gamepadButtons = [];
+    // device selection: explicit id > radio by name > active device > first
+    let pad: RawPad | null = null;
+    if (this.selectedDeviceId !== 'auto') {
+      pad = this.rawPads.find((p) => p.id === this.selectedDeviceId) ?? null;
+    }
+    if (!pad) {
+      pad =
+        this.rawPads.find((p) => RADIO_ID_RE.test(p.id)) ??
+        this.rawPads.find(
+          (p) => p.axes.some((a) => Math.abs(a) > 0.08) || p.buttons.some((b) => b),
+        ) ??
+        this.rawPads[0] ??
+        null;
+    }
+    this.activePad = pad;
+    this.activeProfile = pad ? this.profileFor(pad.id) : null;
+
+    if (
+      pad &&
+      !this.gamepadActive &&
+      (pad.axes.some((a) => Math.abs(a) > 0.08) || pad.buttons.some((b) => b))
+    ) {
+      this.gamepadActive = true;
     }
 
     let roll = 0;
@@ -170,34 +258,23 @@ export class InputManager {
     let yaw = 0;
     let thr = this.kbThrottle;
 
-    if (gp && !this.gamepadActive &&
-        (gp.axes.some((a) => Math.abs(a) > 0.08) || gp.buttons.some((b) => b.pressed))) {
-      this.gamepadActive = true;
-      // first sight of a radio-like device with untouched defaults → AETR
-      if (this.mappingSource === 'default' && RADIO_ID_RE.test(gp.id)) {
-        this.mapping = structuredClone(radioMapping);
-        this.mappingSource = 'radio-auto';
-        this.onStatus?.('RC radio detected — AETR mapping applied (check panel: `)');
+    if (pad && this.gamepadActive && this.activeProfile && !this.wizardActive) {
+      const prof = this.activeProfile;
+      roll = normalize(prof.roll, pad.axes[prof.roll.axis] ?? 0);
+      pitch = normalize(prof.pitch, pad.axes[prof.pitch.axis] ?? 0);
+      yaw = normalize(prof.yaw, pad.axes[prof.yaw.axis] ?? 0);
+      thr = normalizeThrottle(prof.throttle, pad.axes[prof.throttle.axis] ?? 0);
+
+      if (prof.arm?.type === 'button') {
+        const pressed = pad.buttons[prof.arm.button] ?? false;
+        if (pressed && !this.prevArmPressed) this.toggleArm();
+        this.prevArmPressed = pressed;
+      } else if (prof.arm?.type === 'axis') {
+        const v = pad.axes[prof.arm.axis] ?? prof.arm.offRaw;
+        // follow the switch: armed when raw is closer to the ON endpoint
+        this.setArm(Math.abs(v - prof.arm.onRaw) < Math.abs(v - prof.arm.offRaw));
       }
-    }
-
-    if (gp && this.gamepadActive) {
-      roll = this.readAxis(gp, this.mapping.roll);
-      pitch = this.readAxis(gp, this.mapping.pitch);
-      yaw = this.readAxis(gp, this.mapping.yaw);
-      thr = (this.readAxis(gp, this.mapping.throttle) + 1) / 2;
-
-      const armPressed = gp.buttons[this.mapping.armButton]?.pressed ?? false;
-      if (armPressed && !this.prevArmPressed) this.toggleArm();
-      this.prevArmPressed = armPressed;
-
-      // arm switch on an axis (radio): follow the switch, not a toggle
-      if (this.mapping.armAxis >= 0 && this.mapping.armAxis < gp.axes.length) {
-        const high = (gp.axes[this.mapping.armAxis] ?? -1) > 0.5;
-        if (high !== this.prevArmAxisHigh) this.setArm(high);
-        this.prevArmAxisHigh = high;
-      }
-    } else {
+    } else if (!this.wizardActive) {
       // keyboard: arrows = roll/pitch, A/D = yaw, W/S = throttle
       const rate = 1.0;
       if (this.keys.has('ArrowLeft')) roll = -rate;
@@ -206,18 +283,25 @@ export class InputManager {
       if (this.keys.has('ArrowDown')) pitch = -rate;
       if (this.keys.has('KeyA')) yaw = -rate;
       if (this.keys.has('KeyD')) yaw = rate;
-      const thrRate = 0.8; // full range in 1.25 s
+      const thrRate = 0.8;
       if (this.keys.has('KeyW')) this.kbThrottle += thrRate * dtS;
       if (this.keys.has('KeyS')) this.kbThrottle -= thrRate * dtS;
       this.kbThrottle = Math.max(0, Math.min(1, this.kbThrottle));
       thr = this.kbThrottle;
     }
 
-    this.channels[0] = 1500 + roll * 500;
-    this.channels[1] = 1500 + pitch * 500;
-    this.channels[2] = 1000 + thr * 1000;
-    this.channels[3] = 1500 + yaw * 500;
-    this.channels[4] = this.armed ? 1800 : 1000;
+    if (!this.wizardActive) {
+      this.channels[0] = 1500 + roll * 500;
+      this.channels[1] = 1500 + pitch * 500;
+      this.channels[2] = 1000 + thr * 1000;
+      this.channels[3] = 1500 + yaw * 500;
+      this.channels[4] = this.armed ? 1800 : 1000;
+    } else {
+      // hold neutral, disarmed while calibrating
+      this.channels[0] = this.channels[1] = this.channels[3] = 1500;
+      this.channels[2] = 1000;
+      this.channels[4] = 1000;
+    }
 
     this.writer.write(() => {
       this.writer.payloadF32.set(this.channels.subarray(0, RC_CHANNELS));
