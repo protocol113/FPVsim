@@ -211,6 +211,19 @@ describe('Phase 4 gate: filters do real work', () => {
     expect(damagedBladePass).toBeGreaterThan(0.001);
   }, 120_000);
 
+  it('snapped and crumpled prop damage creates severe RPM-locked imbalance', () => {
+    const healthy = collectSpectra(loop);
+    loop.quad.s.propBladesMissing[0] = 1;
+    loop.quad.s.propCrumple[1] = 0.8;
+    const damaged = collectSpectra(loop);
+    loop.quad.s.propBladesMissing[0] = 0;
+    loop.quad.s.propCrumple[1] = 0;
+    const healthy1x = peakNear(healthy.pre, healthy.f0);
+    const damaged1x = peakNear(damaged.pre, damaged.f0);
+    expect(Math.abs(damaged1x - healthy1x)).toBeGreaterThan(healthy1x * 0.5);
+    expect(peakNear(damaged.pre, damaged.f0 * 4)).toBeGreaterThan(0.001);
+  }, 120_000);
+
   it('disabling the RPM filter in the CLI visibly changes the post-filter spectrum', async () => {
     // Isolate RPM filtering: the real dynamic notch now also catches f0, so
     // leave it disabled on both sides of this comparison.

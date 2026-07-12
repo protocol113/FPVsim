@@ -173,6 +173,9 @@ function buildPanel(): void {
       <button id="p-prop-up">bend prop up</button>
       <button id="p-prop-down">bend prop down</button>
       <button id="p-prop-bind">bind prop</button>
+      <button id="p-prop-crumple">crumple prop</button>
+      <button id="p-prop-snap">snap blade</button>
+      <button id="p-prop-random">random flyable damage</button>
     </div>
     <h3>tuning bridge</h3>
     <div>edit <b>tuning/params.json</b> — applies live.<br>telemetry sessions →
@@ -385,6 +388,18 @@ function buildPanel(): void {
       setPanelOpen(false);
     });
   }
+  document.getElementById('p-prop-crumple')!.addEventListener('click', () => {
+    worker.postMessage({ type: 'prop-damage-playback', motor: 0, crumple: 0.8 });
+    setPanelOpen(false);
+  });
+  document.getElementById('p-prop-snap')!.addEventListener('click', () => {
+    worker.postMessage({ type: 'prop-damage-playback', motor: 0, bladesMissing: 1 });
+    setPanelOpen(false);
+  });
+  document.getElementById('p-prop-random')!.addEventListener('click', () => {
+    worker.postMessage({ type: 'prop-damage-random-flyable' });
+    setPanelOpen(false);
+  });
 
   document.getElementById('p-cli-send')!.addEventListener('click', () => {
     const text = (document.getElementById('p-cli') as HTMLTextAreaElement).value;

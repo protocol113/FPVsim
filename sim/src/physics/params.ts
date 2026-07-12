@@ -100,6 +100,8 @@ export interface PhysicsParams {
   propArmStrikeBend: number; // downward bend magnitude where blade begins hitting arm
   propBindBend: number; // downward bend magnitude that mechanically binds the motor
   propDamageVibrationGain: number; // extra RPM-tracked gyro vibration at full bend
+  propCrumpleThreshold: number; // equivalent contact delta-v for blade crumpling, m/s
+  propBladeBreakThreshold: number; // equivalent contact delta-v for snapping a blade, m/s
 }
 
 export const defaultParams: PhysicsParams = {
@@ -187,6 +189,8 @@ export const defaultParams: PhysicsParams = {
   propArmStrikeBend: 0.42,
   propBindBend: 0.88,
   propDamageVibrationGain: 5,
+  propCrumpleThreshold: 4.5,
+  propBladeBreakThreshold: 7.5,
 };
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */

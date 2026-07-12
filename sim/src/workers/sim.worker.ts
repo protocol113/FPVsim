@@ -351,11 +351,17 @@ function tick(): void {
 
   for (let i = 0; i < 4; i++) {
     const bend = q.propBend[i];
-    if (Math.abs(bend - propBendPrev[i]) >= 0.02 || q.propBound[i] !== propBoundPrev[i]) {
+    if (Math.abs(bend - propBendPrev[i]) >= 0.02 || q.propBound[i] !== propBoundPrev[i]
+      || q.propBladesMissing[i] !== propBladesMissingPrev[i]
+      || Math.abs(q.propCrumple[i] - propCrumplePrev[i]) >= 0.02) {
       const direction = bend < 0 ? 'down' : 'up/twisted';
       post({
         type: 'status',
-        text: Math.abs(bend) < 0.01
+        text: q.propBladesMissing[i]
+          ? `prop ${i + 1} snapped ${q.propBladesMissing[i]} blade — severe imbalance`
+          : q.propCrumple[i] > 0.01
+          ? `prop ${i + 1} crumpled ${Math.round(q.propCrumple[i] * 100)}%`
+          : Math.abs(bend) < 0.01
           ? 'props replaced — damage clear'
           : q.propBound[i]
           ? `prop ${i + 1} bound against arm — reset to replace`
@@ -363,6 +369,8 @@ function tick(): void {
       });
       propBendPrev[i] = bend;
       propBoundPrev[i] = q.propBound[i];
+      propBladesMissingPrev[i] = q.propBladesMissing[i];
+      propCrumplePrev[i] = q.propCrumple[i];
     }
   }
 
@@ -442,6 +450,9 @@ let crashedPrev = false;
 let grassSnagMaskPrev = 0;
 const propBendPrev = new Float64Array(4);
 const propBoundPrev = [false, false, false, false];
+const propBladesMissingPrev = new Uint8Array(4);
+const propCrumplePrev = new Float64Array(4);
+let flyableDamagePattern = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 
 self.onmessage = async (e: MessageEvent) => {
@@ -542,17 +553,53 @@ self.onmessage = async (e: MessageEvent) => {
     q.velocity[2] = 3;
     post({ type: 'status', text: `impact playback: ${msg.direction}` });
   } else if (msg?.type === 'prop-damage-playback' && loop
-    && Number.isInteger(msg.motor) && msg.motor >= 0 && msg.motor < 4
-    && typeof msg.bend === 'number') {
+    && Number.isInteger(msg.motor) && msg.motor >= 0 && msg.motor < 4) {
     const q = loop.quad.s;
-    q.propBend[msg.motor] = Math.max(-1, Math.min(1, msg.bend));
+    if (typeof msg.bend === 'number') q.propBend[msg.motor] = Math.max(-1, Math.min(1, msg.bend));
+    if (typeof msg.crumple === 'number') q.propCrumple[msg.motor] = Math.max(0, Math.min(1, msg.crumple));
+    if (Number.isInteger(msg.bladesMissing)) {
+      q.propBladesMissing[msg.motor] = Math.max(0, Math.min(params.propBladeCount - 1, msg.bladesMissing));
+    }
     q.propBound[msg.motor] = q.propBend[msg.motor] <= -params.propBindBend;
     post({
       type: 'status',
-      text: q.propBound[msg.motor]
+      text: q.propBladesMissing[msg.motor]
+        ? `debug: prop ${msg.motor + 1} missing ${q.propBladesMissing[msg.motor]} blade`
+        : q.propCrumple[msg.motor] > 0
+        ? `debug: prop ${msg.motor + 1} crumpled ${Math.round(q.propCrumple[msg.motor] * 100)}%`
+        : q.propBound[msg.motor]
         ? `debug: prop ${msg.motor + 1} bound against arm`
         : `debug: prop ${msg.motor + 1} bent ${q.propBend[msg.motor] < 0 ? 'down' : 'up/twisted'}`,
     });
+  } else if (msg?.type === 'prop-damage-random-flyable' && loop) {
+    const q = loop.quad.s;
+    flyableDamagePattern++;
+    let seed = (0x9e3779b9 ^ Math.imul(flyableDamagePattern, 0x85ebca6b)) >>> 0;
+    const next = (): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), 1 | t);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const summary: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      // Stay below arm-strike/bind and blade-loss territory. At least one
+      // rotor receives noticeable damage; the remaining mix can be subtle.
+      const magnitude = i === flyableDamagePattern % 4 ? 0.28 + 0.18 * next() : 0.04 + 0.3 * next();
+      q.propBend[i] = (next() < 0.5 ? -1 : 1) * magnitude;
+      q.propCrumple[i] = next() < 0.38 ? 0.12 + 0.28 * next() : 0;
+      q.propBladesMissing[i] = 0;
+      q.propBound[i] = false;
+      // This action already reports the complete four-prop pattern; sync the
+      // edge detectors so four individual notices do not overwrite it.
+      propBendPrev[i] = q.propBend[i];
+      propCrumplePrev[i] = q.propCrumple[i];
+      propBladesMissingPrev[i] = 0;
+      propBoundPrev[i] = false;
+      summary.push(`P${i + 1} ${Math.round(q.propBend[i] * 100)}%${q.propCrumple[i] ? `+C${Math.round(q.propCrumple[i] * 100)}` : ''}`);
+    }
+    post({ type: 'status', text: `flyable prop damage #${flyableDamagePattern}: ${summary.join(' ')}` });
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
     const output = runCliText(msg.text);
     post({ type: 'cli-output', output });

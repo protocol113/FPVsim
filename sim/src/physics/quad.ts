@@ -105,6 +105,10 @@ export interface QuadState {
   propBend: Float64Array;
   /** True when a severely downward-bent prop mechanically binds its motor. */
   propBound: boolean[];
+  /** Number of blades physically missing from each prop. */
+  propBladesMissing: Uint8Array;
+  /** Permanent folded/crumpled blade severity, 0..1. */
+  propCrumple: Float64Array;
   grassSnagged: boolean[]; // tall grass wrapped around each prop/motor
   batterySoC: number; // 0..1
   batteryVrc: number; // RC-branch voltage
@@ -211,6 +215,19 @@ export class QuadDynamics {
     const delta = Math.min(excess * p.propBendGain, 0.7) * direction;
     this.s.propBend[nearest] = Math.max(-1, Math.min(1, this.s.propBend[nearest] + delta));
     this.s.propBound[nearest] = this.s.propBend[nearest] <= -p.propBindBend;
+    const exposedSeverity = equivalentDeltaSpeed * bladeAlignment;
+    if (exposedSeverity >= p.propBladeBreakThreshold && bladeAlignment > 0.82) {
+      this.s.propBladesMissing[nearest] = Math.min(
+        this.s.propBladesMissing[nearest] + 1,
+        p.propBladeCount - 1,
+      );
+      this.s.propBend[nearest] *= 0.5;
+    } else if (exposedSeverity >= p.propCrumpleThreshold) {
+      this.s.propCrumple[nearest] = Math.min(
+        1,
+        this.s.propCrumple[nearest] + (exposedSeverity - p.propCrumpleThreshold) * 0.16 + 0.25,
+      );
+    }
   }
 
   /** Paper-equivalent classical reset (Gaucher & Zhang Eq. 2-3): contact
@@ -291,6 +308,8 @@ export class QuadDynamics {
       motorAlive: [true, true, true, true],
       propBend: new Float64Array(MOTOR_COUNT),
       propBound: [false, false, false, false],
+      propBladesMissing: new Uint8Array(MOTOR_COUNT),
+      propCrumple: new Float64Array(MOTOR_COUNT),
       grassSnagged: [false, false, false, false],
       batterySoC: 1.0,
       batteryVrc: 0,
@@ -338,6 +357,8 @@ export class QuadDynamics {
     this.s.motorAlive = [true, true, true, true];
     this.s.propBend.fill(0);
     this.s.propBound = [false, false, false, false];
+    this.s.propBladesMissing.fill(0);
+    this.s.propCrumple.fill(0);
     this.propAzimuth.fill(0);
     this.s.grassSnagged = [false, false, false, false];
     this.grassClearTime.fill(0);
@@ -456,6 +477,8 @@ export class QuadDynamics {
       // allowing the linear term to add thrust there creates a false cushion.
       const bend = s.propBend[i];
       const bendMagnitude = Math.abs(bend);
+      const missingFraction = s.propBladesMissing[i] / p.propBladeCount;
+      const crumple = s.propCrumple[i];
       const downwardBend = Math.max(-bend, 0);
       const armStrike = Math.max(
         (downwardBend - p.propArmStrikeBend) / Math.max(p.propBindBend - p.propArmStrikeBend, 1e-6),
@@ -471,6 +494,8 @@ export class QuadDynamics {
       let thrust = p.cT * omega * omega - p.cV * omega * Math.max(vAxial, 0);
       if (thrust < 0) thrust = 0;
       thrust *= Math.max(1 - p.propThrustLossMax * bendMagnitude, 0);
+      thrust *= Math.max(1 - missingFraction, 0);
+      thrust *= Math.max(1 - 0.6 * crumple, 0);
       thrust *= Math.max(1 - 0.16 * bendMagnitude * Math.sin(
         p.propBladeCount * this.propAzimuth[i],
       ), 0);

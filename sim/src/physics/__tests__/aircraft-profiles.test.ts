@@ -269,6 +269,23 @@ describe('aircraft profiles', () => {
     expect(quad.s.propBound).toEqual([false, false, false, false]);
   });
 
+  it('missing and crumpled blades produce distinct thrust loss and reset cleanly', () => {
+    const p = AIRCRAFT_PROFILES['justin-5'].params;
+    const quad = new QuadDynamics(p);
+    quad.reset(100);
+    quad.s.motorOmega.fill(1500);
+    quad.s.propBladesMissing[0] = 1;
+    quad.s.propCrumple[1] = 0.8;
+    quad.step([0.5, 0.5, 0.5, 0.5], 1 / p.physicsRateHz);
+    expect(quad.out.thrust[0]).toBeLessThan(quad.out.thrust[2] * 0.72);
+    expect(quad.out.thrust[1]).toBeLessThan(quad.out.thrust[2] * 0.58);
+    expect(quad.out.thrust[0]).toBeGreaterThan(0);
+    expect(quad.out.thrust[1]).toBeGreaterThan(0);
+    quad.reset(100);
+    expect([...quad.s.propBladesMissing]).toEqual([0, 0, 0, 0]);
+    expect([...quad.s.propCrumple]).toEqual([0, 0, 0, 0]);
+  });
+
   it('tall grass stalls props until real turtle-mode drive clears them', () => {
     const p = AIRCRAFT_PROFILES['justin-5'].params;
     const quad = new QuadDynamics(p);
