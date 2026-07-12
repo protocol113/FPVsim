@@ -325,6 +325,18 @@ self.onmessage = async (e: MessageEvent) => {
     try {
       const bf = await bootFC();
       loop = new SimLoop(bf, params);
+      // Course-object collision (Rapier). Failure must not brick the sim:
+      // catch, report, and fly with ground-plane-only physics.
+      try {
+        const { initCollision } = await import('../physics/collision');
+        loop.quad.setCollisionWorld(await initCollision());
+      } catch (err) {
+        post({
+          type: 'status',
+          text: `course collision unavailable (flying without): ${String(err)}`,
+        });
+        console.warn('[collision]', err);
+      }
       loop.quad.reset(0.05);
       resetSessionStats();
       lastWall = performance.now();

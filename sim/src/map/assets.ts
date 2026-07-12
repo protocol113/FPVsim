@@ -1,0 +1,595 @@
+/**
+ * Procedural race-field assets for the course in course.ts.
+ *
+ * Everything is generated at runtime — canvas textures + three.js primitives,
+ * zero network fetches (the app is cross-origin-isolated). Visual geometry is
+ * built directly FROM each item's collider specs so what the pilot sees is
+ * exactly what the physics worker makes solid; the only non-colliding
+ * decorations are the gate number tags (flush on the top bar), flag cloth
+ * (course.ts explicitly marks fabric non-colliding), and flat ground paint.
+ *
+ * Draw-call budget: everything static shares ONE 2048² texture atlas and is
+ * merged into a single mesh. Total scene = ground + static atlas mesh +
+ * animated flag-cloth mesh = 3 draw calls for the whole map (~4k triangles).
+ * The flag cloth is the single animated group: a MeshLambertMaterial with a
+ * tiny onBeforeCompile vertex-wave (time uniform bumped in onBeforeRender).
+ */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { COURSE, WORLD_SIZE, BoxSpec, CylinderSpec } from './course';
+
+export interface CourseAssets {
+  /** add all of these to the scene */
+  objects: THREE.Object3D[];
+}
+
+// ---------------------------------------------------------------------------
+// deterministic RNG for texture noise (visual only)
+// ---------------------------------------------------------------------------
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// canvas texture helpers
+// ---------------------------------------------------------------------------
+
+function makeTexture(
+  w: number,
+  h: number,
+  draw: (ctx: CanvasRenderingContext2D) => void,
+  aniso: number,
+  repeat = false,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('2d canvas unavailable');
+  draw(ctx);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = aniso;
+  if (repeat) tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+/** scatter small translucent specks/streaks for a fabric / organic feel */
+function speckle(
+  ctx: CanvasRenderingContext2D,
+  rand: () => number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  n: number,
+  colors: string[],
+  alpha: number,
+  maxW: number,
+  maxH: number,
+): void {
+  for (let i = 0; i < n; i++) {
+    ctx.globalAlpha = alpha * (0.4 + 0.6 * rand());
+    ctx.fillStyle = colors[(rand() * colors.length) | 0];
+    ctx.fillRect(x + rand() * w, y + rand() * h, 1 + rand() * maxW, 1 + rand() * maxH);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------------------------------------------------------------------------
+// atlas layout — one 2048² sheet for every static prop
+// ---------------------------------------------------------------------------
+
+const ATLAS = 2048;
+
+interface Cell {
+  u0: number;
+  v0: number;
+  u1: number;
+  v1: number;
+}
+
+/** pixel rect → UV cell, inset to keep mip bleed inside the painted region */
+function cell(x: number, y: number, w: number, h: number, inset = 8): Cell {
+  return {
+    u0: (x + inset) / ATLAS,
+    v0: 1 - (y + h - inset) / ATLAS, // canvas y-down → uv v-up (flipY texture)
+    u1: (x + w - inset) / ATLAS,
+    v1: 1 - (y + inset) / ATLAS,
+  };
+}
+
+const CELLS = {
+  tube: cell(0, 0, 2048, 192, 10), // gate frame strip: orange fabric, white ends
+  gray: cell(0, 192, 256, 256), // brushed metal (legs, poles)
+  white: cell(256, 192, 256, 256), // white fabric
+  orange: cell(512, 192, 256, 256), // plain orange fabric
+  tower: cell(768, 192, 256, 256), // arch tower hazard stripes
+  banner: cell(1024, 192, 1024, 256), // checkered START/FINISH banner
+  pylon: cell(0, 448, 512, 1024), // inflatable pylon wrap (v = height)
+  crate: cell(512, 448, 512, 512), // wooden crate face
+  pad: cell(1024, 448, 512, 512), // launch pad mat
+  num: (i: number) => cell(((i - 1) % 10) * 204, 1472, 204, 200), // gate numbers 1..10
+};
+
+function drawAtlas(ctx: CanvasRenderingContext2D): void {
+  const rand = mulberry32(1337);
+  ctx.fillStyle = '#e8622a';
+  ctx.fillRect(0, 0, ATLAS, ATLAS); // bleed-safe base
+
+  // --- gate tube strip (0,0,2048,192): shaded orange with white end segments
+  {
+    const grad = ctx.createLinearGradient(0, 0, 0, 192);
+    grad.addColorStop(0, '#a83a10');
+    grad.addColorStop(0.28, '#ff6a24');
+    grad.addColorStop(0.5, '#ff9250');
+    grad.addColorStop(0.72, '#ff6a24');
+    grad.addColorStop(1, '#a83a10');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 2048, 192);
+    const wg = ctx.createLinearGradient(0, 0, 0, 192);
+    wg.addColorStop(0, '#aab0b6');
+    wg.addColorStop(0.28, '#f2f4f6');
+    wg.addColorStop(0.5, '#ffffff');
+    wg.addColorStop(0.72, '#f2f4f6');
+    wg.addColorStop(1, '#aab0b6');
+    ctx.fillStyle = wg;
+    ctx.fillRect(0, 0, 288, 192); // white end segments (MultiGP corner look)
+    ctx.fillRect(2048 - 288, 0, 288, 192);
+    ctx.fillStyle = 'rgba(20,20,25,0.55)'; // seam lines between segments
+    ctx.fillRect(286, 0, 5, 192);
+    ctx.fillRect(2048 - 291, 0, 5, 192);
+    speckle(ctx, rand, 0, 0, 2048, 192, 700, ['#000000', '#ffffff'], 0.05, 40, 2); // fabric weave streaks
+    ctx.globalAlpha = 0.14; // stitched hems along the tube
+    ctx.fillStyle = '#20140c';
+    ctx.fillRect(0, 26, 2048, 3);
+    ctx.fillRect(0, 163, 2048, 3);
+    ctx.globalAlpha = 1;
+  }
+
+  // --- brushed gray (legs / flag poles)
+  {
+    const g = ctx.createLinearGradient(0, 192, 0, 448);
+    g.addColorStop(0, '#8d949b');
+    g.addColorStop(0.5, '#b7bec5');
+    g.addColorStop(1, '#6f767d');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 192, 256, 256);
+    speckle(ctx, rand, 0, 192, 256, 256, 250, ['#ffffff', '#3a3f44'], 0.08, 2, 30);
+  }
+
+  // --- white fabric
+  ctx.fillStyle = '#eef0f2';
+  ctx.fillRect(256, 192, 256, 256);
+  speckle(ctx, rand, 256, 192, 256, 256, 220, ['#c8ccd0', '#ffffff'], 0.25, 6, 2);
+
+  // --- plain orange fabric
+  ctx.fillStyle = '#f95c1c';
+  ctx.fillRect(512, 192, 256, 256);
+  speckle(ctx, rand, 512, 192, 256, 256, 220, ['#c23f0c', '#ff8a4e'], 0.3, 6, 2);
+
+  // --- arch tower: white with orange hazard diagonals
+  {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(768, 192, 256, 256);
+    ctx.clip();
+    ctx.fillStyle = '#f2f3f4';
+    ctx.fillRect(768, 192, 256, 256);
+    ctx.fillStyle = '#f95c1c';
+    for (let i = -4; i < 8; i++) {
+      ctx.beginPath();
+      ctx.moveTo(768 + i * 64, 192);
+      ctx.lineTo(768 + i * 64 + 40, 192);
+      ctx.lineTo(768 + i * 64 + 40 + 256, 448);
+      ctx.lineTo(768 + i * 64 + 256, 448);
+      ctx.fill();
+    }
+    speckle(ctx, rand, 768, 192, 256, 256, 200, ['#000000', '#ffffff'], 0.06, 5, 2);
+    ctx.restore();
+  }
+
+  // --- checkered START/FINISH banner (1024,192,1024,256)
+  {
+    ctx.fillStyle = '#f6f6f6';
+    ctx.fillRect(1024, 192, 1024, 256);
+    const sq = 32;
+    ctx.fillStyle = '#141418';
+    for (let row = 0; row < 2; row++) {
+      for (let x = 0; x < 32; x++) {
+        if ((x + row) % 2 === 0) ctx.fillRect(1024 + x * sq, 192 + row * sq, sq, sq); // top strip
+        if ((x + row) % 2 === 1) ctx.fillRect(1024 + x * sq, 448 - (2 - row) * sq, sq, sq); // bottom strip
+      }
+    }
+    ctx.fillStyle = '#17181c';
+    ctx.font = '900 104px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('START · FINISH', 1536, 322);
+    ctx.fillStyle = '#f95c1c';
+    ctx.fillRect(1024, 262, 1024, 6);
+    ctx.fillRect(1024, 374, 1024, 6);
+  }
+
+  // --- inflatable pylon wrap (0,448,512,1024); canvas top = pylon top
+  {
+    const y0 = 448;
+    const g = ctx.createLinearGradient(0, y0, 0, y0 + 1024);
+    g.addColorStop(0, '#ff7a36');
+    g.addColorStop(0.85, '#f2540f');
+    g.addColorStop(1, '#a63c08');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y0, 512, 1024);
+    ctx.fillStyle = '#f4f5f6'; // sponsor bands
+    ctx.fillRect(0, y0 + 110, 512, 150);
+    ctx.fillRect(0, y0 + 640, 512, 70);
+    ctx.fillStyle = '#22262b';
+    ctx.font = '900 92px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('RACE', 256, y0 + 187);
+    ctx.globalAlpha = 0.1; // inflatable seams
+    ctx.fillStyle = '#401505';
+    for (let i = 1; i < 8; i++) ctx.fillRect(i * 64 - 2, y0, 4, 1024);
+    ctx.globalAlpha = 1;
+    speckle(ctx, rand, 0, y0, 512, 1024, 500, ['#000000', '#ffffff'], 0.05, 4, 8);
+  }
+
+  // --- wooden crate (512,448,512,512)
+  {
+    const x0 = 512;
+    const y0 = 448;
+    ctx.fillStyle = '#96733f';
+    ctx.fillRect(x0, y0, 512, 512);
+    const tints = ['#a07b45', '#8d6b3a', '#a5824c', '#916f3d'];
+    for (let p = 0; p < 4; p++) {
+      ctx.fillStyle = tints[p];
+      ctx.fillRect(x0, y0 + p * 128 + 4, 512, 120); // planks with dark gaps
+      speckle(ctx, rand, x0, y0 + p * 128 + 4, 512, 120, 140, ['#6e5227', '#c09b60'], 0.35, 70, 2);
+    }
+    ctx.fillStyle = '#b28a50'; // edge frame boards
+    ctx.fillRect(x0, y0, 56, 512);
+    ctx.fillRect(x0 + 456, y0, 56, 512);
+    ctx.fillRect(x0, y0, 512, 56);
+    ctx.fillRect(x0, y0 + 456, 512, 56);
+    ctx.strokeStyle = 'rgba(40,28,10,0.5)';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(x0 + 3, y0 + 3, 506, 506);
+    ctx.strokeRect(x0 + 56, y0 + 56, 400, 400);
+    ctx.fillStyle = '#4a3a1c'; // corner bolts
+    for (const bx of [28, 484]) for (const by of [28, 484]) {
+      ctx.beginPath();
+      ctx.arc(x0 + bx, y0 + by, 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#3d2e12';
+    ctx.font = '700 90px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('FPV', x0 + 256, y0 + 256);
+    ctx.globalAlpha = 1;
+  }
+
+  // --- launch pad mat (1024,448,512,512)
+  {
+    const x0 = 1024;
+    const y0 = 448;
+    ctx.fillStyle = '#2c3136';
+    ctx.fillRect(x0, y0, 512, 512);
+    ctx.strokeStyle = '#f95c1c';
+    ctx.lineWidth = 22;
+    ctx.beginPath();
+    ctx.arc(x0 + 256, y0 + 256, 190, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#eef0f2';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(x0 + 14, y0 + 14, 484, 484);
+    ctx.fillStyle = '#eef0f2';
+    ctx.font = '900 200px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('H', x0 + 256, y0 + 264);
+    speckle(ctx, rand, x0, y0, 512, 512, 300, ['#000000', '#565d64'], 0.15, 4, 4);
+  }
+
+  // --- gate number tags 1..10 (row at y=1472, 204px cells)
+  for (let i = 1; i <= 10; i++) {
+    const x0 = (i - 1) * 204;
+    const y0 = 1472;
+    ctx.fillStyle = '#f6f7f8';
+    ctx.fillRect(x0, y0, 204, 200);
+    ctx.strokeStyle = '#f95c1c';
+    ctx.lineWidth = 16;
+    ctx.strokeRect(x0 + 10, y0 + 10, 184, 180);
+    ctx.fillStyle = '#17181c';
+    ctx.font = '900 120px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(i), x0 + 102, y0 + 106);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// standalone textures (ground, flag cloth)
+// ---------------------------------------------------------------------------
+
+/** 512px tile covering GRASS_TILE_M metres: mowed stripes + low-contrast noise */
+const GRASS_TILE_M = 8;
+
+function drawGrass(ctx: CanvasRenderingContext2D): void {
+  const rand = mulberry32(4242);
+  ctx.fillStyle = '#4a713a';
+  ctx.fillRect(0, 0, 512, 512);
+  for (let s = 0; s < 4; s++) {
+    // mowed stripes, 2 m each — subtle so motion reads without strobing
+    ctx.fillStyle = s % 2 === 0 ? 'rgba(235,245,215,0.055)' : 'rgba(0,25,5,0.06)';
+    ctx.fillRect(s * 128, 0, 128, 512);
+  }
+  for (let i = 0; i < 70; i++) {
+    // organic patchiness
+    ctx.globalAlpha = 0.04 + rand() * 0.05;
+    ctx.fillStyle = ['#3f6a33', '#557f3f', '#5d8a3a', '#456f31'][(rand() * 4) | 0];
+    ctx.beginPath();
+    ctx.ellipse(rand() * 512, rand() * 512, 15 + rand() * 60, 10 + rand() * 40, rand() * 3.14, 0, 6.3);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  speckle(ctx, mulberry32(9001), 0, 0, 512, 512, 2600, ['#7da45c', '#2f5527', '#68924b'], 0.12, 2, 3);
+}
+
+function drawFlagCloth(ctx: CanvasRenderingContext2D): void {
+  // 256×160 checkered race flag
+  const sq = 32;
+  for (let x = 0; x < 8; x++)
+    for (let y = 0; y < 5; y++) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? '#f5f5f5' : '#1a1a20';
+      ctx.fillRect(x * sq, y * sq, sq, sq);
+    }
+  speckle(ctx, mulberry32(7), 0, 0, 256, 160, 260, ['#000000', '#ffffff'], 0.07, 12, 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; // pole-side hem
+  ctx.fillRect(0, 0, 7, 160);
+}
+
+// ---------------------------------------------------------------------------
+// UV remapping into atlas cells
+// ---------------------------------------------------------------------------
+
+function applyCell(
+  uv: THREE.BufferAttribute,
+  start: number,
+  count: number,
+  c: Cell,
+  transpose = false,
+  mirrorU = false,
+): void {
+  for (let i = start; i < start + count; i++) {
+    let u = uv.getX(i);
+    let v = uv.getY(i);
+    if (transpose) {
+      const t = u;
+      u = v;
+      v = t;
+    }
+    if (mirrorU) u = 1 - u;
+    uv.setXY(i, c.u0 + u * (c.u1 - c.u0), c.v0 + v * (c.v1 - c.v0));
+  }
+}
+
+function mapUVs<G extends THREE.BufferGeometry>(geom: G, c: Cell, transpose = false, mirrorU = false): G {
+  const uv = geom.getAttribute('uv') as THREE.BufferAttribute;
+  applyCell(uv, 0, uv.count, c, transpose, mirrorU);
+  return geom;
+}
+
+/**
+ * Map a 1-segment BoxGeometry (24 verts, faces px,nx,py,ny,pz,nz) so the
+ * `side` cell's u-axis runs along the box's long axis; end caps get `end`.
+ * Optional per-face override for special faces (e.g. banner front/back).
+ */
+function mapBoxUVs(
+  geom: THREE.BoxGeometry,
+  longAxis: 'x' | 'y' | 'z',
+  side: Cell,
+  end: Cell,
+  faceOverride?: Partial<Record<number, Cell>>,
+): THREE.BoxGeometry {
+  const uv = geom.getAttribute('uv') as THREE.BufferAttribute;
+  const endFaces = { x: [0, 1], y: [2, 3], z: [4, 5] }[longAxis];
+  // faces whose default UV puts the long axis on v → transpose into the strip
+  const vAligned = { x: [] as number[], y: [0, 1, 4, 5], z: [2, 3] }[longAxis];
+  for (let f = 0; f < 6; f++) {
+    const override = faceOverride?.[f];
+    const isEnd = endFaces.includes(f);
+    applyCell(uv, f * 4, 4, override ?? (isEnd ? end : side), !override && !isEnd && vAligned.includes(f));
+  }
+  return geom;
+}
+
+// ---------------------------------------------------------------------------
+// course geometry — built from the collider specs so visuals == physics
+// ---------------------------------------------------------------------------
+
+function itemMatrix(pos: readonly number[], yaw: number): THREE.Matrix4 {
+  return new THREE.Matrix4().makeRotationY(yaw).setPosition(pos[0], pos[1], pos[2]);
+}
+
+function pushBox(list: THREE.BufferGeometry[], spec: BoxSpec, m: THREE.Matrix4, build: (g: THREE.BoxGeometry) => void): void {
+  const g = new THREE.BoxGeometry(spec.size[0], spec.size[1], spec.size[2]);
+  build(g);
+  g.translate(spec.center[0], spec.center[1], spec.center[2]);
+  g.applyMatrix4(m);
+  list.push(g);
+}
+
+export function buildCourseAssets(maxAnisotropy: number): CourseAssets {
+  const aniso = Math.max(1, Math.min(8, maxAnisotropy));
+
+  const atlasTex = makeTexture(ATLAS, ATLAS, drawAtlas, aniso);
+  const grassTex = makeTexture(512, 512, drawGrass, aniso, true);
+  grassTex.repeat.set(WORLD_SIZE / GRASS_TILE_M, WORLD_SIZE / GRASS_TILE_M);
+  const flagTex = makeTexture(256, 160, drawFlagCloth, Math.min(4, aniso));
+
+  const staticGeos: THREE.BufferGeometry[] = [];
+  const flagGeos: THREE.BufferGeometry[] = [];
+  let gateNo = 0;
+
+  for (const item of COURSE) {
+    const m = itemMatrix(item.position, item.yaw);
+
+    switch (item.type) {
+      case 'gate': {
+        gateNo++;
+        let barTopY = 0;
+        let barHalfDepth = 0.06;
+        for (const c of item.colliders) {
+          if (c.kind === 'box') {
+            const horizontal = c.size[0] >= c.size[1];
+            pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, horizontal ? 'x' : 'y', CELLS.tube, CELLS.orange));
+            if (horizontal && c.center[1] + c.size[1] / 2 > barTopY) {
+              barTopY = c.center[1] + c.size[1] / 2;
+              barHalfDepth = c.size[2] / 2;
+            }
+          } else {
+            const g = mapUVs(new THREE.CylinderGeometry(c.radius, c.radius, c.height, 10), CELLS.gray);
+            g.translate(c.center[0], c.center[1], c.center[2]);
+            g.applyMatrix4(m);
+            staticGeos.push(g);
+          }
+        }
+        // number tag, flush against the top bar (mostly overlapping it so the
+        // non-colliding overhang stays tiny)
+        const tag = 0.42;
+        const cy = barTopY + tag / 2 - 0.3;
+        const front = mapUVs(new THREE.PlaneGeometry(tag, tag), CELLS.num(gateNo));
+        front.translate(0, cy, barHalfDepth + 0.012);
+        front.applyMatrix4(m);
+        const back = mapUVs(new THREE.PlaneGeometry(tag, tag), CELLS.num(gateNo), false, true);
+        back.rotateY(Math.PI);
+        back.translate(0, cy, -(barHalfDepth + 0.012));
+        back.applyMatrix4(m);
+        staticGeos.push(front, back);
+        break;
+      }
+
+      case 'flag': {
+        const c = item.colliders[0] as CylinderSpec;
+        const pole = mapUVs(new THREE.CylinderGeometry(c.radius, c.radius, c.height, 8), CELLS.gray);
+        pole.translate(c.center[0], c.center[1], c.center[2]);
+        pole.applyMatrix4(m);
+        const finial = mapUVs(new THREE.SphereGeometry(0.07, 8, 6), CELLS.orange);
+        finial.translate(0, c.height, 0);
+        finial.applyMatrix4(m);
+        staticGeos.push(pole, finial);
+        // waving cloth (explicitly non-colliding per course.ts); u=0 at pole
+        const clothW = 1.35;
+        const clothH = 0.95;
+        const cloth = new THREE.PlaneGeometry(clothW, clothH, 12, 5);
+        cloth.translate(clothW / 2 + c.radius, c.height - clothH / 2 - 0.03, 0);
+        cloth.applyMatrix4(m);
+        flagGeos.push(cloth);
+        break;
+      }
+
+      case 'pylon': {
+        const c = item.colliders[0] as CylinderSpec;
+        const domeH = 0.3;
+        // slight taper + domed cap for the inflatable look; stays within a few
+        // cm of the collider cylinder (r=0.6) everywhere
+        const body = mapUVs(new THREE.CylinderGeometry(0.56, 0.62, c.height - domeH, 20, 1, true), CELLS.pylon);
+        body.translate(0, (c.height - domeH) / 2, 0);
+        body.applyMatrix4(m);
+        const dome = mapUVs(new THREE.SphereGeometry(0.56, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), CELLS.orange);
+        dome.scale(1, domeH / 0.56, 1);
+        dome.translate(0, c.height - domeH, 0);
+        dome.applyMatrix4(m);
+        staticGeos.push(body, dome);
+        break;
+      }
+
+      case 'box': {
+        for (const c of item.colliders) {
+          if (c.kind !== 'box') continue;
+          pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, 'x', CELLS.crate, CELLS.crate));
+        }
+        break;
+      }
+
+      case 'arch': {
+        for (const c of item.colliders) {
+          if (c.kind !== 'box') continue;
+          const isBeam = c.size[0] > c.size[1] * 2;
+          if (isBeam) {
+            // checkered banner on front/back (+z/−z faces), white elsewhere
+            pushBox(staticGeos, c, m, (g) =>
+              mapBoxUVs(g, 'x', CELLS.white, CELLS.white, { 4: CELLS.banner, 5: CELLS.banner }),
+            );
+          } else {
+            pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, 'y', CELLS.tower, CELLS.white));
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  // launch pad mat (flat paint, no collider needed)
+  const padGeo = mapUVs(new THREE.PlaneGeometry(3, 3), CELLS.pad);
+  padGeo.rotateX(-Math.PI / 2);
+  padGeo.translate(0, 0.03, 0);
+  staticGeos.push(padGeo);
+
+  // ---- merge: ONE static mesh, ONE animated flag mesh, ONE ground plane ----
+
+  const staticMerged = mergeGeometries(staticGeos, false);
+  if (!staticMerged) throw new Error('course geometry merge failed');
+  for (const g of staticGeos) g.dispose();
+  const staticMesh = new THREE.Mesh(staticMerged, new THREE.MeshLambertMaterial({ map: atlasTex }));
+  staticMesh.frustumCulled = false; // spans the whole course; always visible
+
+  const flagsMerged = mergeGeometries(flagGeos, false);
+  if (!flagsMerged) throw new Error('flag geometry merge failed');
+  for (const g of flagGeos) g.dispose();
+  const timeU = { value: 0 };
+  const flagMat = new THREE.MeshLambertMaterial({ map: flagTex, side: THREE.DoubleSide });
+  flagMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFlagTime = timeU;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uFlagTime;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          // cheap cloth wave: two travelling sines along the flag, amplitude
+          // pinned to 0 at the pole (uv.x = 0). position is world-baked, so
+          // each flag gets a different phase for free.
+          float e = uv.x;
+          float ph = position.x * 0.6 + position.z * 0.6;
+          float w = sin(6.5 * e - 6.0 * uFlagTime + ph)
+                  + 0.45 * sin(11.0 * e - 9.5 * uFlagTime + ph * 1.7 + position.y * 3.0);
+          transformed += objectNormal * (w * e * 0.11);
+          transformed.y -= e * e * 0.05 * (0.6 + 0.4 * sin(2.0 * uFlagTime + ph));
+        }`,
+      );
+  };
+  const flagsMesh = new THREE.Mesh(flagsMerged, flagMat);
+  flagsMesh.frustumCulled = false;
+  flagsMesh.onBeforeRender = () => {
+    timeU.value = performance.now() / 1000;
+  };
+
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 1, 1),
+    new THREE.MeshLambertMaterial({ map: grassTex }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+
+  return { objects: [ground, staticMesh, flagsMesh] };
+}

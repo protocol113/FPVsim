@@ -42,6 +42,9 @@ export interface PhysicsParams {
 
   // drag
   rotorDragCoeff: [number, number, number]; // mass-normalized 1/s (dx, dy, dz)
+  /** cap on prop-drag RPM scaling (multiples of hover Ω). This is what makes
+   *  a 100% throttle blip bite as an air-brake mid-cruise. */
+  propDragScaleMax: number;
   bodyDragCdA: [number, number, number]; // m² per body axis (quadratic)
 
   // aero moments (lumped)
@@ -106,8 +109,9 @@ export const defaultParams: PhysicsParams = {
   cellVoltageFull: 4.2,
   cellVoltageEmpty: 3.5,
 
-  // z reduced 0.15 -> 0.08: vertical air-braking added to the floaty feel
-  rotorDragCoeff: [0.3, 0.3, 0.08],
+  // xy raised 0.3 -> 0.45 (owner: momentum carried too long vs real 5"
+  // racers); z stays low so gravity feels honest
+  rotorDragCoeff: [0.45, 0.45, 0.08],
   // CdA_z tuned for motors-off terminal ~45 m/s (162 km/h): the SPEC's 0.045
   // starting value caps terminal at ~60 km/h, inconsistent with its own
   // 150-180 km/h band — spec instructs "tune so terminal lands there".
@@ -115,6 +119,8 @@ export const defaultParams: PhysicsParams = {
 
   // small nose-up trim with forward speed (classic forward-flight pitch-up);
   // 0.002 N·m/(m/s) ≈ 13%% of hover control authority at 30 m/s
+  propDragScaleMax: 3.0,
+
   aeroMomentCoeff: [0, 0.002, 0],
   rateDamping: [0, 0, 0],
 

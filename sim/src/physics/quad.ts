@@ -15,6 +15,7 @@
  */
 
 import { PhysicsParams } from './params';
+import type { CollisionWorld } from './collision';
 import {
   Vec3,
   Quat,
@@ -25,6 +26,7 @@ import {
   vAddScaled,
   vScale,
   vCross,
+  vDot,
   vZero,
   qRotate,
   qRotateInv,
@@ -130,6 +132,9 @@ export class QuadDynamics {
 
   private fWorldPropwashZ = 0;
 
+  /** Course-object collision world (Rapier). Optional: null = ground only. */
+  private collisionWorld: CollisionWorld | null = null;
+
   // scratch (allocation-free stepping)
   private fWorld = v3();
   private tauBody = v3();
@@ -161,6 +166,15 @@ export class QuadDynamics {
     };
     this.applyParams(params);
     this.s.batteryVterm = this.openCircuitVoltage();
+  }
+
+  /**
+   * Attach the async-built Rapier course-collision world (sim.worker boots it
+   * and injects it here). Defaults to null so the constructor stays sync and
+   * ground-plane-only tests keep working.
+   */
+  setCollisionWorld(cw: CollisionWorld | null): void {
+    this.collisionWorld = cw;
   }
 
   /** Recompute derived geometry after a params change (hot-apply safe). */
@@ -359,7 +373,10 @@ export class QuadDynamics {
     for (let i = 0; i < MOTOR_COUNT; i++) meanOmega += s.motorOmega[i];
     meanOmega /= MOTOR_COUNT;
     const hoverOmega = Math.sqrt((p.mass * p.gravity) / MOTOR_COUNT / p.cT);
-    const dragScale = Math.min(meanOmega / hoverOmega, 1.5);
+    // RPM-proportional air-brake: uncapped enough that a full-throttle blip
+    // meaningfully bites (owner feel report — the old 1.5 cap saturated at
+    // ~60% cruise throttle, so blipping did nothing extra)
+    const dragScale = Math.min(meanOmega / hoverOmega, p.propDragScaleMax);
     vSet(
       this.tmp,
       -p.rotorDragCoeff[0] * this.vBody[0] * p.mass * dragScale,
@@ -423,6 +440,43 @@ export class QuadDynamics {
             s.motorOmega[i] = 0;
           }
           s.crashed = true;
+        }
+      }
+    }
+
+    // ---- course-object contacts (Rapier static world), same impulse style ----
+    // Contact normal points from the obstacle toward the quad (NED); the
+    // custom ground plane above stays authoritative for z=0.
+    const cw = this.collisionWorld;
+    if (cw) {
+      const nHits = cw.query(s.position, s.quat);
+      for (let k = 0; k < nHits; k++) {
+        this.out.contact = true;
+        const hit = cw.contacts[k];
+        const nrm = hit.normal;
+        // push the quad out of penetration along the normal
+        vAddScaled(s.position, s.position, nrm, hit.depth);
+        const vn = vDot(s.velocity, nrm);
+        if (vn < 0) {
+          // moving into the surface: restitution impulse along the normal
+          const impulse = -(1 + p.restitution) * vn * p.mass;
+          vAddScaled(s.velocity, s.velocity, nrm, -(1 + p.restitution) * vn);
+          // friction: scale the tangential velocity, keep the normal part
+          const fr = Math.max(0, 1 - p.friction);
+          const vnAfter = vDot(s.velocity, nrm);
+          s.velocity[0] = s.velocity[0] * fr + nrm[0] * vnAfter * (1 - fr);
+          s.velocity[1] = s.velocity[1] * fr + nrm[1] * vnAfter * (1 - fr);
+          s.velocity[2] = s.velocity[2] * fr + nrm[2] * vnAfter * (1 - fr);
+          // crude impact attitude damping (same as ground)
+          vScale(s.omega, s.omega, 0.5);
+          if (impulse > p.propStrikeImpulse) {
+            // prop strike: kill motors on hard impact, flag crash
+            for (let i = 0; i < MOTOR_COUNT; i++) {
+              s.motorAlive[i] = false;
+              s.motorOmega[i] = 0;
+            }
+            s.crashed = true;
+          }
         }
       }
     }

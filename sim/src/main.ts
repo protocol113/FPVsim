@@ -67,7 +67,19 @@ input.onArmToggle = (armed) => {
 
 // ---------------- renderer ----------------
 
-const settings = { ...defaultRenderSettings };
+const SETTINGS_KEY = 'fpvsim-render-settings-v1';
+function loadRenderSettings(): Partial<typeof defaultRenderSettings> {
+  try {
+    return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+// owner default: 55° camera tilt (racer); saved values win
+const settings = { ...defaultRenderSettings, cameraTiltDeg: 55, ...loadRenderSettings() };
+function saveRenderSettings(): void {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
 
 // ---------------- debug panel ----------------
@@ -95,6 +107,8 @@ function buildPanel(): void {
       <button id="p-preset-radio">radio preset</button>
       <button id="p-preset-xbox">xbox preset</button>
     </div>
+    <h3>PID tune <button id="p-pid-refresh">Read</button> <button id="p-pid-apply">Apply+Save</button></h3>
+    <div id="p-pid-grid"></div>
     <h3>Betaflight CLI (paste diff, then Apply)</h3>
     <textarea id="p-cli" placeholder="set p_pitch = 55&#10;set roll_srate = 70&#10;save"></textarea>
     <button id="p-cli-send">Apply to FC</button>
@@ -112,6 +126,7 @@ function buildPanel(): void {
       cb(v);
       document.getElementById(`${id}-v`)!.textContent = fmt(v);
       renderer.applySettings();
+      saveRenderSettings();
     });
     void label;
   };
@@ -170,6 +185,53 @@ function buildPanel(): void {
   // expose for the frame loop
   (window as unknown as { __refreshDeviceList?: () => void }).__refreshDeviceList = refreshDeviceList;
 
+  // ---- PID grid ----
+  const PID_AXES = ['roll', 'pitch', 'yaw'] as const;
+  const PID_COLS = ['p', 'i', 'd', 'd_min', 'f'] as const;
+  const pidName = (col: string, axis: string): string => `${col}_${axis}`;
+  const pidGrid = document.getElementById('p-pid-grid')!;
+  pidGrid.innerHTML =
+    `<table style="width:100%; text-align:center; border-collapse:collapse">
+      <tr><th></th>${PID_COLS.map((c) => `<th>${c.toUpperCase()}</th>`).join('')}</tr>
+      ${PID_AXES.map(
+        (ax) =>
+          `<tr><td style="text-align:left">${ax}</td>${PID_COLS.map(
+            (c) =>
+              `<td><input type="number" min="0" max="500" id="pid-${pidName(c, ax)}" style="width:44px" disabled></td>`,
+          ).join('')}</tr>`,
+      ).join('')}
+    </table>
+    <div id="p-pid-status" style="color:#6b7f90">press Read to load from the FC</div>`;
+  const pidStatus = () => document.getElementById('p-pid-status')!;
+
+  document.getElementById('p-pid-refresh')!.addEventListener('click', () => {
+    pidReadPending = true;
+    pidStatus().textContent = 'reading…';
+    const gets = PID_AXES.flatMap((ax) => PID_COLS.map((c) => `get ${pidName(c, ax)}`)).join('\n');
+    worker.postMessage({ type: 'cli', text: gets });
+  });
+
+  document.getElementById('p-pid-apply')!.addEventListener('click', () => {
+    const sets: string[] = [];
+    for (const ax of PID_AXES) {
+      for (const c of PID_COLS) {
+        const name = pidName(c, ax);
+        const el = document.getElementById(`pid-${name}`) as HTMLInputElement;
+        if (el.disabled || el.value === '') continue;
+        const v = Number(el.value);
+        if (Number.isFinite(v) && v !== pidValues[name]) sets.push(`set ${name} = ${Math.round(v)}`);
+      }
+    }
+    if (!sets.length) {
+      pidStatus().textContent = 'no changes';
+      return;
+    }
+    sets.push('save');
+    worker.postMessage({ type: 'cli', text: sets.join('\n') });
+    pidStatus().textContent = `applied ${sets.length - 1} change(s) — FC rebooting (arming ready in ~6s)`;
+    toast('PIDs saved — FC rebooting, arm available in ~6s');
+  });
+
   document.getElementById('p-bbl')!.addEventListener('click', () => {
     worker.postMessage({ type: 'download-blackbox' });
   });
@@ -180,6 +242,9 @@ function buildPanel(): void {
   });
 }
 buildPanel();
+
+let pidReadPending = false;
+const pidValues: Record<string, number> = {};
 
 // ---------------- worker messages ----------------
 
@@ -197,6 +262,21 @@ worker.onmessage = (e) => {
   } else if (msg?.type === 'cli-output') {
     const out = document.getElementById('cli-out');
     if (out) out.textContent = msg.output.slice(-4000);
+    if (pidReadPending) {
+      pidReadPending = false;
+      let found = 0;
+      for (const m of (msg.output as string).matchAll(/(\w+) = (\d+)/g)) {
+        const el = document.getElementById(`pid-${m[1]}`) as HTMLInputElement | null;
+        if (el) {
+          el.value = m[2];
+          el.disabled = false;
+          pidValues[m[1]] = Number(m[2]);
+          found++;
+        }
+      }
+      const st = document.getElementById('p-pid-status');
+      if (st) st.textContent = found ? `${found} values loaded — edit and Apply+Save` : 'read failed — try again';
+    }
   } else if (msg?.type === 'blackbox') {
     const blob = new Blob([msg.data], { type: 'application/octet-stream' });
     const a = document.createElement('a');
