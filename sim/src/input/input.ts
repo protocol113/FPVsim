@@ -337,4 +337,16 @@ export class InputManager {
   get aux1(): number {
     return this.channels[4];
   }
+
+  get armMappingStatus(): string {
+    const arm = this.activeProfile?.arm;
+    const pad = this.activePad;
+    if (!arm || !pad) return 'ARM mapping: none';
+    if (arm.type === 'button') {
+      return `ARM button ${arm.button} ${pad.buttons[arm.button] ? 'pressed' : 'released'} (${arm.behavior ?? 'hold'})`;
+    }
+    const raw = pad.axes[arm.axis] ?? 0;
+    const on = Math.abs(raw - arm.onRaw) < Math.abs(raw - arm.offRaw);
+    return `ARM axis ${arm.axis}: raw ${raw.toFixed(2)}, ON ${arm.onRaw.toFixed(2)}, OFF ${arm.offRaw.toFixed(2)} → ${on ? 'ON' : 'OFF'}`;
+  }
 }

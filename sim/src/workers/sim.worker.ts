@@ -22,6 +22,7 @@ import {
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
 const EEPROM_KEY = 'eeprom-v4'; // bump when applyDefaultSimConfig changes
+const HOST_ARM_AUX = 'aux 0 0 0 1700 2100 0 0';
 
 let ctrl: Int32Array;
 let rcReader: SeqlockReader;
@@ -98,7 +99,7 @@ function post(msg: object): void {
 /** Apply the sim's default config on a factory-fresh FC and save. */
 function applyDefaultSimConfig(bf: Betaflight): void {
   bf.cliEnter();
-  bf.cliCommand('aux 0 0 0 1700 2100 0 0'); // ARM on AUX1
+  bf.cliCommand(HOST_ARM_AUX); // ARM on AUX1
   // Owner's rates: ACTUAL, center 200 across the board,
   // max R540/P340/Y240, expo R0.1/P0.1/Y0.
   bf.cliCommand('set rates_type = ACTUAL');
@@ -115,6 +116,14 @@ function applyDefaultSimConfig(bf: Betaflight): void {
   bf.cliCommand('set dshot_bidir = ON'); // enables synthetic eRPM -> RPM filter
   bf.cliCommand('set blackbox_device = VIRTUAL'); // in-memory logs, downloadable
   bf.cliCommand('set small_angle = 180'); // allow arming at any attitude
+  bf.cliCommand('save', 500);
+}
+
+/** Reassert settings required by the host protocol without wiping user config. */
+function repairHostRequiredConfig(bf: Betaflight): void {
+  bf.cliEnter();
+  bf.cliCommand(HOST_ARM_AUX);
+  bf.cliCommand('set small_angle = 180');
   bf.cliCommand('save', 500);
 }
 
@@ -142,6 +151,12 @@ async function bootFC(): Promise<Betaflight> {
     post({ type: 'status', text: 'first boot: applying default sim config' });
     applyDefaultSimConfig(bf);
     bf.run(2000);
+    await idbSet(EEPROM_KEY, bf.readEeprom());
+  } else {
+    // Persisted EEPROM predates or may have lost the required ARM range. Do
+    // not bump the seed (that wipes user config); repair only host-owned keys.
+    repairHostRequiredConfig(bf);
+    bf.run(6000); // complete reboot grace before declaring the sim ready
     await idbSet(EEPROM_KEY, bf.readEeprom());
   }
   return bf;
@@ -197,6 +212,7 @@ function applyAircraftFcConfig(id: AircraftProfileId, tune: FcTuneSnapshot): voi
   const output = runCliText(
     [
       ...FC_TUNE_SETTING_NAMES.map((name) => `set ${name} = ${tune[name]}`),
+      HOST_ARM_AUX,
       `set motor_kv = ${fc.motorKv}`,
       `set rpm_limit = ${fc.rpmLimit > 0 ? 'ON' : 'OFF'}`,
       ...(fc.rpmLimit > 0 ? [`set rpm_limit_value = ${fc.rpmLimit}`] : []),

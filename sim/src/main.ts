@@ -589,8 +589,8 @@ function frame(now = performance.now()): void {
     if (status) {
       status.textContent = pad
         ? input.isCalibrated(pad.id)
-          ? `✓ calibrated ${new Date(input.activeProfile?.calibratedAt ?? 0).toLocaleString()}\nmapped throttle ${input.throttlePct.toFixed(0)}% · AUX1 ${input.aux1.toFixed(0)} (${input.armed ? 'ARM' : 'OFF'})`
-          : `not calibrated — using preset guess (run Calibrate…)\nmapped throttle ${input.throttlePct.toFixed(0)}% · AUX1 ${input.aux1.toFixed(0)} (${input.armed ? 'ARM' : 'OFF'})`
+          ? `✓ calibrated ${new Date(input.activeProfile?.calibratedAt ?? 0).toLocaleString()}\nmapped throttle ${input.throttlePct.toFixed(0)}% · AUX1 ${input.aux1.toFixed(0)} (${input.armed ? 'ARM' : 'OFF'})\n${input.armMappingStatus}`
+          : `not calibrated — using preset guess (run Calibrate…)\nmapped throttle ${input.throttlePct.toFixed(0)}% · AUX1 ${input.aux1.toFixed(0)} (${input.armed ? 'ARM' : 'OFF'})\n${input.armMappingStatus}`
         : '';
     }
   }
