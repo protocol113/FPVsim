@@ -173,6 +173,44 @@ describe('collision gate: course objects are solid', () => {
     expect(loop.quad.s.motorAlive).toEqual([true, true, true, true]);
   }, 60_000);
 
+  it('turns a glancing single-arm flag clip into a nonlethal yaw spin', () => {
+    resetAndArm();
+    loop.quad.crashEnabled = true;
+    loop.setRC(1500, 1500, 1400, 1500, 1800);
+    // Skim the flag at NED [35,-20,-1.5]: small normal speed stays below
+    // prop-strike threshold while large tangential speed catches one arm.
+    placeQuad([35.07, -19.95, -1.5], [-0.3, 10, 0]);
+    loop.stepPhysics();
+    expect(loop.quad.out.contact).toBe(true);
+    expect(loop.quad.s.crashed).toBe(false);
+    expect(loop.quad.s.motorAlive).toEqual([true, true, true, true]);
+    expect(Math.abs(loop.quad.s.omega[2])).toBeGreaterThan(0.5);
+  }, 60_000);
+
+  it('a throttle blip gives Betaflight more authority to arrest yaw spin', () => {
+    const arrest = (blip: boolean): { residual: number; zeroCrossMs: number } => {
+      resetAndArm();
+      loop.quad.setCollisionWorld(null);
+      loop.quad.s.position[2] = -100;
+      loop.setRC(1500, 1500, 1150, 1500, 1800);
+      loop.run(250);
+      loop.quad.s.omega[2] = 4;
+      if (blip) loop.setRC(1500, 1500, 1750, 1500, 1800);
+      let zeroCrossMs = 80;
+      for (let ms = 1; ms <= 80; ms++) {
+        loop.run(1);
+        if (zeroCrossMs === 80 && loop.quad.s.omega[2] <= 0) zeroCrossMs = ms;
+      }
+      loop.quad.setCollisionWorld(cw);
+      return { residual: loop.quad.s.omega[2], zeroCrossMs };
+    };
+    const lowThrottle = arrest(false);
+    const blip = arrest(true);
+    expect(blip.zeroCrossMs).toBeLessThan(lowThrottle.zeroCrossMs);
+    expect(4 - blip.residual).toBeGreaterThan((4 - lowThrottle.residual) * 1.05);
+    expect(Math.abs(blip.residual)).toBeLessThan(1);
+  }, 60_000);
+
   it('resting on the ground far from objects: ground plane unaffected', () => {
     loop.setRC(1500, 1500, 1000, 1500, 1000); // disarmed
     loop.quad.reset(0.05);

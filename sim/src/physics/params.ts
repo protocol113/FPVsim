@@ -86,6 +86,7 @@ export interface PhysicsParams {
   friction: number;
   propStrikeImpulse: number; // N·s per-contact impulse above which a motor is killed
   groundArmCatchScale: number; // fraction of leading-edge ground impulse coupled into body rotation
+  courseArmCatchScale: number; // fraction of off-center course impact coupled into body rotation
 }
 
 export const defaultParams: PhysicsParams = {
@@ -159,6 +160,7 @@ export const defaultParams: PhysicsParams = {
   friction: 0.6,
   propStrikeImpulse: 0.5,
   groundArmCatchScale: 0.45,
+  courseArmCatchScale: 0.65,
 };
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */

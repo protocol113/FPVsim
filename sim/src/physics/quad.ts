@@ -545,6 +545,9 @@ export class QuadDynamics {
         vAddScaled(s.position, s.position, nrm, hit.depth);
         const vn = vDot(s.velocity, nrm);
         if (vn < 0) {
+          const vxBefore = s.velocity[0];
+          const vyBefore = s.velocity[1];
+          const vzBefore = s.velocity[2];
           // moving into the surface: restitution impulse along the normal
           const impulse = -(1 + p.restitution) * vn * p.mass;
           vAddScaled(s.velocity, s.velocity, nrm, -(1 + p.restitution) * vn);
@@ -554,8 +557,28 @@ export class QuadDynamics {
           s.velocity[0] = s.velocity[0] * fr + nrm[0] * vnAfter * (1 - fr);
           s.velocity[1] = s.velocity[1] * fr + nrm[1] * vnAfter * (1 - fr);
           s.velocity[2] = s.velocity[2] * fr + nrm[2] * vnAfter * (1 - fr);
-          // crude impact attitude damping (same as ground)
-          vScale(s.omega, s.omega, 0.5);
+          // Apply the complete normal+friction momentum change at Rapier's
+          // actual quad-hull contact point. A one-arm clip therefore creates
+          // the appropriate roll/pitch/yaw spin instead of damping attitude.
+          vSet(
+            this.tmp2,
+            (s.velocity[0] - vxBefore) * p.mass,
+            (s.velocity[1] - vyBefore) * p.mass,
+            (s.velocity[2] - vzBefore) * p.mass,
+          );
+          qRotateInv(this.groundImpulseBody, s.quat, this.tmp2);
+          vSet(
+            this.tmp2,
+            hit.quadPoint[0] - s.position[0],
+            hit.quadPoint[1] - s.position[1],
+            hit.quadPoint[2] - s.position[2],
+          );
+          qRotateInv(this.groundContactBody, s.quat, this.tmp2);
+          vCross(this.tmp, this.groundContactBody, this.groundImpulseBody);
+          for (let axis = 0; axis < 3; axis++) {
+            const delta = p.courseArmCatchScale * this.tmp[axis] / p.inertia[axis];
+            s.omega[axis] += Math.max(-15, Math.min(15, delta));
+          }
           if (this.crashEnabled && impulse > p.propStrikeImpulse) {
             // prop strike: kill motors on hard impact, flag crash
             for (let i = 0; i < MOTOR_COUNT; i++) {

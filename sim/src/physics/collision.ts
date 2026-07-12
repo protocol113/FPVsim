@@ -53,6 +53,8 @@ export interface ContactHit {
   normal: Vec3;
   /** Contact point on the obstacle surface, NED, m. */
   point: Vec3;
+  /** Matching contact point on the quad hull, NED, m. */
+  quadPoint: Vec3;
 }
 
 /** Rotation matrix (rows) → quaternion [w,x,y,z]. Build-time only. */
@@ -162,7 +164,7 @@ export class CollisionWorld {
 
     this.contacts = [];
     for (let i = 0; i < MAX_CONTACTS; i++) {
-      this.contacts.push({ depth: 0, normal: v3(), point: v3() });
+      this.contacts.push({ depth: 0, normal: v3(), point: v3(), quadPoint: v3() });
     }
 
     this.itemSphere = new Float64Array(course.length * 4);
@@ -270,6 +272,9 @@ export class CollisionWorld {
           hit.point[0] = c.point1.x;
           hit.point[1] = c.point1.y;
           hit.point[2] = c.point1.z;
+          hit.quadPoint[0] = c.point2.x;
+          hit.quadPoint[1] = c.point2.y;
+          hit.quadPoint[2] = c.point2.z;
         }
       }
     }
