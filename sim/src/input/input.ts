@@ -209,6 +209,11 @@ export class InputManager {
     this.onArmToggle?.(this.armed);
   }
 
+  /** Debug-panel flight playback control; normal pilot input remains unchanged. */
+  setKeyboardThrottle(value: number): void {
+    this.kbThrottle = Math.max(0, Math.min(1, value));
+  }
+
   private setArm(on: boolean): void {
     if (this.armed !== on) {
       this.armed = on;
@@ -258,7 +263,7 @@ export class InputManager {
     if (this.selectedDeviceId !== 'auto') {
       pad = this.rawPads.find((p) => p.id === this.selectedDeviceId) ?? null;
     }
-    if (!pad) {
+    if (!pad && this.selectedDeviceId !== 'keyboard') {
       pad =
         this.rawPads.find((p) => RADIO_ID_RE.test(p.id)) ??
         this.rawPads.find(

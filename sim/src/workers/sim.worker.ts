@@ -353,11 +353,14 @@ function tick(): void {
     const bend = q.propBend[i];
     if (Math.abs(bend - propBendPrev[i]) >= 0.02 || q.propBound[i] !== propBoundPrev[i]
       || q.propBladesMissing[i] !== propBladesMissingPrev[i]
-      || Math.abs(q.propCrumple[i] - propCrumplePrev[i]) >= 0.02) {
+      || Math.abs(q.propCrumple[i] - propCrumplePrev[i]) >= 0.02
+      || Math.abs(q.armDelamination[i] - armDelaminationPrev[i]) >= 0.02) {
       const direction = bend < 0 ? 'down' : 'up/twisted';
       post({
         type: 'status',
-        text: q.propBladesMissing[i]
+        text: q.armDelamination[i] > 0.01
+          ? `arm ${i + 1} delaminated ${Math.round(q.armDelamination[i] * 100)}% — resonant vibration`
+          : q.propBladesMissing[i]
           ? `prop ${i + 1} snapped ${q.propBladesMissing[i]} blade — severe imbalance`
           : q.propCrumple[i] > 0.01
           ? `prop ${i + 1} crumpled ${Math.round(q.propCrumple[i] * 100)}%`
@@ -371,6 +374,7 @@ function tick(): void {
       propBoundPrev[i] = q.propBound[i];
       propBladesMissingPrev[i] = q.propBladesMissing[i];
       propCrumplePrev[i] = q.propCrumple[i];
+      armDelaminationPrev[i] = q.armDelamination[i];
     }
   }
 
@@ -405,6 +409,9 @@ function tick(): void {
     p[POSE_F64.OMEGA_X] = q.omega[0];
     p[POSE_F64.OMEGA_Y] = q.omega[1];
     p[POSE_F64.OMEGA_Z] = q.omega[2];
+    p[POSE_F64.CAMERA_SHAKE_X] = loop!.cameraShakeAngle[0];
+    p[POSE_F64.CAMERA_SHAKE_Y] = loop!.cameraShakeAngle[1];
+    p[POSE_F64.CAMERA_SHAKE_Z] = loop!.cameraShakeAngle[2];
   });
 
   Atomics.store(ctrl, CTRL_I32.ARMED, loop.bf.armed ? 1 : 0);
@@ -452,6 +459,7 @@ const propBendPrev = new Float64Array(4);
 const propBoundPrev = [false, false, false, false];
 const propBladesMissingPrev = new Uint8Array(4);
 const propCrumplePrev = new Float64Array(4);
+const armDelaminationPrev = new Float64Array(4);
 let flyableDamagePattern = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -557,13 +565,18 @@ self.onmessage = async (e: MessageEvent) => {
     const q = loop.quad.s;
     if (typeof msg.bend === 'number') q.propBend[msg.motor] = Math.max(-1, Math.min(1, msg.bend));
     if (typeof msg.crumple === 'number') q.propCrumple[msg.motor] = Math.max(0, Math.min(1, msg.crumple));
+    if (typeof msg.armDelamination === 'number') {
+      q.armDelamination[msg.motor] = Math.max(0, Math.min(1, msg.armDelamination));
+    }
     if (Number.isInteger(msg.bladesMissing)) {
       q.propBladesMissing[msg.motor] = Math.max(0, Math.min(params.propBladeCount - 1, msg.bladesMissing));
     }
     q.propBound[msg.motor] = q.propBend[msg.motor] <= -params.propBindBend;
     post({
       type: 'status',
-      text: q.propBladesMissing[msg.motor]
+      text: q.armDelamination[msg.motor] > 0.01
+        ? `debug: arm ${msg.motor + 1} delaminated ${Math.round(q.armDelamination[msg.motor] * 100)}%`
+        : q.propBladesMissing[msg.motor]
         ? `debug: prop ${msg.motor + 1} missing ${q.propBladesMissing[msg.motor]} blade`
         : q.propCrumple[msg.motor] > 0
         ? `debug: prop ${msg.motor + 1} crumpled ${Math.round(q.propCrumple[msg.motor] * 100)}%`
@@ -589,17 +602,39 @@ self.onmessage = async (e: MessageEvent) => {
       const magnitude = i === flyableDamagePattern % 4 ? 0.28 + 0.18 * next() : 0.04 + 0.3 * next();
       q.propBend[i] = (next() < 0.5 ? -1 : 1) * magnitude;
       q.propCrumple[i] = next() < 0.38 ? 0.12 + 0.28 * next() : 0;
+      q.armDelamination[i] = next() < 0.32 ? 0.08 + 0.24 * next() : 0;
       q.propBladesMissing[i] = 0;
       q.propBound[i] = false;
       // This action already reports the complete four-prop pattern; sync the
       // edge detectors so four individual notices do not overwrite it.
       propBendPrev[i] = q.propBend[i];
       propCrumplePrev[i] = q.propCrumple[i];
+      armDelaminationPrev[i] = q.armDelamination[i];
       propBladesMissingPrev[i] = 0;
       propBoundPrev[i] = false;
-      summary.push(`P${i + 1} ${Math.round(q.propBend[i] * 100)}%${q.propCrumple[i] ? `+C${Math.round(q.propCrumple[i] * 100)}` : ''}`);
+      summary.push(`P${i + 1} ${Math.round(q.propBend[i] * 100)}%${q.propCrumple[i] ? `+C${Math.round(q.propCrumple[i] * 100)}` : ''}${q.armDelamination[i] ? `+A${Math.round(q.armDelamination[i] * 100)}` : ''}`);
     }
     post({ type: 'status', text: `flyable prop damage #${flyableDamagePattern}: ${summary.join(' ')}` });
+  } else if (msg?.type === 'damage-fixed-playback' && loop
+    && ['light', 'moderate', 'severe'].includes(msg.level)) {
+    const q = loop.quad.s;
+    const scale = msg.level === 'light' ? 0.22 : msg.level === 'moderate' ? 0.55 : 1;
+    const bend = [0.48, -0.38, 0.22, -0.12];
+    const crumple = [0.55, 0.25, 0, 0.12];
+    const delam = [0.65, 0.28, 0.08, 0];
+    for (let i = 0; i < 4; i++) {
+      q.propBend[i] = bend[i] * scale;
+      q.propCrumple[i] = crumple[i] * scale;
+      q.armDelamination[i] = delam[i] * scale;
+      q.propBladesMissing[i] = 0;
+      q.propBound[i] = false;
+      propBendPrev[i] = q.propBend[i];
+      propCrumplePrev[i] = q.propCrumple[i];
+      armDelaminationPrev[i] = q.armDelamination[i];
+      propBladesMissingPrev[i] = 0;
+      propBoundPrev[i] = false;
+    }
+    post({ type: 'status', text: `fixed ${msg.level} flyable damage — prop + arm resonance` });
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
     const output = runCliText(msg.text);
     post({ type: 'cli-output', output });

@@ -112,6 +112,14 @@ pattern is reproducible for feel comparisons.
 | `propCrumpleThreshold` | 4.5 | m/s equivalent | Oblique exposed-blade impact severity where a blade folds/crumples. Crumpling reduces thrust and spreads gyro energy across multiple RPM harmonics. |
 | `propBladeBreakThreshold` | 7.5 | m/s equivalent | Near-direct exposed-blade impact severity that snaps a blade. Each missing blade removes its share of disk thrust and creates severe 1/rev imbalance. |
 | `propImbalanceForceScale` | 0.012 | – | Fraction of theoretical rotor mass-imbalance force transmitted through blade flex, bearings, and frame compliance into the rigid body. Higher makes damaged props visibly shake the camera/body; force follows actual rotor phase and RPM², so filters cannot remove the physical motion. |
+| `armDelaminationThreshold` | 4.0 | m/s equivalent | Arm impact severity where carbon laminate starts becoming locally compliant. Delamination is persistent until reset/repair. |
+| `armDelaminationGain` | 0.09 | damage/(m/s) | How quickly a hard arm impact accumulates delamination. A loose arm lowers its structural mode from about 380 toward 190 Hz and increases resonance when motor RPM crosses it. |
+
+Camera shake is not an arbitrary screen effect. The rigid-body imbalance and
+correlated gyro-rate disturbance reach real Betaflight first; a separate small
+RPM/phase-locked angle represents camera plate, arm, and mount flex relative to
+the rigid body. Fixed light/moderate/severe debug patterns measure approximately
+0.13°/0.51°/1.95° RMS at the automated hover point.
 
 Short grass is visual only. Shared deterministic tall patches are 0.30–0.42 m
 high and can wrap individual props below the canopy. A snagged motor remains at

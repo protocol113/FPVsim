@@ -18,6 +18,7 @@ import createBetaflightModule from '../../../public/bf/bf_sitl.mjs';
 
 const FFT_N = 4096;
 const SAMPLE_HZ = 8000;
+const DEG2RAD = Math.PI / 180;
 
 /** Radix-2 in-place FFT, returns magnitude spectrum of a Hann-windowed input. */
 function magnitudeSpectrum(samples: Float64Array): Float64Array {
@@ -225,6 +226,41 @@ describe('Phase 4 gate: filters do real work', () => {
     const damaged1x = peakNear(damaged.pre, damaged.f0);
     expect(Math.abs(damaged1x - healthy1x)).toBeGreaterThan(healthy1x * 0.5);
     expect(peakNear(damaged.pre, damaged.f0 * 4)).toBeGreaterThan(0.001);
+  }, 120_000);
+
+  it('camera/frame shake scales from light through severe flyable damage', async () => {
+    const damageLoop = await makeLoop();
+    armAndHover(damageLoop);
+    const bend = [0.48, -0.38, 0.22, -0.12];
+    const crumple = [0.55, 0.25, 0, 0.12];
+    const delam = [0.65, 0.28, 0.08, 0];
+    const measure = (severity: number): number => {
+      for (let m = 0; m < 4; m++) {
+        damageLoop.quad.s.propBend[m] = bend[m] * severity;
+        damageLoop.quad.s.propCrumple[m] = crumple[m] * severity;
+        damageLoop.quad.s.armDelamination[m] = delam[m] * severity;
+      }
+      let sumSq = 0;
+      const n = 2048;
+      for (let i = 0; i < n; i++) {
+        damageLoop.stepPhysics();
+        const a = damageLoop.cameraShakeAngle;
+        sumSq += a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
+      }
+      return Math.sqrt(sumSq / n);
+    };
+    const light = measure(0.22);
+    const moderate = measure(0.55);
+    const severe = measure(1);
+    // eslint-disable-next-line no-console
+    console.log('camera shake RMS deg', {
+      light: light / DEG2RAD,
+      moderate: moderate / DEG2RAD,
+      severe: severe / DEG2RAD,
+    });
+    expect(light).toBeGreaterThan(0.01 * DEG2RAD);
+    expect(moderate).toBeGreaterThan(light * 1.8);
+    expect(severe).toBeGreaterThan(moderate * 1.5);
   }, 120_000);
 
   it('disabling the RPM filter in the CLI visibly changes the post-filter spectrum', async () => {

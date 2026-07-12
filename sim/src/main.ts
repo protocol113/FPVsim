@@ -165,6 +165,11 @@ function buildPanel(): void {
     <button id="p-bbl">Download latest .BFL</button>
     <h3>impact playback</h3>
     <div>
+      <button id="p-test-arm">arm/disarm test</button>
+      <button id="p-test-hover">set 32% test throttle</button>
+      <button id="p-test-idle">set throttle low</button>
+    </div>
+    <div>
       <button id="p-impact-forward">end-over-end</button>
       <button id="p-impact-lateral">cartwheel</button>
       <button id="p-impact-diagonal">diagonal</button>
@@ -175,6 +180,10 @@ function buildPanel(): void {
       <button id="p-prop-bind">bind prop</button>
       <button id="p-prop-crumple">crumple prop</button>
       <button id="p-prop-snap">snap blade</button>
+      <button id="p-arm-delam">delaminate arm</button>
+      <button id="p-damage-light">fixed light damage</button>
+      <button id="p-damage-moderate">fixed moderate damage</button>
+      <button id="p-damage-severe">fixed severe flyable damage</button>
       <button id="p-prop-random">random flyable damage</button>
     </div>
     <h3>tuning bridge</h3>
@@ -231,6 +240,7 @@ function buildPanel(): void {
     knownIds = sig;
     gpSelect.innerHTML =
       `<option value="auto">auto</option>` +
+      `<option value="keyboard" ${input.selectedDeviceId === 'keyboard' ? 'selected' : ''}>keyboard</option>` +
       ids
         .map(
           (id) =>
@@ -238,6 +248,7 @@ function buildPanel(): void {
         )
         .join('');
     if (input.selectedDeviceId === 'auto') gpSelect.value = 'auto';
+    if (input.selectedDeviceId === 'keyboard') gpSelect.value = 'keyboard';
   };
   gpSelect.addEventListener('change', () => {
     input.selectDevice(gpSelect.value);
@@ -376,6 +387,9 @@ function buildPanel(): void {
   document.getElementById('p-bbl')!.addEventListener('click', () => {
     worker.postMessage({ type: 'download-blackbox' });
   });
+  document.getElementById('p-test-arm')!.addEventListener('click', () => input.toggleArm());
+  document.getElementById('p-test-hover')!.addEventListener('click', () => input.setKeyboardThrottle(0.32));
+  document.getElementById('p-test-idle')!.addEventListener('click', () => input.setKeyboardThrottle(0));
   for (const direction of ['forward', 'lateral', 'diagonal'] as const) {
     document.getElementById(`p-impact-${direction}`)!.addEventListener('click', () => {
       worker.postMessage({ type: 'impact-playback', direction });
@@ -396,6 +410,16 @@ function buildPanel(): void {
     worker.postMessage({ type: 'prop-damage-playback', motor: 0, bladesMissing: 1 });
     setPanelOpen(false);
   });
+  document.getElementById('p-arm-delam')!.addEventListener('click', () => {
+    worker.postMessage({ type: 'prop-damage-playback', motor: 0, armDelamination: 0.65 });
+    setPanelOpen(false);
+  });
+  for (const level of ['light', 'moderate', 'severe'] as const) {
+    document.getElementById(`p-damage-${level}`)!.addEventListener('click', () => {
+      worker.postMessage({ type: 'damage-fixed-playback', level });
+      setPanelOpen(false);
+    });
+  }
   document.getElementById('p-prop-random')!.addEventListener('click', () => {
     worker.postMessage({ type: 'prop-damage-random-flyable' });
     setPanelOpen(false);
@@ -608,6 +632,23 @@ function frame(now = performance.now()): void {
   renderQuat[2] = qy + 0.5 * (qw * oy + qz * ox - qx * oz);
   renderQuat[3] = qz + 0.5 * (qw * oz + qx * oy - qy * ox);
   let norm = Math.hypot(renderQuat[0], renderQuat[1], renderQuat[2], renderQuat[3]) || 1;
+  for (let i = 0; i < 4; i++) renderQuat[i] /= norm;
+
+  // Apply the worker's RPM/phase-locked camera-and-frame flex in body axes.
+  // This is a mechanical relative displacement layered on the rigid pose; the
+  // correlated angular-rate disturbance has already passed through the real FC.
+  const sx = poseB[POSE_F64.CAMERA_SHAKE_X];
+  const sy = poseB[POSE_F64.CAMERA_SHAKE_Y];
+  const sz = poseB[POSE_F64.CAMERA_SHAKE_Z];
+  const rw = renderQuat[0];
+  const rx = renderQuat[1];
+  const ry = renderQuat[2];
+  const rz = renderQuat[3];
+  renderQuat[0] = rw - 0.5 * (rx * sx + ry * sy + rz * sz);
+  renderQuat[1] = rx + 0.5 * (rw * sx + ry * sz - rz * sy);
+  renderQuat[2] = ry + 0.5 * (rw * sy + rz * sx - rx * sz);
+  renderQuat[3] = rz + 0.5 * (rw * sz + rx * sy - ry * sx);
+  norm = Math.hypot(renderQuat[0], renderQuat[1], renderQuat[2], renderQuat[3]) || 1;
   for (let i = 0; i < 4; i++) renderQuat[i] /= norm;
 
   renderer.setPoseNED(renderPos, renderQuat);

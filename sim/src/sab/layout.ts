@@ -63,7 +63,11 @@ export const POSE_F64 = {
   OMEGA_X: 11,
   OMEGA_Y: 12,
   OMEGA_Z: 13,
-  WORDS: 15,
+  /** Camera/frame flex relative to the rigid body, body-axis radians. */
+  CAMERA_SHAKE_X: 14,
+  CAMERA_SHAKE_Y: 15,
+  CAMERA_SHAKE_Z: 16,
+  WORDS: 18,
 } as const;
 
 // ---- TELEMETRY payload (f32 indices after the seqlock header) ----

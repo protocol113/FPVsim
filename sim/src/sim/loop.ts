@@ -43,6 +43,8 @@ export class SimLoop {
   private vibRand = mulberry32(0xf19e5);
   /** Reference Ω for amplitude scaling (≈ full-throttle prop speed). */
   private omegaRef = 3000;
+  /** Mechanical FPV-camera/frame flex sampled by the renderer, body radians. */
+  readonly cameraShakeAngle = new Float64Array(3);
   /** Motor spin-plane phase offsets decorrelate the four sources. */
   private static readonly MOTOR_PHASE = [0, 1.1, 2.7, 4.2];
   /**
@@ -121,6 +123,7 @@ export class SimLoop {
       let vibRoll = 0;
       let vibPitch = 0;
       let vibYaw = 0;
+      this.cameraShakeAngle.fill(0);
       for (let m = 0; m < 4; m++) {
         const omega = q.motorOmega[m];
         this.vibPhase[m] += omega * tickDtS;
@@ -135,8 +138,16 @@ export class SimLoop {
         const bend = q.propBend[m];
         const missing = q.propBladesMissing[m];
         const crumple = q.propCrumple[m];
+        const delamination = q.armDelamination[m];
         const damageSeverity = Math.abs(bend) + missing * 1.8 + crumple * 1.15;
         const damageAmp = amp1 * p.propDamageVibrationGain * damageSeverity * scale;
+        // A healthy carbon arm is stiff; delamination lowers its local mode
+        // toward the rotor forcing frequency and raises its Q. This produces a
+        // narrow, RPM-dependent resonance rather than generic white shake.
+        const rotorHz = omega / (2 * Math.PI);
+        const armModeHz = 380 - 190 * delamination;
+        const detune = (rotorHz - armModeHz) / 55;
+        const armResonance = 1 + delamination * 5 / (1 + detune * detune);
         // Permanent bend has two deterministic spectral signatures:
         //  - mass/aero imbalance at mechanical 1/rev (dominant), and
         //  - blade-pass loading at bladeCount × RPM (smaller).
@@ -148,6 +159,8 @@ export class SimLoop {
         const crumpleRoughness = damageAmp * crumple * (
           0.42 * Math.sin(2 * base + 1.1) + 0.24 * Math.sin(4 * base + 0.2)
         );
+        const armFlexRate = damageAmp * delamination * armResonance * 0.42
+          * Math.sin(base + 0.45 * m);
         const downwardBend = Math.max(-bend, 0);
         const strikeLevel = Math.max(
           (downwardBend - p.propArmStrikeBend)
@@ -157,11 +170,25 @@ export class SimLoop {
         const contactPulse = Math.max(Math.cos(p.propBladeCount * base), 0);
         // subtract half-wave mean (1/pi) so contact buzz does not bias gyro DC
         const armStrike = damageAmp * 1.8 * strikeLevel * (contactPulse - 1 / Math.PI);
-        const src = healthySrc + imbalance + bladePass + crumpleRoughness + armStrike;
+        const src = healthySrc + imbalance + bladePass + crumpleRoughness + armStrike + armFlexRate;
         const g = SimLoop.MOTOR_AXIS_GAIN[m];
         vibRoll += src * g[0];
         vibPitch += src * g[1];
         vibYaw += src * g[2];
+        // The rigid-body solver and gyro path above make Betaflight fly through
+        // the disturbance. This separate small angular displacement represents
+        // real camera/plate/arm compliance that remains visible at render rate.
+        // It is phase/RPM locked and proportional to actual structural damage.
+        const flexAmp = DEG2RAD * 1.2 * damageSeverity
+          * Math.min(omega / this.omegaRef, 1.4) * armResonance;
+        const flex = flexAmp * (
+          0.72 * Math.sin(base + 0.25 * m)
+          + 0.20 * crumple * Math.sin(2 * base + 0.8)
+          + 0.28 * delamination * Math.sin(base + 1.7)
+        );
+        this.cameraShakeAngle[0] += flex * g[0];
+        this.cameraShakeAngle[1] += flex * g[1];
+        this.cameraShakeAngle[2] += flex * g[2] * 0.55;
         // fold phase to keep precision over long sessions
         if (this.vibPhase[m] > 1e6) this.vibPhase[m] -= 1e6 - (1e6 % (2 * Math.PI));
       }

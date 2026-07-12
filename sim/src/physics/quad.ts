@@ -109,6 +109,8 @@ export interface QuadState {
   propBladesMissing: Uint8Array;
   /** Permanent folded/crumpled blade severity, 0..1. */
   propCrumple: Float64Array;
+  /** Permanent local carbon-arm delamination/compliance, 0..1. */
+  armDelamination: Float64Array;
   grassSnagged: boolean[]; // tall grass wrapped around each prop/motor
   batterySoC: number; // 0..1
   batteryVrc: number; // RC-branch voltage
@@ -191,6 +193,13 @@ export class QuadDynamics {
     }
     const rpmLoss = Math.min(equivalentDeltaSpeed * p.recoverablePropStrikeScale, 0.9);
     this.s.motorOmega[nearest] *= 1 - rpmLoss;
+    const delaminationExcess = equivalentDeltaSpeed - p.armDelaminationThreshold;
+    if (delaminationExcess > 0) {
+      this.s.armDelamination[nearest] = Math.min(
+        1,
+        this.s.armDelamination[nearest] + delaminationExcess * p.armDelaminationGain,
+      );
+    }
 
     // A prop strike is phase-dependent: the disk can pass the obstacle while
     // the blades miss it. This deterministic azimuth test is the physical
@@ -311,6 +320,7 @@ export class QuadDynamics {
       propBound: [false, false, false, false],
       propBladesMissing: new Uint8Array(MOTOR_COUNT),
       propCrumple: new Float64Array(MOTOR_COUNT),
+      armDelamination: new Float64Array(MOTOR_COUNT),
       grassSnagged: [false, false, false, false],
       batterySoC: 1.0,
       batteryVrc: 0,
@@ -360,6 +370,7 @@ export class QuadDynamics {
     this.s.propBound = [false, false, false, false];
     this.s.propBladesMissing.fill(0);
     this.s.propCrumple.fill(0);
+    this.s.armDelamination.fill(0);
     this.propAzimuth.fill(0);
     this.s.grassSnagged = [false, false, false, false];
     this.grassClearTime.fill(0);
