@@ -1,0 +1,168 @@
+# SPEC.md — Web-Based FPV Simulator MVP
+
+This is the single authoritative spec. It merges an original design, an adversarial review that corrected it, and explicit scope cuts. Where anything here conflicts with your own research findings against current Betaflight source, verify against source and update this file with a note.
+
+## Product definition
+
+A browser-based FPV drone simulator that runs **real Betaflight firmware** (SITL compiled to WASM) against a first-principles physics model, targeting realistic acro flight feel on low-end hardware. MVP = one flyable quad on one simple map, acro mode only, with a user-suppliable Betaflight CLI diff.
+
+## Non-negotiable design decisions (do not revisit)
+
+1. Real Betaflight SITL in WASM. Not a reimplementation of the PID stack. If SITL cannot be made to work in the browser, the project fails honestly rather than shipping a fake.
+2. In-memory bridge, not UDP. Replace SITL's dyad/UDP socket layer with exported C functions reading/writing shared memory.
+3. Lockstep. SITL advances on a virtual clock driven by the physics loop. Never wall-clock.
+4. Physics in a Web Worker at fixed timestep. Rendering decoupled, interpolated.
+5. Gamepad polled on main thread (Gamepad API is unavailable in workers), written to SharedArrayBuffer.
+6. COOP/COEP cross-origin isolation from day one (required for SAB and WASM threads).
+
+## Explicitly cut from MVP (do not build)
+
+- Wind/turbulence (Dryden), ceiling/wall effects, learned residuals, BEMT
+- WebHID input path (Gamepad API is fine; ~1 frame latency accepted)
+- Cross-browser deterministic replay, leaderboards
+- iPad/mobile support
+- DShot quantization, ESC desync modeling
+- 2-RC battery model (1-RC only)
+- Angle/horizon/turtle modes, GPS modes (acro only; USE_IMU_CALC stays off, attitude fed from sim quaternion)
+- Live MSP connection to app.betaflight.com (paste-CLI-diff instead)
+- Multiple maps, lap timing, DVR, multiplayer
+
+## Architecture
+
+Four domains:
+
+1. **FC Worker** — Betaflight SITL WASM. Gyro in, motor demands out. Runs Betaflight's own scheduler against virtual time.
+2. **Physics Worker** — 6DOF rigid body + actuators + aero at fixed timestep (default 2 kHz body integration; see rate architecture). May be the same worker as FC if simpler; lockstep makes co-location natural.
+3. **Main thread** — gamepad polling into SAB, UI, orchestration, CLI diff loading.
+4. **Render** — Three.js, OffscreenCanvas worker where supported, main-thread fallback. WebGL2 baseline.
+
+State exchange: SharedArrayBuffer ring buffers / seqlock. Writer pattern: Atomics.store(seq, odd) → write payload → Atomics.store(seq, even). Readers retry on odd or changed seq. No Atomics.wait on main thread.
+
+## SITL integration facts (verified against source during the review; re-verify line-level details)
+
+> **2026-07-11 update (verified against pinned `2025.12.5`):** the SITL target moved to `src/platform/SIMULATOR/` (`sitl.c`, `target/SITL/target.h`, `mk/SITL.mk`). `fdm_packet` gained a trailing `double pressure` field, and a native `rc_packet` struct (double timestamp + uint16_t channels[16]) now exists. Everything else below re-verified and correct: no eRPM path (only writer of `dshotTelemetryState` is `src/main/drivers/dshot.c`), `USE_IMU_CALC` undef'd, `SIMULATOR_*_SYNC` commented out, wall-clock via `micros64_real`/`CLOCK_MONOTONIC` in sitl.c, `USE_BLACKBOX_VIRTUAL` present.
+
+- Interface structs in `src/main/target/SITL/target.h` (now `src/platform/SIMULATOR/target/SITL/target.h`):
+  - Inbound `fdm_packet`: double timestamp; double imu_angular_velocity_rpy[3] (rad/s); double imu_linear_acceleration_xyz[3]; double imu_orientation_quat[4] (w,x,y,z); double velocity_xyz[3]; double position_xyz[3]. NED.
+  - Outbound `servo_packet`: float motor_speed[4], normalized [0,1].
+- Gyro path is clean: sim gyro is written at raw-ADC level via the virtual gyro driver and passes through the full filter chain (lowpass → dynamic notch → RPM filter). No bypass. Injected vibration reaches the dynamic notch correctly.
+- **eRPM path does not exist in stock SITL.** `servo_packet` is output-only; nothing populates `dshotTelemetryState`. Without a patch, the RPM filter is silently inert. Required patch: each cycle, write synthetic eRPM (from physics motor state, converted with the configured motor pole count) into the firmware's DShot telemetry structures at the same point bidirectional DShot would.
+- `#undef USE_IMU_CALC` in SITL target: attitude comes straight from `fdm.imu_orientation_quat`. Correct for acro MVP. Leave it.
+- No stock lockstep: SITL uses `clock_gettime(CLOCK_MONOTONIC)` via `micros64_real`/`nanos64_real`; the `SIMULATOR_*_SYNC` defines are commented out. Patch: replace the clock functions with a virtual clock advanced by the sim; drive scheduler deterministically.
+- SITL defines `SIMULATOR_MULTITHREAD` and spawns threads (dyad UDP RX, PID). The in-memory bridge eliminates the UDP threads entirely. Map remaining execution into the worker; under Emscripten pthreads, preallocate the pool and never block the main thread.
+- SITL blackbox has a virtual backend (Betaflight PR #14325) — usable for in-browser logging and for the verification gates below.
+- eeprom.bin → Emscripten virtual FS, persisted to IndexedDB. CLI diff applied by seeding EEPROM or via MSP text interface internally.
+
+## Prior art to mine before writing code
+
+**SimITL** (successor to KwadSimITL; engine behind pr0p; developer write-up at blog.sigsegowl.xyz/pr0p). It rebuilt SITL as a directly-callable shared library in lockstep, injects motor/prop/frame noise visible in blackbox, models battery sag, runs PID at 1.6 kHz. Its patch set likely covers the virtual clock, direct-call bridge, and eRPM/noise injection. Check license compatibility (Betaflight forks are GPLv3 anyway). KwadSimITL is based on Betaflight 4.1.0 and stale since 2020 — port ideas forward to a current Betaflight release, do not build on the old base. Also reference: gym-pybullet-drones BetaAviary (UDP wall-clock, useful for packet semantics only), betaflight.com/docs/development/SITL.
+
+## Physics model (corrected, final for MVP)
+
+Frames: NED body/earth matching the SITL packet convention. All state SI.
+
+### Rigid body
+- ṗ = v
+- v̇ = −g·z_W + c·z_B − R·D·Rᵀ·v  (Faessler RA-L 2018 form; c = mass-normalized collective thrust)
+- Ṙ = R·ω̂
+- ω̇ = J⁻¹(τ − ω×Jω − τ_g − A·Rᵀ·v − B·ω)
+
+J diagonal. τ_g = per-prop gyroscopic torque Σ I_prop·Ωᵢ·(ω × z_B)·(spin direction) plus yaw reaction I_prop·dΩᵢ/dt terms. A·Rᵀv is the lumped velocity-dependent aero moment (this is where forward-flight pitch-up lives — fit coefficients, do not model mechanisms). B·ω is rate damping. Integrator: semi-implicit (symplectic) Euler at 2 kHz. RK4 unnecessary.
+
+### Rotor drag
+D = diag(dx, dy, dz), **mass-normalized, units 1/s**, applied in the acceleration equation. Starting values 0.3, 0.3, 0.15 s⁻¹. (The original spec mislabeled these N·s/m — do not repeat.) Optional upgrade if feel demands: force form scaled by Σωᵢ so drag vanishes at motor stop.
+
+### Thrust and torque per rotor
+- T = c_T·Ω² − c_v·Ω·v_axial   (linear inflow correction; v_axial = rotor-normal inflow, body z)
+- Q = c_Q·Ω²
+- c_v: start at c_v = c_T·Ω_hover/v_pitch as a seed and tune so thrust ≈ 0 near prop pitch speed; leave as a tunable.
+
+### Motor/ESC (torque balance — this replaces fixed time constants)
+- I_rotor·dΩ/dt = Kt·(V_batt·u − Ω/Kv)/R_phase − Q_aero(Ω, v_axial)
+- Kt = 1/Kv (SI). u = SITL motor demand [0,1].
+- Braking: when the electrical term goes negative (u below back-EMF point), apply it — that IS damped-light regenerative braking. Clamp phase current to a max (e.g. 60 A) to bound both accel and braking torque.
+- This yields operating-point-dependent lag (~15–25 ms effective at high RPM for a 5"), voltage sag coupling into transients, and fast symmetric-ish braking, all from one equation. Sanity check: step response time constant should land in 15–50 ms depending on operating point.
+
+### Battery (1-RC Thevenin)
+- V_term = V_OC(SoC) − I·R0 − V_RC; dV_RC/dt = −V_RC/(R1·C1) + I/C1; SoĊ = −I/(3600·Q_Ah)
+- V_OC(SoC): linear 3.5→4.2 V/cell is fine for MVP. I = Σ electrical motor power / V_term (solve algebraically or lag one step).
+- R0: use ~4 mΩ/cell cell-level + ~10 mΩ pack wiring/ESC path lumped. 6S 1300 mAh default.
+
+### Propwash / VRS (simplified, one knob set)
+- v_h = √(T_hover_per_rotor/(2ρA)). For the reference quad ≈ 7.8 m/s.
+- Trigger: rotor-normal descent component V_d such that V_d/v_h > 0.7 (rotor descending into own wake — condition on body-z inflow, not world vertical speed).
+- Effect: band-limited noise (bandpass ~5–30 Hz) on roll/pitch torque + thrust fluctuation, amplitude ramping from 0 at V_d/v_h=0.7 to max (~15% of hover thrust equivalent) near V_d/v_h≈1.0–1.3, scaled by throttle.
+- Implementation: white noise → 2nd-order bandpass → gain envelope. One threshold, one gain, one bandwidth. Expose all three as tunables.
+
+### Ground effect
+- He & Leang quasi-steady singularity-free model preferred; acceptable MVP fallback: T_ratio = 1/(1−(R/4z)²) clamped to ≤1.25 and faded out by z = 4R (avoid the singularity by clamping z ≥ 0.3R).
+
+### Gyro synthesis and rate architecture (Nyquist-critical — do not shortcut)
+- Rigid body integrates at 2 kHz. SITL gyro/PID loop runs at 8 kHz virtual (pid_process_denom set accordingly), or 4 kHz if perf-gated.
+- At **every** SITL gyro read, synthesize: gyro = ω_body(held/interpolated from last physics step) + Σ_motors Σ_harmonics(1..3) A_k·sin(2π·k·(RPMᵢ/60)·t_virtual + φᵢ) + white noise floor.
+- Evaluate sinusoids analytically at exact virtual time. Never sample-and-hold vibration from the 2 kHz loop — it aliases (motor fundamentals ~400–600 Hz, 3rd harmonic to ~1500+ Hz).
+- Amplitudes: scale with throttle; starting point A_1 ≈ 5 deg/s at full throttle per motor, harmonics at 1/2 and 1/4 of fundamental amplitude, white floor ~0.3 deg/s RMS. Tunables.
+- Matching synthetic eRPM must be injected (see SITL facts) so the RPM filter tracks. Verification: blackbox FFT shows notches at motor frequencies.
+
+### Body drag
+Included via D (rotor drag) plus a per-axis quadratic term F = −½ρ·CdA·|v|·v with CdA_xy ≈ 0.015 m², CdA_z ≈ 0.045 m² starting values. Tune so terminal dive speed lands ~150–180 km/h.
+
+### Collision
+Rapier, collision-only. Quad = single convex hull or box. Restitution ~0.3, friction ~0.6. Prop strike = zero that motor's Ω on contact impulse above a threshold. Nothing fancier.
+
+## Reference airframe parameters (5" racer, NeuroBEM-derived)
+
+| Param | Value |
+|---|---|
+| Mass | 0.772 kg |
+| Ixx / Iyy / Izz | 0.0025 / 0.0021 / 0.0043 kg·m² |
+| Arm length (motor to CG) | 0.118 m |
+| c_T | 1.563e-6 N/(rad/s)² |
+| c_Q | 1.909e-8 N·m/(rad/s)² |
+| Prop radius R | 0.0635 m; A = 0.0127 m² |
+| I_rotor (prop+bell) | ~1.2e-6 kg·m² |
+| Motor Kv | 1750 rpm/V → Kv_SI = 1750·2π/60 rad/s/V |
+| R_phase | 0.06 Ω |
+| Max phase current clamp | 60 A |
+| Battery | 6S 1300 mAh, R0 total ≈ 35 mΩ, R1=0.01 Ω, C1=1 F |
+| Hover throttle target | ~28–35% |
+| TWR | ~6–8:1 |
+
+These are starting values. Kv/R_phase/I_rotor are representative for a 2207 1750KV class motor — if research finds better manufacturer numbers, use them and note the source.
+
+## Betaflight config for the sim default
+
+Load a sane 4.5+ default: acro, rates typical (e.g. actual rates 200 center / 670 max), RPM filter on, dynamic notch on, bidirectional-dshot assumed on (so RPM filter configures), motor_poles=14. Users can paste their own diff.
+
+## Rendering (MVP)
+
+Three.js, one static map (flat ground + a grid of simple gates/boxes, merged geometry, baked/hemisphere lighting, no shadows), simple quad mesh, FPV camera with configurable tilt (default 25°) and FOV (default 4:3 150° diagonal equivalent — expose as setting). Resolution scale slider (default 0.8). Pose interpolated from physics SAB. Target 60 fps on integrated graphics.
+
+## Input
+
+Gamepad API on main thread, rAF-cadence polling, axes mapped AETR with a mapping/calibration UI (min/center/max per axis, invert). Write normalized [-1,1]·1000+1500 style RC channels into SAB; FC worker converts to SITL RC input (SITL RC via fdm-adjacent RC packet or MSP RX — research the cleanest path; SITL supports RC via UDP 9004 in stock form, replace with the same in-memory mechanism).
+
+Keyboard fallback (arrows/WASD at fixed rates) so the sim is testable without hardware.
+
+## Agent tuning bridge (required for MVP)
+
+The owner tunes by flying while a Claude Code agent adjusts parameters. He will not fiddle with sliders. The sim must therefore expose a live tuning interface driveable from the filesystem:
+
+- **Params in:** all physics/feel tunables live in `tuning/params.json` (single source of truth; the debug panel reads/writes the same object). The dev server watches this file and pushes changes to the running sim over the Vite WS (or a small SSE endpoint). Changes apply live, mid-flight, without reload or re-arm. On apply, show a brief on-screen toast listing which params changed and to what, so the pilot knows the knob turned.
+- **Telemetry out:** the sim continuously writes flight telemetry the agent can read: on disarm/crash/reset (and on a 10 s rolling basis while armed), POST a session summary to the dev server, which persists it as `tuning/telemetry/session-<n>.json`. Contents: timestamped param snapshot, hover throttle observed, peak/min V_batt, RPM step-response τ estimate from the last punch-out, max speed, descent events with V_d/v_h and gyro disturbance RMS, gyro FFT peak table (pre/post filter), crash events. Also expose "export blackbox" to `tuning/telemetry/` on demand.
+- **Protocol file:** `tuning/README.md` documents every param (name, units, effect on feel, sane range) so the agent maps pilot language ("punch-out feels mushy", "too floaty in dives", "propwash too violent") to specific knobs. Write this doc as the params are implemented, not after.
+- The dev server piece is a tiny Vite plugin or sidecar (chokidar watch + WS broadcast + POST handler writing JSON). Keep it under ~100 lines; no database, no UI.
+
+This closes the loop: pilot flies and talks → agent reads telemetry, edits params.json → sim applies live → pilot reports → repeat. The manual debug panel stays (same param object) but is secondary.
+
+## Licensing
+
+Betaflight fork (WASM module + patches) is GPLv3: publish that repo with source. Keep physics/render/UI in a separate repo/work communicating across the SAB/function boundary. Include license files and a source-offer link in the app footer.
+
+## Known-good fallbacks (pre-authorized, use without asking)
+
+- Can't hit 8 kHz gyro loop in WASM → 4 kHz, then 2 kHz. Note it.
+- Lockstep patch fights the scheduler → adopt SimITL's direct-call architecture wholesale.
+- Synthetic eRPM injection too invasive → ship MVP with dynamic notch only, RPM filter documented as inactive, leave the patch as a TODO with findings.
+- OffscreenCanvas unavailable → main-thread rendering.
+- crossOriginIsolated false in dev server → fix headers first (coi-serviceworker acceptable for static hosting).

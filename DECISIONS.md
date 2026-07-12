@@ -1,0 +1,30 @@
+# DECISIONS.md — append-only build log
+
+Format: date, decision, why, what it affects. Keep entries short. This file is how the owner audits the build after the fact.
+
+## Pre-seeded context (from planning phase)
+
+- 2026-07-11 — Real Betaflight SITL in WASM chosen over hand-written flight model. Why: the PID/filter/feedforward stack IS the feel; reimplementations always drift. Affects: everything.
+- 2026-07-11 — Stock SITL confirmed to have no eRPM path; RPM filter inert without a patch. Synthetic eRPM injection is a Phase 4 requirement with a documented fallback.
+- 2026-07-11 — Motor model is DC-motor torque balance, not fixed time constants. Prior 40–80 ms spool-down figures were windmilling-only; damped-light braking is default on modern ESCs.
+- 2026-07-11 — Gyro vibration must be synthesized at the SITL gyro callback rate (8 kHz virtual), not the 2 kHz physics rate, or it aliases below the RPM filter's working band.
+- 2026-07-11 — Rotor drag coefficients are mass-normalized (1/s), Faessler RA-L 2018 form. 0.3/0.3/0.15 starting values.
+- 2026-07-11 — Open-loop blackbox setpoint replay rejected as validation (diverges); MVP validation is the automated proxy tests in CLAUDE.md plus owner feel-testing after handback.
+- 2026-07-11 — Cut list locked (wind, ceiling effect, WebHID, determinism/leaderboards, iPad, BEMT, learned residual, live configurator MSP). Rationale: diminishing returns for MVP; owner approved.
+
+- 2026-07-11 — Agent tuning bridge added as required MVP deliverable: params.json file-watch hot-apply + telemetry-to-disk + param dictionary. Why: owner tunes by feel via a Claude Code agent, not sliders. Affects: Phase 3 scope and gate.
+
+## Build log (agent appends below)
+
+- 2026-07-11 — **Betaflight pinned at `2025.12.5`** (released 2026-06-28, newest stable). Betaflight moved to calendar versioning; 2025.12.x is the line after 4.5.x. SITL target layout moved from `src/main/target/SITL/` to `src/platform/SIMULATOR/` (sitl.c + target/SITL/target.h). SPEC.md updated with a dated note. Affects: all Phase 1 patch paths.
+- 2026-07-11 — **SimITL recon complete** (repo cloned at HEAD, submodule betaflight fork = AJ92/betaflight@7bd98d8, based on 2025.12.0-pre). Findings:
+  - **Clock**: their custom `target.c` defines `uint64_t micros_passed` + `int64_t sleep_timer`; `micros64()/micros()/millis()/getCycleCounter()` all read `micros_passed` (1 cycle ≡ 1 µs). `delay*/microsleep` set `sleep_timer` instead of blocking; the host-side `BF::update(dt)` decrements it and skips `scheduler()` while positive. No wall-clock anywhere.
+  - **Stepping**: host loop accumulates real dt, steps in fixed 125 µs ticks (8 kHz): `updateGyro → micros_passed += dt; scheduler() → updatePhysics`. Direct call, no threads, no dyad/UDP.
+  - **Scheduler patch**: they carry a copy of `scheduler/scheduler.c` whose ONLY functional change is removing the busy-wait poll loop before the gyro task (it would spin forever under a frozen virtual clock). This edit is mandatory for any lockstep build.
+  - **Build architecture**: they do NOT use Betaflight's Makefile or patch files in place. CMake compiles a curated list of upstream sources + an overlay dir (`betaflightext/`) providing: custom target (target.c/target.h/platform shims), scheduler.c, pwm_output_fake.c (motor vTable writing to `motorsPwm[]`), battery_fake.c (pushes V/I directly into voltage/current meter structs), blackbox_io_fake.c, displayport_fake.c, serial replacements. Host accesses BF internals via one `sitl.h` bridging header (extern "C" includes + `rxRuntimeState` function-pointer hijack for RC: `rcReadRawFn` reads a 16-channel cache, frame status returns RX_FRAME_COMPLETE, provider RX_PROVIDER_UDP).
+  - **Gyro/acc injection**: raw-ADC level via `virtualGyroSet` (scale 16.4 LSB/deg/s) / `virtualAccSet` (256 LSB/g); attitude via `imuSetAttitudeQuat` (USE_IMU_CALC off). Full filter chain runs.
+  - **eRPM: SimITL does NOT inject it.** `useDshotTelemetry = false` hardcoded; no writes to `dshotTelemetryState` anywhere. Their motor/prop noise is added to angular velocity at sim-step rate (SimplexNoise, per-motor imbalance + harmonics) — below our Nyquist bar and invisible to the RPM filter. Confirms the SPEC: eRPM injection (Phase 4) is novel work, written against `src/main/drivers/dshot.c` (`dshotTelemetryState.motorState[i]` — the only upstream writer).
+  - **Portable to us**: overlay+curated-sources architecture, virtual clock, scheduler edit, RC hijack, fake pwm/battery drivers, injection scales. **Not portable**: websocket serial, GPS/OSD paths (cut), their noise model, Unity-side physics.
+- 2026-07-11 — **Adopting the SimITL direct-call architecture from the start of Phase 1** (it was the pre-authorized fallback; recon shows it is also simply the best design). Single-threaded WASM build, no pthreads, no dyad, no SIMULATOR_MULTITHREAD. Rationale: lockstep needs none of SITL's threads; single-threaded WASM avoids the entire Emscripten pthread/COOP-pool minefield. The FC worker *is* the thread. Affects: Phase 1 scope (smaller), risk (lower).
+- 2026-07-11 — **Firmware builds happen in `~/.fpvsim-work/`, not in the project directory.** The project lives at `/Volumes/BERNIES DRIVE/Apps/FPVsim` — the space in the path breaks GNU make and parts of the Emscripten toolchain, and the USB HFS+ drive is slow for compiles. `betaflight-sitl-wasm/` in the project holds patches, the overlay, build scripts (which clone/build in ~/.fpvsim-work), and the built WASM artifacts; the upstream clone itself is disposable. Affects: repo layout, build scripts.
+- 2026-07-11 — Verified against 2025.12.5 source: `fdm_packet` gained a `pressure` field and a native 16-channel `rc_packet` struct now exists (RC no longer needs MSP); `servo_packet` unchanged (float motor_speed[4], [0,1]); `USE_IMU_CALC` still undef'd; `SIMULATOR_*_SYNC` still commented out; `USE_BLACKBOX_VIRTUAL` present in the SITL target (spec's virtual-blackbox claim holds). macOS native SITL build is supported upstream (Apple-silicon LD_FLAGS overrides present in SITL.mk); `make SITL` requires `make arm_sdk_install` first purely to pass a toolchain version check.
