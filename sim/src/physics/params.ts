@@ -77,36 +77,37 @@ export interface PhysicsParams {
 export const defaultParams: PhysicsParams = {
   physicsRateHz: 2000,
   sitlRateHz: 8000,
-  rcFrameIntervalUs: 20000, // 50 Hz "radio"
+  rcFrameIntervalUs: 4000, // 250 Hz virtual link (ELRS-class stick feel)
 
   // Reference airframe (5" racer, NeuroBEM-derived; SPEC table)
   mass: 0.772,
   inertia: [0.0025, 0.0021, 0.0043],
   armLength: 0.118,
 
-  // cT reduced from the NeuroBEM 1.563e-6 so hover duty lands in the SPEC's
-  // 28-35%% throttle feel band on 6S/1750KV (see DECISIONS.md); cQ keeps the
-  // same torque/thrust ratio (~0.0122 m).
-  cT: 9.7e-7,
-  cQ: 1.18e-8,
-  // seed: cV = cT·Ω_hover/v_pitch; tuned so thrust ≈ 0 near prop pitch speed
-  cV: 4.5e-5,
+  // cT trimmed so hover duty lands in the SPEC's 28-35% band with the owner's
+  // 1900KV motors (see DECISIONS.md); cQ keeps torque/thrust ratio ~0.0122 m.
+  cT: 8.9e-7,
+  cQ: 1.083e-8,
+  // inflow correction. Owner feel report: 4.5e-5 made descents floaty (adds
+  // ~30% hover thrust at 10 m/s down); cut 3x so gravity feels honest.
+  cV: 1.5e-5,
   propRadius: 0.0635,
 
-  motorKvRpmPerVolt: 1750,
+  motorKvRpmPerVolt: 1900, // owner's motor spec
   motorResistance: 0.06,
-  rotorInertia: 2.5e-6, // raised from 1.2e-6: spool tau must land in the 15-50ms band
+  rotorInertia: 3.2e-6, // 5" tri-blade class; keeps spool tau in the 15-50ms band with 1900KV
   maxPhaseCurrent: 60,
 
   batteryCells: 6,
-  batteryCapacityAh: 1.3,
+  batteryCapacityAh: 1.4, // owner's pack: 6S 1400
   batteryR0: 0.035,
   batteryR1: 0.01,
   batteryC1: 1.0,
   cellVoltageFull: 4.2,
   cellVoltageEmpty: 3.5,
 
-  rotorDragCoeff: [0.3, 0.3, 0.15],
+  // z reduced 0.15 -> 0.08: vertical air-braking added to the floaty feel
+  rotorDragCoeff: [0.3, 0.3, 0.08],
   // CdA_z tuned for motors-off terminal ~45 m/s (162 km/h): the SPEC's 0.045
   // starting value caps terminal at ~60 km/h, inconsistent with its own
   // 150-180 km/h band — spec instructs "tune so terminal lands there".
