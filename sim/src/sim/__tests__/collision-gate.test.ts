@@ -136,6 +136,24 @@ describe('collision gate: course objects are solid', () => {
     expect(s.position[0]).toBeLessThan(30.5); // stopped/bounced at the frame
   }, 60_000);
 
+  it('debug bounce mode preserves collision response without killing motors', () => {
+    resetAndArm();
+    loop.quad.crashEnabled = false;
+    loop.setRC(1500, 1500, 1310, 1500, 1800);
+    placeQuad([28.5, 0, -3.105], [10, 0, 0]);
+    loop.run(400);
+    const s = loop.quad.s;
+    const result = {
+      crashed: s.crashed,
+      motorAlive: [...s.motorAlive],
+      positionN: s.position[0],
+    };
+    loop.quad.crashEnabled = true;
+    expect(result.crashed).toBe(false);
+    expect(result.motorAlive).toEqual([true, true, true, true]);
+    expect(result.positionN).toBeLessThan(30.5); // still contacted/bounced
+  }, 60_000);
+
   it('resting on the ground far from objects: ground plane unaffected', () => {
     loop.setRC(1500, 1500, 1000, 1500, 1000); // disarmed
     loop.quad.reset(0.05);

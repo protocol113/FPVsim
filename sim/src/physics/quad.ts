@@ -121,6 +121,8 @@ export class QuadDynamics {
   p: PhysicsParams;
   s: QuadState;
   out: StepOutputs;
+  /** Debug flight aid: retain collision response but suppress prop-strike state. */
+  crashEnabled = true;
 
   // propwash state
   private pwRand = mulberry32(0x9e377);
@@ -433,7 +435,7 @@ export class QuadDynamics {
         s.velocity[1] *= fr;
         // crude touchdown attitude damping
         vScale(s.omega, s.omega, 0.5);
-        if (impulse > p.propStrikeImpulse) {
+        if (this.crashEnabled && impulse > p.propStrikeImpulse) {
           // prop strike: kill motors on hard impact, flag crash
           for (let i = 0; i < MOTOR_COUNT; i++) {
             s.motorAlive[i] = false;
@@ -469,7 +471,7 @@ export class QuadDynamics {
           s.velocity[2] = s.velocity[2] * fr + nrm[2] * vnAfter * (1 - fr);
           // crude impact attitude damping (same as ground)
           vScale(s.omega, s.omega, 0.5);
-          if (impulse > p.propStrikeImpulse) {
+          if (this.crashEnabled && impulse > p.propStrikeImpulse) {
             // prop strike: kill motors on hard impact, flag crash
             for (let i = 0; i < MOTOR_COUNT; i++) {
               s.motorAlive[i] = false;

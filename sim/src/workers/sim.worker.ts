@@ -23,6 +23,7 @@ let telemWriter: SeqlockWriter;
 let loop: SimLoop | null = null;
 let params: PhysicsParams = { ...defaultParams };
 let pendingParams: PhysicsParams | null = null;
+let crashEnabled = true;
 
 const rcScratch = new Float32Array(RC_CHANNELS);
 
@@ -325,6 +326,7 @@ self.onmessage = async (e: MessageEvent) => {
     try {
       const bf = await bootFC();
       loop = new SimLoop(bf, params);
+      loop.quad.crashEnabled = crashEnabled;
       // Course-object collision (Rapier). Failure must not brick the sim:
       // catch, report, and fly with ground-plane-only physics.
       try {
@@ -349,6 +351,13 @@ self.onmessage = async (e: MessageEvent) => {
   } else if (msg?.type === 'params' && msg.params) {
     pendingParams = mergeParams(defaultParams, msg.params as Partial<PhysicsParams>);
     post({ type: 'params-applied', changed: msg.changed ?? [] });
+  } else if (msg?.type === 'crash-mode' && typeof msg.enabled === 'boolean') {
+    crashEnabled = msg.enabled;
+    if (loop) loop.quad.crashEnabled = crashEnabled;
+    post({
+      type: 'status',
+      text: msg.enabled ? 'crashing enabled' : 'debug bounce mode — motor kill disabled',
+    });
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
     const output = runCliText(msg.text);
     post({ type: 'cli-output', output });

@@ -95,6 +95,7 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
 function buildPanel(): void {
   panel.innerHTML = `
     <h3>view</h3>
+    <label>crash on impact <input id="p-crash-enabled" type="checkbox"></label>
     <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
     <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
     <label>resolution <input id="p-res" type="range" min="30" max="100" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${Math.round(settings.resolutionScale * 100)}%</span></label>
@@ -133,6 +134,11 @@ function buildPanel(): void {
   bind('p-fov', (v) => (settings.fovDeg = v), 'fov', (v) => `${v}`);
   bind('p-tilt', (v) => (settings.cameraTiltDeg = v), 'tilt', (v) => `${v}°`);
   bind('p-res', (v) => (settings.resolutionScale = v / 100), 'res', (v) => `${v}%`);
+
+  const crashEnabled = document.getElementById('p-crash-enabled') as HTMLInputElement;
+  crashEnabled.addEventListener('change', () => {
+    worker.postMessage({ type: 'crash-mode', enabled: crashEnabled.checked });
+  });
 
   // gamepad device selection + calibration
   const gpSelect = document.getElementById('p-gp-select') as HTMLSelectElement;
@@ -300,6 +306,9 @@ worker.onmessage = (e) => {
 };
 
 worker.postMessage({ type: 'init', sab });
+// Debugging defaults to forgiving bounce-only contacts. The panel can turn
+// full prop-strike/motor-kill behavior back on when crash realism is wanted.
+worker.postMessage({ type: 'crash-mode', enabled: false });
 
 // ---------------- tuning bridge client ----------------
 
