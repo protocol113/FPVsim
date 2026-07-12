@@ -102,6 +102,32 @@ describe('aircraft profiles', () => {
     }
   });
 
+  it('does not let powered-disk drag erase an AER descent while still pitched forward', () => {
+    const p = AIRCRAFT_PROFILES['aer-elite-11'].params;
+    const quad = new QuadDynamics(p);
+    quad.reset(200);
+    const dt = 1 / p.physicsRateHz;
+    for (let i = 0; i < p.physicsRateHz * 0.5; i++) {
+      quad.step([1, 1, 1, 1], dt);
+      quad.s.position[2] = -200;
+      quad.s.velocity.fill(0);
+    }
+    const pitch = 80 * Math.PI / 180;
+    const heldPitch: [number, number, number, number] = [Math.cos(pitch / 2), 0, -Math.sin(pitch / 2), 0];
+    quad.s.quat = [...heldPitch];
+    quad.s.velocity = [25, 0, 15]; // fast forward line with 15 m/s downward momentum
+    const limitedOmega = p.motorRpmLimit * 2 * Math.PI / 60;
+    for (let i = 0; i < p.physicsRateHz * 0.4; i++) {
+      quad.s.quat = [...heldPitch];
+      quad.s.omega.fill(0);
+      quad.s.motorOmega.fill(limitedOmega);
+      quad.step([0, 0, 0, 0], dt);
+    }
+    // At 80° pitch the thrust vector may slow the descent, but must not erase
+    // it in 0.4 s. Retain at least half the initial downward vector.
+    expect(quad.s.velocity[2]).toBeGreaterThan(7.5);
+  });
+
   it('models AER resting CG/camera height and arm-first ground support', () => {
     const p = AIRCRAFT_PROFILES['aer-elite-11'].params;
     const quad = new QuadDynamics(p);

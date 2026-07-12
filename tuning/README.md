@@ -54,7 +54,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 |---|---|---|---|
 | `mass` | 0.772 | kg | Directly: heavier = more momentum, slower direction changes. |
 | `cT` | 8.9e-7 | N/(rad/s)² | Prop thrust constant. Higher = hover at lower throttle, more total grunt. Hover throttle currently ≈ 31%. |
-| `cV` | 1.5e-5 | N/(rad/s)/(m/s) | Inflow correction: higher = thrust dies faster in a climb / builds in descent — and CUSHIONS fast descents (too high = floaty gravity). |
+| `cV` | 1.5e-5 | N/(rad/s)/(m/s) | One-sided prop unloading: higher = thrust falls faster under forward/climb axial inflow. Descent inflow never adds thrust; VRS/propwash handles that regime. AER uses this to set top speed without fake disk braking. |
 | `inertia` | [0.0025, 0.0021, 0.0043] | kg·m² | Body inertia [roll, pitch, yaw]. Higher = lazier rotations for the same rates (FC compensates; shows up as PID strain/overshoot). |
 | `groundHalfExtents` | [0.083,0.083,0.025] | m | Oriented airframe/bumper contact footprint. Determines CG height at rest and when an arm hits first. |
 | `cameraOffsetBody` | [0.03,0,-0.015] | m | FPV camera mount from CG in body NED [forward,right,down]. Negative z raises the camera. Profile-owned from aircraft geometry. |
@@ -64,7 +64,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 |---|---|---|---|
 | `rotorDragCoeff` | [0.3, 0.3, 0.08] | 1/s | Prop-induced linear drag [x fwd, y right, z through rotor disk]. THE translational-feel knob: higher xy = quad "bites" and stops sooner, lower = icy/slippery. The z term controls powered, steep-pitch top speed without changing motors-off terminal dive. Scales with prop speed (vanishes motors-off). |
 | `bodyDragCdA` | [0.015, 0.015, 0.0061] | m² | Quadratic frame drag per body axis. z entry sets motors-off terminal speed (~160 km/h). x/y matter at speed: higher = lower top speed, harder wind-braking. |
-| `poweredDiskDragCdA` | 0 | m² | Additional quadratic drag through a spinning rotor disk. Higher lowers steep-pitch full-throttle speed; it scales with prop RPM and vanishes motors-off, preserving free-fall terminal speed. Profile-calibrated to same-world speed references. |
+| `poweredDiskDragCdA` | 0 | m² | Legacy powered axial-drag approximation. Keep zero for AER: large values can falsely arrest downward momentum while pitched forward. The smaller profiles retain calibrated values pending the same unloading conversion. |
 
 ### "Battery feels wrong" — sag & endurance
 | Param | Default | Units | Effect |

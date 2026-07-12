@@ -244,7 +244,7 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       cameraOffsetBody: [0.055, 0, -0.055],
       cT: 2.08e-5,
       cQ: 5.2e-7,
-      cV: 3.0e-4,
+      cV: 6.6e-4,
       propRadius: 0.1397,
       motorKvRpmPerVolt: 700,
       motorRpmLimit: 10400,
@@ -260,7 +260,7 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       batteryC1: 2.0,
       rotorDragCoeff: [0.42, 0.42, 0.07],
       propDragScaleMax: 2.0,
-      poweredDiskDragCdA: 0.093,
+      poweredDiskDragCdA: 0,
       bodyDragCdA: [0.06, 0.06, 0.022],
       aeroMomentCoeff: [0, 0.018, 0],
       // The official AER tune already carries strong D control. Keep only a

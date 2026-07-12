@@ -26,7 +26,7 @@ export interface PhysicsParams {
   // rotor aero
   cT: number; // N/(rad/s)²
   cQ: number; // N·m/(rad/s)²
-  cV: number; // inflow correction, N/(rad/s)/(m/s): T = cT Ω² − cV Ω v_axial
+  cV: number; // one-sided inflow unloading, N/(rad/s)/(m/s): T = cT Ω² − cV Ω max(v_axial, 0)
   propRadius: number; // m
 
   // motor electrical (per motor)

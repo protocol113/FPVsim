@@ -307,9 +307,11 @@ export class QuadDynamics {
       if (current < -p.maxPhaseCurrent) current = -p.maxPhaseCurrent;
       const tauElec = kt * current;
 
-      // aero load torque + thrust with linear inflow correction
+      // Aero load torque + one-sided inflow correction. Climb/forward axial
+      // inflow unloads the prop. Descent inflow is handled by VRS/propwash;
+      // allowing the linear term to add thrust there creates a false cushion.
       const q = p.cQ * omega * omega;
-      let thrust = p.cT * omega * omega - p.cV * omega * vAxial;
+      let thrust = p.cT * omega * omega - p.cV * omega * Math.max(vAxial, 0);
       if (thrust < 0) thrust = 0;
       thrust *= geMult;
       this.out.thrust[i] = thrust;
