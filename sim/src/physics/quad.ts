@@ -151,6 +151,7 @@ export class QuadDynamics {
   private motorWorld: Vec3[] = [v3(), v3(), v3(), v3()];
   private grassClearTime = new Float64Array(MOTOR_COUNT);
   private grassCleared = [false, false, false, false];
+  private groundContactActive = false;
 
   /** A glancing arm/prop contact sheds RPM from the nearest rotor without
    * permanently killing it. Normal motor torque then governs recovery. */
@@ -231,6 +232,7 @@ export class QuadDynamics {
     this.grassClearTime.fill(0);
     this.grassCleared.fill(false);
     this.s.crashed = false;
+    this.groundContactActive = false;
     this.s.batterySoC = 1.0;
     this.s.batteryVrc = 0;
     this.s.batteryCurrent = 0;
@@ -500,7 +502,10 @@ export class QuadDynamics {
     const r22 = 1 - 2 * (qx * qx + qy * qy);
     const gh = p.groundHalfExtents;
     const groundSupport = Math.abs(r20) * gh[0] + Math.abs(r21) * gh[1] + Math.abs(r22) * gh[2];
-    if (s.position[2] > -groundSupport) {
+    const penetratingGround = s.position[2] > -groundSupport;
+    const newGroundContact = penetratingGround && !this.groundContactActive;
+    this.groundContactActive = penetratingGround;
+    if (penetratingGround) {
       this.out.contact = true;
       s.position[2] = -groundSupport;
       if (s.velocity[2] > 0) {
@@ -509,8 +514,10 @@ export class QuadDynamics {
         const vzBefore = s.velocity[2];
         const impulse = -(1 + p.restitution) * s.velocity[2] * p.mass;
         s.velocity[2] = -p.restitution * s.velocity[2];
-        // friction: kill horizontal velocity proportionally
-        const fr = Math.max(0, 1 - p.friction);
+        // Tangential friction and arm-snag torque are impact events, not
+        // continuous 8 kHz constraints. Applying them on every penetration
+        // tick compounds into artificial glue, especially while armed.
+        const fr = newGroundContact ? Math.max(0, 1 - p.friction) : 1;
         s.velocity[0] *= fr;
         s.velocity[1] *= fr;
         // Couple the change in linear momentum at the leading lower edge into
@@ -520,14 +527,14 @@ export class QuadDynamics {
         vSet(this.tmp2, vxBefore, vyBefore, 0);
         qRotateInv(this.tmp, s.quat, this.tmp2);
         const horizontalBodySpeed = Math.hypot(this.tmp[0], this.tmp[1]);
-        if (horizontalBodySpeed > 0.5) {
+        if (newGroundContact && horizontalBodySpeed > 0.5) {
           this.groundContactBody[0] = gh[0] * this.tmp[0] / horizontalBodySpeed;
           this.groundContactBody[1] = gh[1] * this.tmp[1] / horizontalBodySpeed;
           this.groundContactBody[2] = gh[2];
           vSet(
             this.tmp2,
-            (s.velocity[0] - vxBefore) * p.mass,
-            (s.velocity[1] - vyBefore) * p.mass,
+            -vxBefore * Math.max(p.friction, p.groundArmCatchGrip) * p.mass,
+            -vyBefore * Math.max(p.friction, p.groundArmCatchGrip) * p.mass,
             (s.velocity[2] - vzBefore) * p.mass,
           );
           qRotateInv(this.groundImpulseBody, s.quat, this.tmp2);

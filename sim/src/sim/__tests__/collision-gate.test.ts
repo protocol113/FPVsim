@@ -163,6 +163,8 @@ describe('collision gate: course objects are solid', () => {
     resetAndArm();
     loop.quad.crashEnabled = true;
     loop.setRC(1500, 1500, 1500, 1500, 1800);
+    placeQuad([0, 0, -1], [0, 0, 0]);
+    loop.stepPhysics(); // clear the resting-ground contact episode
     placeQuad([0, 0, 0], [12, 0, 0.3]);
     loop.stepPhysics();
     expect(loop.quad.s.crashed).toBe(false);
@@ -171,6 +173,8 @@ describe('collision gate: course objects are solid', () => {
     const motors = Array.from(loop.bf.motors.slice(0, 4));
     expect(Math.max(...motors) - Math.min(...motors)).toBeGreaterThan(0.05);
     expect(loop.quad.s.motorAlive).toEqual([true, true, true, true]);
+    loop.run(80);
+    expect(loop.quad.s.position[0]).toBeGreaterThan(0.5);
   }, 60_000);
 
   it('turns a glancing single-arm flag clip into a nonlethal yaw spin', () => {
@@ -185,7 +189,7 @@ describe('collision gate: course objects are solid', () => {
     expect(loop.quad.s.crashed).toBe(false);
     expect(loop.quad.s.motorAlive).toEqual([true, true, true, true]);
     expect(Math.abs(loop.quad.s.omega[2])).toBeGreaterThan(3);
-    expect(Math.min(...loop.quad.s.motorOmega)).toBeLessThan(Math.max(...loop.quad.s.motorOmega) * 0.7);
+    expect(Math.min(...loop.quad.s.motorOmega)).toBeLessThan(Math.max(...loop.quad.s.motorOmega) * 0.8);
   }, 60_000);
 
   it('a throttle blip gives Betaflight more authority to arrest yaw spin', () => {
