@@ -82,10 +82,10 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 |---|---|---|---|
 | `groundEffectMaxRatio` | 1.25 | – | Thrust bonus ceiling near ground. Higher = more cushion/wobble on low hovers. `groundEffectEnabled` to kill it. |
 | `restitution` | 0.3 | – | Crash bounciness. |
-| `friction` | 0.6 | – | Horizontal velocity kept on touchdown. |
+| `friction` | 0.25 | – | Fraction of tangential speed removed per impact. Higher feels sticky and can stop a tumble before it develops; race surfaces use a low value so the quad skips/carries after an arm catch. |
 | `propStrikeImpulse` | 0.5 | N·s | Impact impulse that counts as a crash (kills motors until R). Higher = more forgiving landings. |
-| `groundArmCatchScale` | 0.45 | – | How strongly a fast shallow ground hit couples the leading arm's impulse into a tumble. Higher = more nose-over rotation and a harder Betaflight recovery; zero returns to center-of-mass sliding. Normal-impact crash threshold remains separate. |
-| `courseArmCatchScale` | 0.65 | – | How strongly an off-center gate/flag clip becomes roll, pitch, or yaw spin using Rapier's actual hull contact point. Higher = more violent single-arm spins. Hard-impact motor kill remains governed separately by `propStrikeImpulse`. |
+| `groundArmCatchScale` | 1.0 | – | How strongly a fast shallow ground hit couples the leading arm's impulse into a tumble. Higher = more nose-over rotation and a harder Betaflight recovery; zero returns to center-of-mass sliding. Normal-impact crash threshold remains separate. |
+| `courseArmCatchScale` | 1.0 | – | How strongly an off-center gate/flag clip becomes roll, pitch, or yaw spin using Rapier's actual hull contact point. Higher = more violent single-arm spins. Hard-impact motor kill remains governed separately by `propStrikeImpulse`. |
 
 Short grass is visual only. Shared deterministic tall patches are 0.30–0.42 m
 high and can wrap individual props below the canopy. A snagged motor remains at

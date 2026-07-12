@@ -184,7 +184,7 @@ describe('collision gate: course objects are solid', () => {
     expect(loop.quad.out.contact).toBe(true);
     expect(loop.quad.s.crashed).toBe(false);
     expect(loop.quad.s.motorAlive).toEqual([true, true, true, true]);
-    expect(Math.abs(loop.quad.s.omega[2])).toBeGreaterThan(0.5);
+    expect(Math.abs(loop.quad.s.omega[2])).toBeGreaterThan(3);
   }, 60_000);
 
   it('a throttle blip gives Betaflight more authority to arrest yaw spin', () => {

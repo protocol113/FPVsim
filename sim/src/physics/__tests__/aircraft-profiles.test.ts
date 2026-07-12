@@ -164,8 +164,8 @@ describe('aircraft profiles', () => {
     expect(quad.out.contact).toBe(true);
     expect(quad.s.crashed).toBe(false);
     expect(quad.s.motorAlive).toEqual([true, true, true, true]);
-    expect(Math.abs(quad.s.omega[1])).toBeGreaterThan(1);
-    expect(quad.s.velocity[0]).toBeGreaterThan(4);
+    expect(Math.abs(quad.s.omega[1])).toBeGreaterThan(10);
+    expect(quad.s.velocity[0]).toBeGreaterThan(8);
   });
 
   it('tall grass stalls props until real turtle-mode drive clears them', () => {

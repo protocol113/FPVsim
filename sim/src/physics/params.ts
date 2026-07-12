@@ -157,10 +157,10 @@ export const defaultParams: PhysicsParams = {
   airDensity: 1.225,
 
   restitution: 0.3,
-  friction: 0.6,
+  friction: 0.25,
   propStrikeImpulse: 0.5,
-  groundArmCatchScale: 0.45,
-  courseArmCatchScale: 0.65,
+  groundArmCatchScale: 1.0,
+  courseArmCatchScale: 1.0,
 };
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */
