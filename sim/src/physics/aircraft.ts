@@ -188,7 +188,11 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       propDragScaleMax: 2.0,
       bodyDragCdA: [0.06, 0.06, 0.022],
       aeroMomentCoeff: [0, 0.018, 0],
-      rateDamping: [0.003, 0.003, 0.002],
+      // The official AER tune already carries strong D control. Keep only a
+      // light residual aero moment here; the previous provisional values
+      // double-damped entries and exposed the slow 11-inch rotor catch-up as
+      // a single sharp overshoot/correction in flowing turns.
+      rateDamping: [0.0012, 0.0012, 0.0008],
       propwashOnset: 0.8,
       propwashBandLowHz: 3,
       propwashBandHighHz: 18,

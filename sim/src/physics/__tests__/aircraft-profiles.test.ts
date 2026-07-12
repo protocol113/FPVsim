@@ -64,4 +64,10 @@ describe('aircraft profiles', () => {
     expect(AIRCRAFT_PROFILES['aer-elite-11'].fcTuneSeed).toBe(AER_OFFICIAL_FC_TUNE);
     expect(AIRCRAFT_PROFILES['multigp-pro-7'].fcTuneSeed).toBeNull();
   });
+
+  it('does not double-damp the official AER tune with a large aero rate moment', () => {
+    expect(AIRCRAFT_PROFILES['aer-elite-11'].params.rateDamping).toEqual([
+      0.0012, 0.0012, 0.0008,
+    ]);
+  });
 });

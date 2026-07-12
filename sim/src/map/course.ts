@@ -150,6 +150,18 @@ export const COURSE: CourseItem[] = [
   box(45, 35, 3, 60),
   pylon(-70, -25, 11),
   box(90, 5, 6, 15),
+
+  // Big-quad practice field east of the main course. These 4 m apertures
+  // deliberately give 7/11-inch models room for flowing, momentum-carrying
+  // lines while retaining exact collider-matched frames.
+  arch(108, 12, 90, 10, 7),
+  gate(130, -10, 0, 4.0, 3.2),
+  gate(155, -35, -35, 4.0, 3.2),
+  gate(185, -42, -90, 4.0, 3.2),
+  gate(210, -18, -145, 4.0, 3.2),
+  gate(195, 18, 145, 4.0, 3.2),
+  gate(158, 28, 90, 4.0, 3.2),
+  gate(128, 16, 35, 4.0, 3.2),
 ];
 
 export const WORLD_SIZE = 1200; // ground plane extent, m

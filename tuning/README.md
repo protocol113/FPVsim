@@ -21,6 +21,9 @@ Justin's 5-inch profile preserves the current tuned values: xy rotor drag 0.72
 1/s, prop-drag cap 3.5x hover RPM, propwash onset 0.9 V_d/v_h, and light rate
 damping. The 7-inch and 11-inch profiles are explicitly labeled engineering
 baselines until measured build inertia and thrust-stand data are available.
+The AER profile keeps its published official FC tune fixed as the reference;
+its provisional aerodynamic `rateDamping` is intentionally light so the
+physics model does not duplicate Betaflight's D-term damping.
 
 Betaflight-side tuning (PIDs, rates, filters) is separate: paste CLI commands
 in the debug panel (backtick key) — same syntax as a real FC, `save` persists.

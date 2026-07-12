@@ -97,6 +97,11 @@ describe('collision gate: course objects are solid', () => {
     // mid-pole overlap hits, just above the 3 m tip misses
     expect(cw.query([35, -20.05, -1.5], QUAT_LEVEL)).toBeGreaterThan(0);
     expect(cw.query([35, -20, -3.5], QUAT_LEVEL)).toBe(0);
+
+    // 4 m big-quad practice gate at three.js (130, 0, -10): its center is
+    // clear and its collider-matched top member is solid.
+    expect(cw.query([10, 130, -3.2], QUAT_LEVEL)).toBe(0);
+    expect(cw.query([9.9, 130.1, -5.255], QUAT_LEVEL)).toBeGreaterThan(0);
   });
 
   it('query perf: far-from-everything case well under 50 us', () => {
