@@ -67,7 +67,9 @@ export const POSE_F64 = {
   CAMERA_SHAKE_X: 14,
   CAMERA_SHAKE_Y: 15,
   CAMERA_SHAKE_Z: 16,
-  WORDS: 18,
+  LENS_CRACK: 17,
+  CAMERA_DEFOCUS: 18,
+  WORDS: 20,
 } as const;
 
 // ---- TELEMETRY payload (f32 indices after the seqlock header) ----

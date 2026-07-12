@@ -412,6 +412,8 @@ function tick(): void {
     p[POSE_F64.CAMERA_SHAKE_X] = loop!.cameraShakeAngle[0];
     p[POSE_F64.CAMERA_SHAKE_Y] = loop!.cameraShakeAngle[1];
     p[POSE_F64.CAMERA_SHAKE_Z] = loop!.cameraShakeAngle[2];
+    p[POSE_F64.LENS_CRACK] = q.lensCrackSeverity;
+    p[POSE_F64.CAMERA_DEFOCUS] = q.cameraDefocus;
   });
 
   Atomics.store(ctrl, CTRL_I32.ARMED, loop.bf.armed ? 1 : 0);
@@ -635,6 +637,10 @@ self.onmessage = async (e: MessageEvent) => {
       propBoundPrev[i] = false;
     }
     post({ type: 'status', text: `fixed ${msg.level} flyable damage — prop + arm resonance` });
+  } else if (msg?.type === 'camera-damage-playback' && loop) {
+    loop.quad.s.lensCrackSeverity = msg.kind === 'crack' ? 0.72 : loop.quad.s.lensCrackSeverity;
+    loop.quad.s.cameraDefocus = msg.kind === 'defocus' ? 0.62 : loop.quad.s.cameraDefocus;
+    post({ type: 'status', text: msg.kind === 'crack' ? 'debug: FPV lens cracked' : 'debug: FPV camera focus shifted' });
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
     const output = runCliText(msg.text);
     post({ type: 'cli-output', output });

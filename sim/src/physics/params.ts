@@ -105,6 +105,9 @@ export interface PhysicsParams {
   propImbalanceForceScale: number; // transmitted rotating imbalance force scale
   armDelaminationThreshold: number; // equivalent contact delta-v where arm laminate starts loosening
   armDelaminationGain: number; // permanent delamination accumulated per excess m/s
+  lensCrackThreshold: number; // forward impact delta-v before lens damage is possible
+  lensCrackChance: number; // deterministic probability scale at threshold excess
+  cameraDefocusChance: number; // rarer focus-shift probability scale
 }
 
 export const defaultParams: PhysicsParams = {
@@ -197,6 +200,9 @@ export const defaultParams: PhysicsParams = {
   propImbalanceForceScale: 0.012,
   armDelaminationThreshold: 4.0,
   armDelaminationGain: 0.09,
+  lensCrackThreshold: 3.5,
+  lensCrackChance: 0.32,
+  cameraDefocusChance: 0.055,
 };
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */

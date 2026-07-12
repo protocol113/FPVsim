@@ -34,6 +34,7 @@ export class SimRenderer {
   private cameraOffsetWorld = new THREE.Vector3();
   private cameraPos = new THREE.Vector3();
   private tiltQuat = new THREE.Quaternion();
+  private lensOverlay: HTMLDivElement;
   private nedMatrix = new THREE.Matrix4();
   private threeMatrix = new THREE.Matrix4();
   /** Solid world-anchored wrapping grass fills the near field at launch height. */
@@ -57,6 +58,18 @@ export class SimRenderer {
     this.renderer.setSize(innerWidth, innerHeight);
     this.applyResolutionScale();
     container.appendChild(this.renderer.domElement);
+    this.lensOverlay = document.createElement('div');
+    this.lensOverlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;opacity:0;';
+    this.lensOverlay.innerHTML = `<svg viewBox="0 0 1000 600" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true">
+      <g fill="none" stroke="rgba(235,245,255,.78)" stroke-width="1.35">
+        <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62"/>
+        <path d="M729 158l-62-8-38 26-76-18-54 39"/><path d="M699 229l77 12 42 41 71 8"/>
+        <path d="M667 314l-85-4-46 30-93-9"/><path d="M666 368l62 34 18 51 75 44"/>
+        <circle cx="730" cy="176" r="18"/><circle cx="730" cy="176" r="5"/>
+      </g><g fill="none" stroke="rgba(18,25,30,.42)" stroke-width="3">
+        <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62"/>
+      </g></svg>`;
+    container.appendChild(this.lensOverlay);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87b5d8);
@@ -84,6 +97,15 @@ export class SimRenderer {
     this.camera.fov = this.settings.fovDeg;
     this.camera.updateProjectionMatrix();
     this.applyResolutionScale();
+  }
+
+  /** Persistent optical damage; blur affects the camera canvas, never the HUD. */
+  setCameraDamage(crackSeverity: number, defocus: number): void {
+    const crack = Math.max(0, Math.min(1, crackSeverity));
+    const focus = Math.max(0, Math.min(1, defocus));
+    this.lensOverlay.style.opacity = crack > 0 ? String(0.35 + 0.65 * crack) : '0';
+    this.lensOverlay.style.transform = `scale(${1 + 0.018 * crack})`;
+    this.renderer.domElement.style.filter = focus > 0 ? `blur(${(0.35 + 2.4 * focus).toFixed(2)}px)` : '';
   }
 
   /** Configure FPV camera mount in body-NED coordinates [forward,right,down]. */

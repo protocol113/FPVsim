@@ -184,6 +184,8 @@ function buildPanel(): void {
       <button id="p-damage-light">fixed light damage</button>
       <button id="p-damage-moderate">fixed moderate damage</button>
       <button id="p-damage-severe">fixed severe flyable damage</button>
+      <button id="p-lens-crack">crack FPV lens</button>
+      <button id="p-camera-defocus">shift camera focus</button>
       <button id="p-prop-random">random flyable damage</button>
     </div>
     <h3>tuning bridge</h3>
@@ -420,6 +422,14 @@ function buildPanel(): void {
       setPanelOpen(false);
     });
   }
+  document.getElementById('p-lens-crack')!.addEventListener('click', () => {
+    worker.postMessage({ type: 'camera-damage-playback', kind: 'crack' });
+    setPanelOpen(false);
+  });
+  document.getElementById('p-camera-defocus')!.addEventListener('click', () => {
+    worker.postMessage({ type: 'camera-damage-playback', kind: 'defocus' });
+    setPanelOpen(false);
+  });
   document.getElementById('p-prop-random')!.addEventListener('click', () => {
     worker.postMessage({ type: 'prop-damage-random-flyable' });
     setPanelOpen(false);
@@ -652,6 +662,7 @@ function frame(now = performance.now()): void {
   for (let i = 0; i < 4; i++) renderQuat[i] /= norm;
 
   renderer.setPoseNED(renderPos, renderQuat);
+  renderer.setCameraDamage(poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS]);
   renderer.render();
 
   // HUD

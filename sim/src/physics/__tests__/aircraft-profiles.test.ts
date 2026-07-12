@@ -282,10 +282,14 @@ describe('aircraft profiles', () => {
     expect(quad.out.thrust[0]).toBeGreaterThan(0);
     expect(quad.out.thrust[1]).toBeGreaterThan(0);
     quad.s.armDelamination[2] = 0.7;
+    quad.s.lensCrackSeverity = 0.8;
+    quad.s.cameraDefocus = 0.6;
     quad.reset(100);
     expect([...quad.s.propBladesMissing]).toEqual([0, 0, 0, 0]);
     expect([...quad.s.propCrumple]).toEqual([0, 0, 0, 0]);
     expect([...quad.s.armDelamination]).toEqual([0, 0, 0, 0]);
+    expect(quad.s.lensCrackSeverity).toBe(0);
+    expect(quad.s.cameraDefocus).toBe(0);
   });
 
   it('severe prop damage physically shakes the rigid body after gyro filtering', () => {

@@ -111,6 +111,9 @@ export interface QuadState {
   propCrumple: Float64Array;
   /** Permanent local carbon-arm delamination/compliance, 0..1. */
   armDelamination: Float64Array;
+  /** Persistent optical damage, repaired on reset. */
+  lensCrackSeverity: number;
+  cameraDefocus: number;
   grassSnagged: boolean[]; // tall grass wrapped around each prop/motor
   batterySoC: number; // 0..1
   batteryVrc: number; // RC-branch voltage
@@ -173,6 +176,7 @@ export class QuadDynamics {
   private groundContactActive = false;
   private groundSkimTravel = 0;
   private groundCatchCooldownRemaining = 0;
+  private impactDamageSequence = 0;
 
   /** A glancing arm/prop contact sheds RPM from the nearest rotor without
    * permanently killing it. Normal motor torque then governs recovery. */
@@ -199,6 +203,33 @@ export class QuadDynamics {
         1,
         this.s.armDelamination[nearest] + delaminationExcess * p.armDelaminationGain,
       );
+    }
+    // Only forward/nose contacts can directly reach the FPV lens or shift its
+    // threaded focus. A deterministic hash gives replayable "chance" without
+    // introducing Math.random into the physics path.
+    if (contactBody[0] > p.armLength * 0.18 && equivalentDeltaSpeed > p.lensCrackThreshold) {
+      this.impactDamageSequence++;
+      let h = (Math.imul(this.impactDamageSequence, 0x9e3779b1)
+        ^ Math.imul(Math.round(contactBody[1] * 1000), 0x85ebca6b)
+        ^ Math.imul(Math.round(equivalentDeltaSpeed * 100), 0xc2b2ae35)) >>> 0;
+      h ^= h >>> 16;
+      h = Math.imul(h, 0x7feb352d) >>> 0;
+      h ^= h >>> 15;
+      const roll = (h >>> 0) / 4294967296;
+      const excessRatio = Math.min(
+        (equivalentDeltaSpeed - p.lensCrackThreshold) / Math.max(p.lensCrackThreshold, 1e-6),
+        1,
+      );
+      if (roll < p.lensCrackChance * (0.35 + 0.65 * excessRatio)) {
+        this.s.lensCrackSeverity = Math.min(1, Math.max(
+          this.s.lensCrackSeverity,
+          0.22 + 0.68 * excessRatio,
+        ));
+      }
+      const focusRoll = ((h ^ 0xa511e9b3) >>> 0) / 4294967296;
+      if (focusRoll < p.cameraDefocusChance * (0.25 + 0.75 * excessRatio)) {
+        this.s.cameraDefocus = Math.min(1, Math.max(this.s.cameraDefocus, 0.25 + 0.55 * excessRatio));
+      }
     }
 
     // A prop strike is phase-dependent: the disk can pass the obstacle while
@@ -321,6 +352,8 @@ export class QuadDynamics {
       propBladesMissing: new Uint8Array(MOTOR_COUNT),
       propCrumple: new Float64Array(MOTOR_COUNT),
       armDelamination: new Float64Array(MOTOR_COUNT),
+      lensCrackSeverity: 0,
+      cameraDefocus: 0,
       grassSnagged: [false, false, false, false],
       batterySoC: 1.0,
       batteryVrc: 0,
@@ -371,6 +404,9 @@ export class QuadDynamics {
     this.s.propBladesMissing.fill(0);
     this.s.propCrumple.fill(0);
     this.s.armDelamination.fill(0);
+    this.s.lensCrackSeverity = 0;
+    this.s.cameraDefocus = 0;
+    this.impactDamageSequence = 0;
     this.propAzimuth.fill(0);
     this.s.grassSnagged = [false, false, false, false];
     this.grassClearTime.fill(0);

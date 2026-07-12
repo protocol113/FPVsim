@@ -114,6 +114,9 @@ pattern is reproducible for feel comparisons.
 | `propImbalanceForceScale` | 0.012 | – | Fraction of theoretical rotor mass-imbalance force transmitted through blade flex, bearings, and frame compliance into the rigid body. Higher makes damaged props visibly shake the camera/body; force follows actual rotor phase and RPM², so filters cannot remove the physical motion. |
 | `armDelaminationThreshold` | 4.0 | m/s equivalent | Arm impact severity where carbon laminate starts becoming locally compliant. Delamination is persistent until reset/repair. |
 | `armDelaminationGain` | 0.09 | damage/(m/s) | How quickly a hard arm impact accumulates delamination. A loose arm lowers its structural mode from about 380 toward 190 Hz and increases resonance when motor RPM crosses it. |
+| `lensCrackThreshold` | 3.5 | m/s equivalent | Forward/nose impact severity before the FPV lens can crack or shift focus. Side/rear impacts cannot damage the optics. |
+| `lensCrackChance` | 0.32 | – | Severity-scaled probability of a persistent lens crack on an eligible forward strike. The roll is deterministic for repeatable replays. |
+| `cameraDefocusChance` | 0.055 | – | Much rarer severity-scaled probability that an eligible strike shifts the threaded lens focus. Defocus blurs the world canvas while leaving the HUD sharp. |
 
 Camera shake is not an arbitrary screen effect. The rigid-body imbalance and
 correlated gyro-rate disturbance reach real Betaflight first; a separate small
