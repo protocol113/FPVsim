@@ -57,6 +57,7 @@ input.onReset = () => {
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   toast('reset');
 };
+input.onStatus = (text) => toast(text, 3500);
 input.onArmToggle = (armed) => {
   if (armed && Atomics.load(ctrl, CTRL_I32.CRASHED) === 1) {
     Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
@@ -84,7 +85,8 @@ function buildPanel(): void {
     <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
     <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
     <label>resolution <input id="p-res" type="range" min="30" max="100" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${Math.round(settings.resolutionScale * 100)}%</span></label>
-    <h3>gamepad (detected: <span id="p-gp">none</span>)</h3>
+    <h3>gamepad <button id="p-preset-radio">radio (AETR)</button> <button id="p-preset-xbox">xbox</button></h3>
+    <div id="p-gp-live">none detected — focus this tab and move a stick / press a button</div>
     <div id="p-map"></div>
     <h3>Betaflight CLI (paste diff, then Apply)</h3>
     <textarea id="p-cli" placeholder="set p_pitch = 55&#10;set roll_srate = 70&#10;save"></textarea>
@@ -110,34 +112,67 @@ function buildPanel(): void {
   bind('p-tilt', (v) => (settings.cameraTiltDeg = v), 'tilt', (v) => `${v}°`);
   bind('p-res', (v) => (settings.resolutionScale = v / 100), 'res', (v) => `${v}%`);
 
-  // gamepad mapping
-  const mapDiv = document.getElementById('p-map')!;
-  const chans: Array<keyof typeof input.mapping> = ['roll', 'pitch', 'throttle', 'yaw'];
-  mapDiv.innerHTML = chans
-    .map((c) => {
-      const m = input.mapping[c] as { axis: number; invert: boolean };
-      return `<label>${c}
-        axis <select data-ch="${c}" class="p-axis">${[0, 1, 2, 3, 4, 5]
-          .map((a) => `<option value="${a}" ${a === m.axis ? 'selected' : ''}>${a}</option>`)
-          .join('')}</select>
+  // gamepad mapping (rebuilt on preset change)
+  const AXES = [0, 1, 2, 3, 4, 5, 6, 7];
+  const buildMapping = (): void => {
+    const mapDiv = document.getElementById('p-map')!;
+    const chans = ['roll', 'pitch', 'throttle', 'yaw'] as const;
+    mapDiv.innerHTML =
+      chans
+        .map((c) => {
+          const m = input.mapping[c];
+          return `<label>${c}
+        axis <select data-ch="${c}" class="p-axis">${AXES.map(
+          (a) => `<option value="${a}" ${a === m.axis ? 'selected' : ''}>${a}</option>`,
+        ).join('')}</select>
         inv <input type="checkbox" class="p-inv" data-ch="${c}" ${m.invert ? 'checked' : ''}>
       </label>`;
-    })
-    .join('');
-  mapDiv.querySelectorAll('.p-axis').forEach((el) =>
-    el.addEventListener('change', () => {
-      const ch = (el as HTMLSelectElement).dataset.ch as 'roll';
-      input.mapping[ch].axis = Number((el as HTMLSelectElement).value);
+        })
+        .join('') +
+      `<label>arm switch axis (radio CH5+; -1 = off)
+        <select id="p-armaxis">${[-1, ...AXES].map(
+          (a) => `<option value="${a}" ${a === input.mapping.armAxis ? 'selected' : ''}>${a}</option>`,
+        ).join('')}</select>
+      </label>
+      <label>arm button (pads)
+        <select id="p-armbtn">${AXES.map(
+          (a) => `<option value="${a}" ${a === input.mapping.armButton ? 'selected' : ''}>${a}</option>`,
+        ).join('')}</select>
+      </label>`;
+    mapDiv.querySelectorAll('.p-axis').forEach((el) =>
+      el.addEventListener('change', () => {
+        const ch = (el as HTMLSelectElement).dataset.ch as 'roll';
+        input.mapping[ch].axis = Number((el as HTMLSelectElement).value);
+        input.saveMapping();
+      }),
+    );
+    mapDiv.querySelectorAll('.p-inv').forEach((el) =>
+      el.addEventListener('change', () => {
+        const ch = (el as HTMLInputElement).dataset.ch as 'roll';
+        input.mapping[ch].invert = (el as HTMLInputElement).checked;
+        input.saveMapping();
+      }),
+    );
+    document.getElementById('p-armaxis')!.addEventListener('change', (e) => {
+      input.mapping.armAxis = Number((e.target as HTMLSelectElement).value);
       input.saveMapping();
-    }),
-  );
-  mapDiv.querySelectorAll('.p-inv').forEach((el) =>
-    el.addEventListener('change', () => {
-      const ch = (el as HTMLInputElement).dataset.ch as 'roll';
-      input.mapping[ch].invert = (el as HTMLInputElement).checked;
+    });
+    document.getElementById('p-armbtn')!.addEventListener('change', (e) => {
+      input.mapping.armButton = Number((e.target as HTMLSelectElement).value);
       input.saveMapping();
-    }),
-  );
+    });
+  };
+  buildMapping();
+  document.getElementById('p-preset-radio')!.addEventListener('click', () => {
+    input.applyPreset('radio');
+    buildMapping();
+    toast('radio preset: AETR on axes 0-3, arm switch on axis 4 (CH5)');
+  });
+  document.getElementById('p-preset-xbox')!.addEventListener('click', () => {
+    input.applyPreset('xbox');
+    buildMapping();
+    toast('xbox preset applied');
+  });
 
   document.getElementById('p-bbl')!.addEventListener('click', () => {
     worker.postMessage({ type: 'download-blackbox' });
@@ -299,6 +334,15 @@ function frame(now = performance.now()): void {
     `${input.gamepadActive ? 'gamepad' : 'keyboard'}`;
 
   throttleFill.style.height = `${input.throttlePct}%`;
+
+  if (panelOpen) {
+    const live = document.getElementById('p-gp-live');
+    if (live) {
+      live.textContent = input.gamepadId
+        ? `${input.gamepadId}\naxes: ${input.gamepadAxes.map((a, i) => `${i}:${a.toFixed(2)}`).join('  ')}\nbuttons down: ${input.gamepadButtons.map((b, i) => (b ? i : null)).filter((x) => x !== null).join(',') || '-'}`
+        : 'none detected — focus this tab and move a stick / press a button';
+    }
+  }
 }
 
 function rafLoop(): void {
