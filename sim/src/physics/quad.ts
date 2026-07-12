@@ -418,6 +418,9 @@ export class QuadDynamics {
     // meaningfully bites (owner feel report — the old 1.5 cap saturated at
     // ~60% cruise throttle, so blipping did nothing extra)
     const dragScale = Math.min(meanOmega / hoverOmega, p.propDragScaleMax);
+    const poweredDiskScale = p.propDragScaleMax > 0
+      ? Math.min(dragScale / p.propDragScaleMax, 1)
+      : 0;
     vSet(
       this.tmp,
       -p.rotorDragCoeff[0] * this.vBody[0] * p.mass * dragScale,
@@ -432,7 +435,9 @@ export class QuadDynamics {
       this.tmp,
       -0.5 * p.airDensity * p.bodyDragCdA[0] * Math.abs(this.vBody[0]) * this.vBody[0],
       -0.5 * p.airDensity * p.bodyDragCdA[1] * Math.abs(this.vBody[1]) * this.vBody[1],
-      -0.5 * p.airDensity * p.bodyDragCdA[2] * Math.abs(this.vBody[2]) * this.vBody[2],
+      -0.5 * p.airDensity
+        * (p.bodyDragCdA[2] + p.poweredDiskDragCdA * poweredDiskScale)
+        * Math.abs(this.vBody[2]) * this.vBody[2],
     );
     qRotate(this.tmp2, s.quat, this.tmp);
     vAdd(this.fWorld, this.fWorld, this.tmp2);

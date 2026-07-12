@@ -58,8 +58,9 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 ### "Too floaty in dives / glides forever" — drag
 | Param | Default | Units | Effect |
 |---|---|---|---|
-| `rotorDragCoeff` | [0.3, 0.3, 0.08] | 1/s | Prop-induced linear drag [x fwd, y right, z]. THE translational-feel knob: higher xy = quad "bites" and stops sooner, lower = icy/slippery. Scales with prop speed (vanishes motors-off). |
+| `rotorDragCoeff` | [0.3, 0.3, 0.08] | 1/s | Prop-induced linear drag [x fwd, y right, z through rotor disk]. THE translational-feel knob: higher xy = quad "bites" and stops sooner, lower = icy/slippery. The z term controls powered, steep-pitch top speed without changing motors-off terminal dive. Scales with prop speed (vanishes motors-off). |
 | `bodyDragCdA` | [0.015, 0.015, 0.0061] | m² | Quadratic frame drag per body axis. z entry sets motors-off terminal speed (~160 km/h). x/y matter at speed: higher = lower top speed, harder wind-braking. |
+| `poweredDiskDragCdA` | 0 | m² | Additional quadratic drag through a spinning rotor disk. Higher lowers steep-pitch full-throttle speed; it scales with prop RPM and vanishes motors-off, preserving free-fall terminal speed. Profile-calibrated to same-world speed references. |
 
 ### "Battery feels wrong" — sag & endurance
 | Param | Default | Units | Effect |

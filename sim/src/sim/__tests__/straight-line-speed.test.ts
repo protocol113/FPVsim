@@ -21,6 +21,12 @@ interface SpeedResult {
   pitchDeg: number;
 }
 
+const VELOCIDRONE_REFERENCE_KMH: Readonly<Record<AircraftProfile['id'], number>> = {
+  'justin-5': 87 * 1.609344,
+  'multigp-pro-7': 71 * 1.609344,
+  'aer-elite-11': 79 * 1.609344,
+};
+
 async function configure(profile: AircraftProfile): Promise<SimLoop> {
   const bf = await Betaflight.create(createBetaflightModule, { onPrint: () => {}, onPrintErr: () => {} });
   bf.state.fill(0);
@@ -112,8 +118,9 @@ describe('full-throttle level straight-line speed characterization', () => {
     // eslint-disable-next-line no-console
     console.table(results);
     for (const result of results) {
-      expect(result.maxKmh).toBeGreaterThan(30);
-      expect(result.maxKmh).toBeLessThan(300);
+      const reference = VELOCIDRONE_REFERENCE_KMH[result.id as AircraftProfile['id']];
+      expect(result.maxKmh).toBeGreaterThan(reference * 0.95);
+      expect(result.maxKmh).toBeLessThan(reference * 1.05);
       expect(result.finalKmh).toBeGreaterThan(20);
       expect(Number.isFinite(result.finalAccelMs2)).toBe(true);
     }

@@ -53,6 +53,9 @@ export interface PhysicsParams {
    *  a 100% throttle blip bite as an air-brake mid-cruise. */
   propDragScaleMax: number;
   bodyDragCdA: [number, number, number]; // m² per body axis (quadratic)
+  /** Additional quadratic drag through the powered rotor disk, m². Scales
+   * with prop speed and vanishes motors-off, unlike permanent body CdA. */
+  poweredDiskDragCdA: number;
 
   // aero moments (lumped)
   aeroMomentCoeff: [number, number, number]; // A·Rᵀv coefficients (N·m per m/s), forward-flight pitch-up lives here
@@ -126,6 +129,7 @@ export const defaultParams: PhysicsParams = {
   // starting value caps terminal at ~60 km/h, inconsistent with its own
   // 150-180 km/h band — spec instructs "tune so terminal lands there".
   bodyDragCdA: [0.015, 0.015, 0.0061],
+  poweredDiskDragCdA: 0,
 
   // small nose-up trim with forward speed (classic forward-flight pitch-up);
   // 0.002 N·m/(m/s) ≈ 13%% of hover control authority at 30 m/s
