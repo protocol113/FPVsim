@@ -34,6 +34,10 @@ const simWorker = new Worker(new URL('./workers/sim.worker.ts', import.meta.url)
 simWorker.onmessage = (e) => {
   if (e.data?.type === 'ready') {
     hud.textContent += ` | sim worker: ready (RUN=${Atomics.load(ctrl, CTRL_I32.RUN)})`;
+  } else if (e.data?.type === 'sitl-ready') {
+    hud.textContent += ` | SITL: booted, ${e.data.virtualSecPerWallSec.toFixed(0)}x real-time @8kHz`;
+  } else if (e.data?.type === 'sitl-error') {
+    hud.textContent += ` | SITL ERROR: ${e.data.error}`;
   }
 };
 simWorker.postMessage({ type: 'init', sab });
