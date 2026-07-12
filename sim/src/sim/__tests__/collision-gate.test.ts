@@ -87,8 +87,10 @@ describe('collision gate: course objects are solid', () => {
   it('static geometry sanity: aperture free, frame solid, poles vertical', () => {
     // aperture center of gate(0,-30): free air
     expect(cw.query([30, 0, -2.2], QUAT_LEVEL)).toBe(0);
-    // top frame member: solid, contact normal ≈ horizontal (gate plane ⊥ n)
-    const nHits = cw.query([30, 0.1, -3.105], QUAT_LEVEL);
+    // Approach the top member from the near face: solid, with its face normal
+    // horizontal (gate plane ⊥ n). At the member's exact center Rapier may
+    // legitimately choose the equally shallow vertical separation axis.
+    const nHits = cw.query([29.9, 0.1, -3.105], QUAT_LEVEL);
     expect(nHits).toBeGreaterThan(0);
     expect(Math.abs(cw.contacts[0].normal[2])).toBeLessThan(0.5);
     // flag(-20,-35) pole (cylinder axis must map to NED vertical):
