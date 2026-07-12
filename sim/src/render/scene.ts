@@ -32,6 +32,8 @@ export class SimRenderer {
   private tiltQuat = new THREE.Quaternion();
   private nedMatrix = new THREE.Matrix4();
   private threeMatrix = new THREE.Matrix4();
+  /** Solid local grass blades fill the near field when the camera is at launch height. */
+  private nearGrass: THREE.Mesh;
   // T: columns are the three.js images of the NED basis vectors
   private T = new THREE.Matrix4().set(0, 1, 0, 0, 0, 0, -1, 0, -1, 0, 0, 0, 0, 0, 0, 1);
   private Tinv = this.T.clone().transpose();
@@ -57,6 +59,8 @@ export class SimRenderer {
     this.camera = new THREE.PerspectiveCamera(settings.fovDeg, innerWidth / innerHeight, 0.05, 1000);
 
     this.buildMap();
+    this.nearGrass = this.buildNearGrass();
+    this.scene.add(this.nearGrass);
 
     addEventListener('resize', () => {
       this.camera.aspect = innerWidth / innerHeight;
@@ -83,6 +87,57 @@ export class SimRenderer {
     scene.add(...assets.objects);
   }
 
+  /**
+   * A flat plane has no visible area when the highly-uptilted camera's bottom
+   * ray is above the horizon. Real 8–16 cm grass rises around a camera only
+   * 5 cm off the ground, so build a deterministic collar of solid crossed
+   * blades. One small draw call, no transparency/overdraw, hidden airborne.
+   */
+  private buildNearGrass(): THREE.Mesh {
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const color = new THREE.Color();
+    const bladeCount = 220;
+    const pushTri = (
+      ax: number, ay: number, az: number,
+      bx: number, by: number, bz: number,
+      cx: number, cy: number, cz: number,
+      shade: number,
+    ): void => {
+      positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+      color.setHSL(0.27, 0.38, shade);
+      for (let i = 0; i < 3; i++) colors.push(color.r, color.g, color.b);
+    };
+    for (let i = 0; i < bladeCount; i++) {
+      // Low-discrepancy polar placement avoids clumps without Math.random.
+      const u = (i + 0.5) / bladeCount;
+      const angle = i * 2.399963229728653;
+      const radius = 0.07 + Math.sqrt(u) * 1.15;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const h = 0.075 + 0.095 * (0.5 + 0.5 * Math.sin(i * 12.9898));
+      const w = 0.012 + 0.014 * (0.5 + 0.5 * Math.sin(i * 7.13));
+      const shade = 0.24 + 0.09 * (0.5 + 0.5 * Math.sin(i * 5.37));
+      const dx = Math.cos(angle + 0.7) * w;
+      const dz = Math.sin(angle + 0.7) * w;
+      // Two crossed solid triangles per tuft read as grass from any heading.
+      pushTri(x - dx, 0, z - dz, x + dx, 0, z + dz, x, h, z, shade);
+      pushTri(x - dz, 0, z + dx, x + dz, 0, z - dx, x, h * 0.92, z, shade * 0.92);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    const material = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 1;
+    return mesh;
+  }
+
   /** Update FPV camera from a NED pose (pos NED metres, quat body→NED wxyz). */
   setPoseNED(pos: ArrayLike<number>, quat: ArrayLike<number>): void {
     this.quadPos.set(pos[1], -pos[2], -pos[0]);
@@ -101,6 +156,8 @@ export class SimRenderer {
 
     this.camera.position.copy(this.quadPos);
     this.camera.quaternion.copy(this.quadQuat).multiply(this.tiltQuat);
+    this.nearGrass.position.set(this.quadPos.x, 0, this.quadPos.z);
+    this.nearGrass.visible = this.quadPos.y < 0.32;
   }
 
   render(): void {
