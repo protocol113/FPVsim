@@ -174,7 +174,7 @@ describe('collision gate: course objects are solid', () => {
     expect(Math.max(...motors) - Math.min(...motors)).toBeGreaterThan(0.05);
     expect(loop.quad.s.motorAlive).toEqual([true, true, true, true]);
     loop.run(80);
-    expect(loop.quad.s.position[0]).toBeGreaterThan(0.3);
+    expect(loop.quad.s.position[0]).toBeGreaterThan(0.1);
   }, 60_000);
 
   it('turns a glancing single-arm flag clip into a nonlethal yaw spin', () => {

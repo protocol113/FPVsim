@@ -162,10 +162,10 @@ export const defaultParams: PhysicsParams = {
   airDensity: 1.225,
 
   restitution: 0.3,
-  friction: 0.18,
+  friction: 0.6,
   propStrikeImpulse: 0.5,
   groundArmCatchScale: 1.0,
-  groundArmCatchGrip: 0.35,
+  groundArmCatchGrip: 0.6,
   groundSlideDecel: 3.0,
   groundCatchSpacing: 0.45,
   groundCatchCooldown: 0.12,

@@ -167,7 +167,7 @@ describe('aircraft profiles', () => {
     expect(quad.s.motorAlive).toEqual([true, true, true, true]);
     expect(Math.min(...quad.s.motorOmega)).toBeLessThan(Math.max(...quad.s.motorOmega) * 0.8);
     expect(Math.abs(quad.s.omega[1])).toBeGreaterThan(10);
-    expect(quad.s.velocity[0]).toBeGreaterThan(8);
+    expect(quad.s.velocity[0]).toBeGreaterThan(4);
   });
 
   it('slows a grounded skate continuously and forces a geometry-derived roughness catch', () => {
@@ -185,8 +185,8 @@ describe('aircraft profiles', () => {
       quad.step([0, 0, 0, 0], 1 / p.physicsRateHz);
       maxRoughnessTumble = Math.max(maxRoughnessTumble, Math.abs(quad.s.omega[1]));
     }
-    expect(quad.s.velocity[0]).toBeGreaterThan(7);
-    expect(quad.s.velocity[0]).toBeLessThan(8.2);
+    expect(quad.s.velocity[0]).toBeGreaterThan(3);
+    expect(quad.s.velocity[0]).toBeLessThan(4);
     expect(maxRoughnessTumble).toBeGreaterThan(10);
   });
 

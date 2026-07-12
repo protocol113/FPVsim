@@ -82,10 +82,10 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 |---|---|---|---|
 | `groundEffectMaxRatio` | 1.25 | – | Thrust bonus ceiling near ground. Higher = more cushion/wobble on low hovers. `groundEffectEnabled` to kill it. |
 | `restitution` | 0.3 | – | Crash bounciness. |
-| `friction` | 0.18 | – | Fraction of tangential speed removed once per distinct impact/contact episode—not per 8 kHz penetration tick. Sets the initial touchdown bite; continuous skating is handled separately. |
+| `friction` | 0.6 | – | Fraction of tangential speed removed once per distinct impact/contact episode—not per 8 kHz penetration tick. Strong grab is intentional; the same contact impulse now also produces angular momentum and local prop RPM loss. |
 | `propStrikeImpulse` | 0.5 | N·s | Impact impulse that counts as a crash (kills motors until R). Higher = more forgiving landings. |
 | `groundArmCatchScale` | 1.0 | – | How strongly a fast shallow ground hit couples the leading arm's impulse into a tumble. Higher = more nose-over rotation and a harder Betaflight recovery; zero returns to center-of-mass sliding. Normal-impact crash threshold remains separate. |
-| `groundArmCatchGrip` | 0.35 | – | Localized tangential snag at the leading arm/prop, independent of low bulk surface friction. Higher creates more tumble and temporary prop RPM loss without making the whole quad stop sliding forward. |
+| `groundArmCatchGrip` | 0.6 | – | Localized tangential snag at the leading arm/prop. It matches the strong bulk impact grab so one momentum change drives translation loss, tumble angular momentum, and temporary prop RPM loss together. |
 | `groundSlideDecel` | 3.0 | m/s² | Continuous Coulomb-style deceleration while grounded. Higher stops skating sooner without frame-rate/physics-rate compounding. |
 | `groundCatchSpacing` | 0.45 | m | Grounded travel before deterministic roughness snags the leading arm/prop again. Lower = more frequent end-over-end/cartwheel events. |
 | `groundCatchCooldown` | 0.12 | s | Minimum time between roughness snags. Prevents an 8 kHz contact manifold from replaying the tumble impulse continuously. |
