@@ -500,17 +500,13 @@ export function buildCourseAssets(maxAnisotropy: number): CourseAssets {
 
       case 'pylon': {
         const c = item.colliders[0] as CylinderSpec;
-        const domeH = 0.3;
-        // slight taper + domed cap for the inflatable look; stays within a few
-        // cm of the collider cylinder (r=0.6) everywhere
-        const body = mapUVs(new THREE.CylinderGeometry(0.56, 0.62, c.height - domeH, 20, 1, true), CELLS.pylon);
-        body.translate(0, (c.height - domeH) / 2, 0);
+        // Keep the rendered silhouette identical to the Rapier cylinder. The
+        // atlas supplies the inflatable look without hiding or overhanging
+        // any solid geometry.
+        const body = mapUVs(new THREE.CylinderGeometry(c.radius, c.radius, c.height, 20), CELLS.pylon);
+        body.translate(c.center[0], c.center[1], c.center[2]);
         body.applyMatrix4(m);
-        const dome = mapUVs(new THREE.SphereGeometry(0.56, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), CELLS.orange);
-        dome.scale(1, domeH / 0.56, 1);
-        dome.translate(0, c.height - domeH, 0);
-        dome.applyMatrix4(m);
-        staticGeos.push(body, dome);
+        staticGeos.push(body);
         break;
       }
 

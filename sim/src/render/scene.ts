@@ -8,6 +8,7 @@
  * matrix round-trip below.)
  */
 import * as THREE from 'three';
+import { buildCourseAssets } from '../map/assets';
 
 export interface RenderSettings {
   fovDeg: number; // vertical FOV
@@ -78,80 +79,8 @@ export class SimRenderer {
   private buildMap(): void {
     const scene = this.scene;
     scene.add(new THREE.HemisphereLight(0xd8ecff, 0x3e4d33, 1.25));
-
-    // ground
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(1200, 1200, 1, 1),
-      new THREE.MeshLambertMaterial({ color: 0x51733f }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    scene.add(ground);
-    const grid = new THREE.GridHelper(1200, 120, 0x415e32, 0x415e32);
-    (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.LineBasicMaterial).opacity = 0.35;
-    scene.add(grid);
-
-    // merged static props: gate ring course + pylons + boxes
-    const gateMat = new THREE.MeshLambertMaterial({ color: 0xff5a1f });
-    const pylonMat = new THREE.MeshLambertMaterial({ color: 0x2277dd });
-    const boxMat = new THREE.MeshLambertMaterial({ color: 0x8a8f96 });
-
-    const gateGeo = new THREE.TorusGeometry(2.4, 0.14, 10, 28);
-    const course: Array<[number, number, number, number]> = [
-      // x(three) z(three) height yawDeg  (a lazy figure-8-ish loop)
-      [0, -25, 3, 0],
-      [18, -55, 4, -30],
-      [40, -80, 6, -60],
-      [65, -60, 5, -110],
-      [70, -25, 3, -160],
-      [45, 0, 5, 160],
-      [20, 20, 7, 120],
-      [-10, 30, 4, 75],
-      [-35, 10, 3, 30],
-      [-30, -15, 5, 10],
-    ];
-    for (const [x, z, h, yawDeg] of course) {
-      const gate = new THREE.Mesh(gateGeo, gateMat);
-      gate.position.set(x, h, z);
-      gate.rotation.y = (yawDeg * Math.PI) / 180;
-      scene.add(gate);
-      // legs
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, h, 6), gateMat);
-      leg.position.set(x, h / 2, z);
-      scene.add(leg);
-    }
-
-    // pylons + boxes scattered for depth/speed perception
-    const rng = (seed: number) => () => {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      return seed / 0x7fffffff;
-    };
-    const rand = rng(42);
-    for (let i = 0; i < 40; i++) {
-      const x = (rand() - 0.5) * 500;
-      const z = (rand() - 0.5) * 500;
-      if (Math.abs(x) < 90 && Math.abs(z) < 90) continue;
-      if (rand() > 0.5) {
-        const hgt = 4 + rand() * 14;
-        const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.7, hgt, 8), pylonMat);
-        pylon.position.set(x, hgt / 2, z);
-        this.scene.add(pylon);
-      } else {
-        const sz = 2 + rand() * 6;
-        const box = new THREE.Mesh(new THREE.BoxGeometry(sz, sz, sz), boxMat);
-        box.position.set(x, sz / 2, z);
-        this.scene.add(box);
-      }
-    }
-
-    // launch pad
-    const pad = new THREE.Mesh(
-      new THREE.CircleGeometry(1.5, 24),
-      new THREE.MeshLambertMaterial({ color: 0x333a41 }),
-    );
-    pad.rotation.x = -Math.PI / 2;
-    pad.position.y = 0.01;
-    scene.add(pad);
+    const assets = buildCourseAssets(this.renderer.capabilities.getMaxAnisotropy());
+    scene.add(...assets.objects);
   }
 
   /** Update FPV camera from a NED pose (pos NED metres, quat body→NED wxyz). */
