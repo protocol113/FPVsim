@@ -24,7 +24,7 @@ interface SpeedResult {
 const VELOCIDRONE_REFERENCE_KMH: Readonly<Record<AircraftProfile['id'], number>> = {
   'justin-5': 87 * 1.609344,
   'multigp-pro-7': 71 * 1.609344,
-  'aer-elite-11': 79 * 1.609344,
+  'aer-elite-11': 76 * 1.609344,
 };
 
 async function configure(profile: AircraftProfile): Promise<SimLoop> {

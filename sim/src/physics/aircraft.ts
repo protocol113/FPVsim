@@ -260,7 +260,7 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       batteryC1: 2.0,
       rotorDragCoeff: [0.42, 0.42, 0.07],
       propDragScaleMax: 2.0,
-      poweredDiskDragCdA: 0.070,
+      poweredDiskDragCdA: 0.093,
       bodyDragCdA: [0.06, 0.06, 0.022],
       aeroMomentCoeff: [0, 0.018, 0],
       // The official AER tune already carries strong D control. Keep only a
