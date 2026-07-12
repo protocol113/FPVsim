@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
+  AER_OFFICIAL_FC_TUNE,
+  FC_TUNE_SETTING_NAMES,
   resolveAircraftParams,
 } from '../aircraft';
 import { QuadDynamics } from '../quad';
@@ -50,5 +52,16 @@ describe('aircraft profiles', () => {
       expect(maxRpm).toBeLessThanOrEqual(p.motorRpmLimit + 1e-6);
       expect(maxRpm).toBeGreaterThan(p.motorRpmLimit * 0.95);
     }
+  });
+
+  it('ships a complete AER tune seed without overriding pilot rates', () => {
+    expect(Object.keys(AER_OFFICIAL_FC_TUNE).sort()).toEqual([...FC_TUNE_SETTING_NAMES].sort());
+    expect(
+      Object.keys(AER_OFFICIAL_FC_TUNE).some(
+        (k) => k === 'rates_type' || k.endsWith('_rc_rate') || k.endsWith('_srate') || k.endsWith('_expo'),
+      ),
+    ).toBe(false);
+    expect(AIRCRAFT_PROFILES['aer-elite-11'].fcTuneSeed).toBe(AER_OFFICIAL_FC_TUNE);
+    expect(AIRCRAFT_PROFILES['multigp-pro-7'].fcTuneSeed).toBeNull();
   });
 });

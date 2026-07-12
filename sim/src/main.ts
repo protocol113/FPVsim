@@ -366,10 +366,12 @@ worker.onmessage = (e) => {
   } else if (msg?.type === 'aircraft-profile-applied') {
     toast(
       msg.rebooting
-        ? `${msg.label} loaded — FC rebooting, arm available in ~6s`
+        ? `${msg.label} loaded — ${msg.tuneSource} FC tune, rebooting (~6s)`
         : `${msg.label} loaded`,
       5000,
     );
+  } else if (msg?.type === 'aircraft-profile-error') {
+    toast(`aircraft tune failed: ${msg.error}`, 7000);
   } else if (msg?.type === 'cli-output') {
     const out = document.getElementById('cli-out');
     if (out) out.textContent = msg.output.slice(-4000);

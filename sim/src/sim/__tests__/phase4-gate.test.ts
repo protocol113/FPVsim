@@ -197,15 +197,21 @@ describe('Phase 4 gate: filters do real work', () => {
   }, 120_000);
 
   it('disabling the RPM filter in the CLI visibly changes the post-filter spectrum', async () => {
-    const l2 = await makeLoop(['set rpm_filter_harmonics = 0']);
-    armAndHover(l2);
-    const s2 = collectSpectra(l2);
-    const post2AtF0 = peakNear(s2.post, s2.f0);
+    // Isolate RPM filtering: the real dynamic notch now also catches f0, so
+    // leave it disabled on both sides of this comparison.
+    const rpmOn = await makeLoop(['set dyn_notch_count = 0']);
+    armAndHover(rpmOn);
+    const onSpectrum = collectSpectra(rpmOn);
+    const rpmOnAtF0 = peakNear(onSpectrum.post, onSpectrum.f0);
+    const rpmOff = await makeLoop(['set dyn_notch_count = 0', 'set rpm_filter_harmonics = 0']);
+    armAndHover(rpmOff);
+    const offSpectrum = collectSpectra(rpmOff);
+    const rpmOffAtF0 = peakNear(offSpectrum.post, offSpectrum.f0);
     // eslint-disable-next-line no-console
     console.log(
-      `RPM filter ON: post@f0 ${postAtF0.toFixed(5)} | OFF: post@f0 ${post2AtF0.toFixed(5)}`,
+      `RPM filter ON: post@f0 ${rpmOnAtF0.toFixed(5)} | OFF: post@f0 ${rpmOffAtF0.toFixed(5)}`,
     );
     // without the RPM notches the fundamental leaks through measurably more
-    expect(post2AtF0).toBeGreaterThan(postAtF0 * 2);
+    expect(rpmOffAtF0).toBeGreaterThan(rpmOnAtF0 * 2);
   }, 120_000);
 });

@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { Betaflight, StateIndex } from '../betaflight';
+import { AER_OFFICIAL_FC_TUNE, FC_TUNE_SETTING_NAMES } from '../../physics/aircraft';
 
 // dist artifact of the sibling GPLv3 repo
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -153,6 +154,18 @@ describe('Phase 1 gate: SITL-in-WASM lockstep bridge', () => {
     expect(out).toContain('rpm_limit =');
     expect(out).toContain('rpm_limit_value =');
     expect(out).toContain('motor_kv =');
+    bf.cliCommand('exit', 400);
+  });
+
+  it('accepts every translated AER official filter/tune setting', () => {
+    bf.cliEnter();
+    let output = '';
+    for (const name of FC_TUNE_SETTING_NAMES) output += bf.cliCommand(`get ${name}`, 30);
+    expect(output).not.toContain('INVALID NAME');
+    for (const [name, value] of Object.entries(AER_OFFICIAL_FC_TUNE)) {
+      output += bf.cliCommand(`set ${name} = ${value}`, 30);
+    }
+    expect(output).not.toContain('###ERROR');
     bf.cliCommand('exit', 400);
   });
 });

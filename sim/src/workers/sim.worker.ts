@@ -14,6 +14,7 @@ import { PhysicsParams } from '../physics/params';
 import {
   AIRCRAFT_PROFILES,
   AircraftProfileId,
+  FC_TUNE_SETTING_NAMES,
   isAircraftProfileId,
   resolveAircraftParams,
 } from '../physics/aircraft';
@@ -33,6 +34,7 @@ let params: PhysicsParams = resolveAircraftParams(activeProfileId);
 let pendingParams: PhysicsParams | null = null;
 let pendingAircraftReset = false;
 let crashEnabled = true;
+type FcTuneSnapshot = Record<string, string | number>;
 
 const rcScratch = new Float32Array(RC_CHANNELS);
 
@@ -58,6 +60,26 @@ async function idbGet(key: string): Promise<Uint8Array | undefined> {
 }
 
 async function idbSet(key: string, value: Uint8Array): Promise<void> {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(EEPROM_STORE, 'readwrite');
+    tx.objectStore(EEPROM_STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function idbGetValue<T>(key: string): Promise<T | undefined> {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(EEPROM_STORE, 'readonly');
+    const req = tx.objectStore(EEPROM_STORE).get(key);
+    req.onsuccess = () => resolve(req.result as T | undefined);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbSetValue(key: string, value: unknown): Promise<void> {
   const db = await idbOpen();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(EEPROM_STORE, 'readwrite');
@@ -151,16 +173,37 @@ function runCliText(text: string): string {
   return out;
 }
 
-function applyAircraftFcConfig(id: AircraftProfileId): void {
+const tuneKey = (id: AircraftProfileId): string => `fc-tune-v1:${id}`;
+
+function captureFcTune(): FcTuneSnapshot {
+  if (!loop) return {};
+  const bf = loop.bf;
+  let output = bf.cliEnter();
+  for (const name of FC_TUNE_SETTING_NAMES) output += bf.cliCommand(`get ${name}`, 30);
+  output += bf.cliCommand('exit', 400);
+  const snapshot: FcTuneSnapshot = {};
+  for (const name of FC_TUNE_SETTING_NAMES) {
+    const match = output.match(new RegExp(`(?:^|\\n)${name} = ([^\\r\\n]+)`));
+    if (match) snapshot[name] = match[1].trim();
+  }
+  if (Object.keys(snapshot).length !== FC_TUNE_SETTING_NAMES.length) {
+    throw new Error(`FC tune capture incomplete (${Object.keys(snapshot).length}/${FC_TUNE_SETTING_NAMES.length})`);
+  }
+  return snapshot;
+}
+
+function applyAircraftFcConfig(id: AircraftProfileId, tune: FcTuneSnapshot): void {
   const fc = AIRCRAFT_PROFILES[id].fc;
-  runCliText(
+  const output = runCliText(
     [
+      ...FC_TUNE_SETTING_NAMES.map((name) => `set ${name} = ${tune[name]}`),
       `set motor_kv = ${fc.motorKv}`,
       `set rpm_limit = ${fc.rpmLimit > 0 ? 'ON' : 'OFF'}`,
       ...(fc.rpmLimit > 0 ? [`set rpm_limit_value = ${fc.rpmLimit}`] : []),
       'save',
     ].join('\n'),
   );
+  if (output.includes('###ERROR')) throw new Error(`FC rejected ${AIRCRAFT_PROFILES[id].label} tune`);
 }
 
 // ---------------- real-time loop ----------------
@@ -380,15 +423,37 @@ self.onmessage = async (e: MessageEvent) => {
     pendingParams = resolveAircraftParams(activeProfileId, tuningOverrides);
     post({ type: 'params-applied', changed: msg.changed ?? [] });
   } else if (msg?.type === 'aircraft-profile' && isAircraftProfileId(msg.id)) {
-    activeProfileId = msg.id;
+    const nextProfileId: AircraftProfileId = msg.id;
+    const previousProfileId = activeProfileId;
+    let tuneSource = 'retained';
+    try {
+      if (msg.applyFc === true && loop && previousProfileId !== nextProfileId) {
+        const previousTune = captureFcTune();
+        await idbSetValue(tuneKey(previousProfileId), previousTune);
+        let nextTune = await idbGetValue<FcTuneSnapshot>(tuneKey(nextProfileId));
+        if (!nextTune) {
+          const officialSeed = AIRCRAFT_PROFILES[nextProfileId].fcTuneSeed;
+          nextTune = officialSeed ? { ...officialSeed } : { ...previousTune };
+          tuneSource = officialSeed ? 'official' : 'inherited';
+          await idbSetValue(tuneKey(nextProfileId), nextTune);
+        } else {
+          tuneSource = 'saved';
+        }
+        applyAircraftFcConfig(nextProfileId, nextTune!);
+      }
+    } catch (err) {
+      post({ type: 'aircraft-profile-error', error: String(err) });
+      return;
+    }
+    activeProfileId = nextProfileId;
     pendingParams = resolveAircraftParams(activeProfileId, tuningOverrides);
     pendingAircraftReset = true;
-    if (msg.applyFc === true) applyAircraftFcConfig(activeProfileId);
     post({
       type: 'aircraft-profile-applied',
       id: activeProfileId,
       label: AIRCRAFT_PROFILES[activeProfileId].label,
       rebooting: msg.applyFc === true,
+      tuneSource,
     });
   } else if (msg?.type === 'crash-mode' && typeof msg.enabled === 'boolean') {
     crashEnabled = msg.enabled;

@@ -26,6 +26,13 @@ The same real Betaflight firmware remains in the loop. Aircraft-specific FC
 configuration, including RPM limits, must be applied as a documented profile
 diff without changing the EEPROM seed key.
 
+Tune/filter settings are stored independently per aircraft in IndexedDB and
+captured before every switch. Rates remain global and are never overwritten by
+an aircraft preset. AER seeds from the official IO26 reference tune on first
+selection. MultiGP ProSpec publishes an RPM-limiter requirement but no mandatory
+PID/filter tune, so its first selection inherits the pilot's current tune and
+then evolves as an independent saved profile.
+
 Keep `tuning/params.json` as a final partial override over the selected model.
 That preserves the existing live pilot-tuning workflow while making the base
 aircraft explicit and repeatable. Telemetry must record the profile ID as well
@@ -104,6 +111,14 @@ and more energy carried through the course—not a uniformly slowed 5-inch.
 
 The primary simulation profile should use the current 700 KV stock build. The
 legacy 900 KV equivalence is a verification case, not another menu item.
+
+The official AER Google Drive diff supplied in the IO26 handbook is based on
+Betaflight 4.5.3 KAACK. Only its master filter and PID-profile tune fields are
+ported, exactly as the handbook instructs; rates, resources, board alignment,
+VTX, OSD, names, and hardware settings are excluded. The 4.5 `d_min` values are
+equal to the configured D gains (dynamic D disabled), translated on 2025.12 to
+equal `d_max` values. `simplified_dmax_gain` is translated to the current
+`simplified_d_max_gain` spelling.
 
 ### Engineering baseline to establish
 
