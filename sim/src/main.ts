@@ -7,6 +7,7 @@ import { SeqlockWriter, SeqlockReader } from './sab/seqlock';
 import { InputManager } from './input/input';
 import { startCalibration } from './input/wizard';
 import { SimRenderer, defaultRenderSettings } from './render/scene';
+import { LENS_PROFILES, type LensProfileId } from './render/lensProfiles';
 import {
   AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
@@ -138,6 +139,10 @@ function buildPanel(): void {
     <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
     <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
     <label>resolution <input id="p-res" type="range" min="30" max="100" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${Math.round(settings.resolutionScale * 100)}%</span></label>
+    <label>lens <select id="p-lens">${Object.values(LENS_PROFILES).map(
+      (p) => `<option value="${p.id}" ${p.id === settings.lensProfile ? 'selected' : ''}>${p.label}</option>`,
+    ).join('')}</select></label>
+    <label>lens effect <input id="p-fisheye" type="range" min="0" max="100" value="${Math.round(settings.fisheyeStrength * 100)}"><span id="p-fisheye-v">${Math.round(settings.fisheyeStrength * 100)}%</span></label>
     <h3>aircraft</h3>
     <label>model <select id="p-aircraft">${AIRCRAFT_PROFILE_LIST.map(
       (p) => `<option value="${p.id}" ${p.id === activeAircraftId ? 'selected' : ''}>${p.label}</option>`,
@@ -206,6 +211,12 @@ function buildPanel(): void {
   bind('p-fov', (v) => (settings.fovDeg = v), 'fov', (v) => `${v}`);
   bind('p-tilt', (v) => (settings.cameraTiltDeg = v), 'tilt', (v) => `${v}°`);
   bind('p-res', (v) => (settings.resolutionScale = v / 100), 'res', (v) => `${v}%`);
+  bind('p-fisheye', (v) => (settings.fisheyeStrength = v / 100), 'fisheye', (v) => `${v}%`);
+  (document.getElementById('p-lens') as HTMLSelectElement).addEventListener('change', (e) => {
+    settings.lensProfile = (e.currentTarget as HTMLSelectElement).value as LensProfileId;
+    renderer.applySettings();
+    saveRenderSettings();
+  });
 
   const crashEnabled = document.getElementById('p-crash-enabled') as HTMLInputElement;
   crashEnabled.addEventListener('change', () => {

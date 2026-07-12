@@ -10,17 +10,22 @@
 import * as THREE from 'three';
 import { buildCourseAssets } from '../map/assets';
 import { tallGrassGlsl } from '../map/grass';
+import { LENS_PROFILES, type LensProfileId } from './lensProfiles';
 
 export interface RenderSettings {
   fovDeg: number; // vertical FOV
   cameraTiltDeg: number; // uptilt
   resolutionScale: number;
+  fisheyeStrength: number;
+  lensProfile: LensProfileId;
 }
 
 export const defaultRenderSettings: RenderSettings = {
   fovDeg: 100,
   cameraTiltDeg: 25,
   resolutionScale: 0.8,
+  fisheyeStrength: 1,
+  lensProfile: 'foxeer-cl1213-8mp',
 };
 
 export class SimRenderer {
@@ -35,6 +40,10 @@ export class SimRenderer {
   private cameraPos = new THREE.Vector3();
   private tiltQuat = new THREE.Quaternion();
   private lensOverlay: HTMLDivElement;
+  private postTarget!: THREE.WebGLRenderTarget;
+  private postMaterial!: THREE.ShaderMaterial;
+  private postScene = new THREE.Scene();
+  private postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private nedMatrix = new THREE.Matrix4();
   private threeMatrix = new THREE.Matrix4();
   /** Solid world-anchored wrapping grass fills the near field at launch height. */
@@ -61,7 +70,6 @@ export class SimRenderer {
     this.lensOverlay = document.createElement('div');
     this.lensOverlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;opacity:0;';
     this.lensOverlay.innerHTML = `
-      <div style="position:absolute;inset:0;clip-path:polygon(58% 25%,76% 16%,91% 49%,82% 79%,57% 72%,46% 51%);backdrop-filter:blur(.65px) saturate(1.28) contrast(1.1);transform:translate(1px,.5px);background:linear-gradient(125deg,rgba(120,220,255,.075),rgba(255,255,255,.012) 48%,rgba(255,90,190,.055));"></div>
       <svg viewBox="0 0 1000 600" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true" style="position:absolute;inset:0;filter:drop-shadow(0 0 1px rgba(255,255,255,.5))">
       <defs><linearGradient id="glassGlint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="rgba(255,255,255,.18)"/><stop offset=".48" stop-color="rgba(120,220,255,.025)"/><stop offset="1" stop-color="rgba(255,110,205,.08)"/></linearGradient></defs>
       <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62" fill="none" stroke="rgba(65,220,255,.42)" stroke-width="3.2" transform="translate(-2 0)"/>
@@ -76,6 +84,7 @@ export class SimRenderer {
         <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62"/>
       </g></svg>`;
     container.appendChild(this.lensOverlay);
+    this.buildLensPass();
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87b5d8);
@@ -97,12 +106,87 @@ export class SimRenderer {
 
   applyResolutionScale(): void {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * this.settings.resolutionScale);
+    if (this.postTarget) this.resizePostTarget();
   }
 
   applySettings(): void {
     this.camera.fov = this.settings.fovDeg;
     this.camera.updateProjectionMatrix();
     this.applyResolutionScale();
+    if (this.postMaterial) this.applyLensProfile();
+  }
+
+  private buildLensPass(): void {
+    this.postTarget = new THREE.WebGLRenderTarget(1, 1, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    this.postMaterial = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        tScene: { value: this.postTarget.texture },
+        uIntrinsics: { value: new THREE.Vector4() },
+        uDistortion: { value: new THREE.Vector4() },
+        uStretch: { value: 1 },
+        uStrength: { value: 1 },
+        uTanHalfFov: { value: 1 },
+        uAspect: { value: innerWidth / innerHeight },
+        uTexel: { value: new THREE.Vector2(1, 1) },
+        uCrack: { value: 0 },
+        uDefocus: { value: 0 },
+      },
+      vertexShader: `varying vec2 vUv;
+        void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}`,
+      fragmentShader: `precision highp float;
+        varying vec2 vUv;
+        uniform sampler2D tScene;
+        uniform vec4 uIntrinsics,uDistortion;
+        uniform float uStretch,uStrength,uTanHalfFov,uAspect,uCrack,uDefocus;
+        uniform vec2 uTexel;
+        float seg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
+        vec3 sceneSample(vec2 uv){
+          if(uDefocus<.001)return texture2D(tScene,uv).rgb;
+          vec2 d=uTexel*(.7+3.5*uDefocus);
+          return texture2D(tScene,uv).rgb*.36+(texture2D(tScene,uv+vec2(d.x,0.)).rgb+texture2D(tScene,uv-vec2(d.x,0.)).rgb+texture2D(tScene,uv+vec2(0.,d.y)).rgb+texture2D(tScene,uv-vec2(0.,d.y)).rgb)*.16;
+        }
+        void main(){
+          vec2 sensorUv=vec2((vUv.x-.5)/uStretch+.5,vUv.y);
+          vec2 dxy=(sensorUv-uIntrinsics.zw)/uIntrinsics.xy;
+          float td=length(dxy),theta=td;
+          for(int i=0;i<3;i++){float t2=theta*theta,t4=t2*t2,t6=t4*t2,t8=t4*t4;float f=theta*(1.+uDistortion.x*t2+uDistortion.y*t4+uDistortion.z*t6+uDistortion.w*t8)-td;float df=1.+3.*uDistortion.x*t2+5.*uDistortion.y*t4+7.*uDistortion.z*t6+9.*uDistortion.w*t8;theta-=f/max(abs(df),.08);}
+          float scale=td>.00001?tan(clamp(theta,0.,1.5))/td:1.;vec2 pin=dxy*scale;
+          vec2 lensUv=vec2(.5+.5*pin.x/(uTanHalfFov*uAspect),.5+.5*pin.y/uTanHalfFov);
+          vec2 uv=mix(vUv,lensUv,uStrength);
+          float cd=min(seg(vUv,vec2(.76,.19),vec2(.70,.44)),min(seg(vUv,vec2(.70,.44),vec2(.64,.72)),seg(vUv,vec2(.70,.44),vec2(.89,.53))));
+          float edge=1.-smoothstep(.002,.018,cd);float shard=(1.-smoothstep(.0,.20,length(vUv-vec2(.71,.45))))*uCrack;
+          vec2 refr=vec2(sin(vUv.y*31.+vUv.x*9.),cos(vUv.x*27.-vUv.y*8.))*uTexel*(2.+8.*shard);uv+=refr*shard;
+          uv=clamp(uv,uTexel,vec2(1.)-uTexel);
+          if(edge*uCrack>.01){float ca=(1.5+4.*uCrack)*uTexel.x;vec3 c;c.r=sceneSample(uv+vec2(ca,0.)).r;c.g=sceneSample(uv).g;c.b=sceneSample(uv-vec2(ca,0.)).b;gl_FragColor=vec4(c,1.);}
+          else gl_FragColor=vec4(sceneSample(uv),1.);
+        }`,
+    });
+    this.postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.postMaterial));
+    this.applyLensProfile();
+    this.resizePostTarget();
+  }
+
+  private applyLensProfile(): void {
+    const profile = LENS_PROFILES[this.settings.lensProfile] ?? LENS_PROFILES['foxeer-cl1213-8mp'];
+    this.postMaterial.uniforms.uIntrinsics.value.fromArray(profile.intrinsics);
+    this.postMaterial.uniforms.uDistortion.value.fromArray(profile.distortion);
+    this.postMaterial.uniforms.uStretch.value = profile.horizontalStretch;
+    this.postMaterial.uniforms.uStrength.value = this.settings.fisheyeStrength;
+    this.postMaterial.uniforms.uTanHalfFov.value = Math.tan(THREE.MathUtils.degToRad(this.settings.fovDeg * 0.5));
+    this.postMaterial.uniforms.uAspect.value = innerWidth / innerHeight;
+  }
+
+  private resizePostTarget(): void {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.postTarget.setSize(Math.max(1, size.x), Math.max(1, size.y));
+    this.postMaterial.uniforms.uTexel.value.set(1 / Math.max(1, size.x), 1 / Math.max(1, size.y));
   }
 
   /** Persistent optical damage; blur affects the camera canvas, never the HUD. */
@@ -111,7 +195,8 @@ export class SimRenderer {
     const focus = Math.max(0, Math.min(1, defocus));
     this.lensOverlay.style.opacity = crack > 0 ? String(0.35 + 0.65 * crack) : '0';
     this.lensOverlay.style.transform = `scale(${1 + 0.018 * crack})`;
-    this.renderer.domElement.style.filter = focus > 0 ? `blur(${(0.35 + 2.4 * focus).toFixed(2)}px)` : '';
+    this.postMaterial.uniforms.uCrack.value = crack;
+    this.postMaterial.uniforms.uDefocus.value = focus;
   }
 
   /** Configure FPV camera mount in body-NED coordinates [forward,right,down]. */
@@ -260,6 +345,9 @@ export class SimRenderer {
   }
 
   render(): void {
+    this.renderer.setRenderTarget(this.postTarget);
     this.renderer.render(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.postScene, this.postCamera);
   }
 }

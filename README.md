@@ -87,3 +87,6 @@ CLI-diff-changes-flight.
 - The `sim/` app communicates with the firmware only through exported C
   functions / typed-array buffers and contains no Betaflight code.
 - Betaflight is © the Betaflight team, GPLv3, github.com/betaflight/betaflight.
+- Calibrated FPV lens coefficients in `sim/src/render/lensProfiles.ts` are from
+  Gyroflow's `lens_profiles` database, CC0-1.0:
+  https://github.com/gyroflow/lens_profiles.
