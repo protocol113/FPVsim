@@ -177,6 +177,8 @@ Three.js, one static map (flat ground + a grid of simple gates/boxes, merged geo
 
 **2026-07-13 post-MVP correction:** Best-lap ghosts double as a bounded pilot-analysis replay. New 40 Hz samples include normalized roll/pitch/throttle/yaw while retaining legacy pose-only compatibility. Permit FPV playback only while disarmed and outside multiplayer, with scrub, pause, ¼×/½×/1× speed, elapsed time, and stick visualization. Playback is presentation-only: never inject its pose or controls into Betaflight, physics, collision, timing, or multiplayer.
 
+**2026-07-13 post-MVP correction:** Replay persistence retains the fastest compatible lap plus the five newest attempts for each exact track/environment/aircraft. Also cap the complete library at 16 runs and 24,000 samples, prioritizing per-environment fastest laps before recent attempts. The racing ghost always resolves fastest independently of the replay selector. Permit strict bounded JSON import/export and two-step deletion of one run; malformed, oversized, or incompatible data may not enter playback.
+
 ## Input
 
 Gamepad API on main thread, rAF-cadence polling, axes mapped AETR with a mapping/calibration UI (min/center/max per axis, invert). Write normalized [-1,1]·1000+1500 style RC channels into SAB; FC worker converts to SITL RC input (SITL RC via fdm-adjacent RC packet or MSP RX — research the cleanest path; SITL supports RC via UDP 9004 in stock form, replace with the same in-memory mechanism).

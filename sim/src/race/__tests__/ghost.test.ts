@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { bestGhost, GhostRecorder, loadGhosts, sampleGhost, storeBestGhost } from '../ghost';
+import {
+  bestGhost, compatibleGhosts, GhostRecorder, loadGhosts, removeGhostLap, sampleGhost,
+  MAX_LIBRARY_SAMPLES, storeBestGhost, storeGhostLap,
+} from '../ghost';
 
 const memoryStorage = () => {
   const values = new Map<string, string>();
   return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) };
 };
 
-function recorded(lapMs: number) {
+function recorded(lapMs: number, createdAt?: string) {
   const recorder = new GhostRecorder();
   recorder.start(1_000);
   recorder.push(1_000, [0, 0, 0], [1, 0, 0, 0], [-1, 0.5, 0.2, 0]);
   recorder.push(1_100, [10, 0, 0], [0, 0, 0, 1], [1, -0.5, 0.8, 0.4]);
-  return recorder.finish(1_000 + lapMs, 'track', 'track|calm', 'aircraft')!;
+  const ghost = recorder.finish(1_000 + lapMs, 'track', 'track|calm', 'aircraft')!;
+  if (createdAt) ghost.createdAt = createdAt;
+  return ghost;
 }
 
 describe('best-lap ghosts', () => {
@@ -47,5 +52,42 @@ describe('best-lap ghosts', () => {
       e: ghost.environmentId, a: ghost.aircraftId, l: ghost.lapMs, c: ghost.createdAt,
       s: ghost.samples.map((sample) => [sample.tMs, ...sample.position, ...sample.rotation]) }]));
     expect(loadGhosts(storage)[0].samples[0].controls).toBeUndefined();
+  });
+
+  it('keeps the fastest lap plus five newest attempts for analysis', () => {
+    const storage = memoryStorage();
+    for (let index = 0; index < 9; index++) {
+      storeGhostLap(recorded(300 - index * 10, new Date(2026, 0, index + 1).toISOString()), storage);
+    }
+    // Add an old fastest lap; recency pruning must never discard the race ghost.
+    const fastest = recorded(100, new Date(2025, 0, 1).toISOString());
+    storeGhostLap(fastest, storage);
+    const compatible = compatibleGhosts(loadGhosts(storage), 'track|calm', 'aircraft');
+    expect(compatible).toHaveLength(6);
+    expect(bestGhost(compatible, 'track|calm', 'aircraft')?.lapMs).toBe(100);
+    expect(compatible.filter((ghost) => ghost.lapMs !== 100).map((ghost) => ghost.lapMs))
+      .toEqual([220, 230, 240, 250, 260]);
+  });
+
+  it('deletes one selected attempt without disturbing the others', () => {
+    const storage = memoryStorage();
+    const a = recorded(200, '2026-01-01T00:00:00.000Z');
+    const b = recorded(210, '2026-01-02T00:00:00.000Z');
+    storeGhostLap(a, storage); storeGhostLap(b, storage);
+    removeGhostLap(b, storage);
+    expect(loadGhosts(storage).map((ghost) => ghost.lapMs)).toEqual([200]);
+  });
+
+  it('bounds aggregate samples across many environments', () => {
+    const storage = memoryStorage();
+    for (let index = 0; index < 20; index++) {
+      const ghost = recorded(200, new Date(2026, 0, index + 1).toISOString());
+      ghost.environmentId = `environment-${index}`;
+      ghost.samples = Array.from({ length: 2_000 }, () => ({ ...ghost.samples[0] }));
+      storeGhostLap(ghost, storage);
+    }
+    const stored = loadGhosts(storage);
+    expect(stored.reduce((sum, ghost) => sum + ghost.samples.length, 0)).toBeLessThanOrEqual(MAX_LIBRARY_SAMPLES);
+    expect(stored).toHaveLength(12);
   });
 });

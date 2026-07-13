@@ -22,7 +22,9 @@ export interface GhostLap {
 }
 
 export const MAX_GHOST_SAMPLES = 6_000;
-export const MAX_SAVED_GHOSTS = 8;
+export const MAX_SAVED_GHOSTS = 16;
+export const MAX_GHOSTS_PER_ENVIRONMENT = 6;
+export const MAX_LIBRARY_SAMPLES = 24_000;
 export const GHOST_LIBRARY_KEY = 'fpvsim-ghost-library-v1';
 
 const finiteTuple = (value: unknown, size: number, magnitude: number): value is number[] =>
@@ -149,6 +151,82 @@ export function loadGhosts(storage: Pick<Storage, 'getItem'> = localStorage): Gh
   } catch { return []; }
 }
 
+function compactGhosts(ghosts: readonly GhostLap[]): unknown[] {
+  return ghosts.map((entry) => ({
+    v: 1, t: entry.trackId, e: entry.environmentId, a: entry.aircraftId, l: entry.lapMs, c: entry.createdAt,
+    s: entry.samples.map((sample) => [
+      sample.tMs,
+      ...sample.position.map((value) => Math.round(value * 1_000) / 1_000),
+      ...sample.rotation.map((value) => Math.round(value * 100_000) / 100_000),
+      ...(sample.controls?.map((value) => Math.round(value * 1_000) / 1_000) ?? []),
+    ]),
+  }));
+}
+
+function persistGhosts(
+  ghosts: readonly GhostLap[], storage: Pick<Storage, 'getItem' | 'setItem'>,
+): GhostLap[] {
+  const current = loadGhosts(storage);
+  try { storage.setItem(GHOST_LIBRARY_KEY, JSON.stringify(compactGhosts(ghosts))); return [...ghosts]; }
+  catch { return current; }
+}
+
+const environmentKey = (ghost: GhostLap): string => `${ghost.environmentId}\u0000${ghost.aircraftId}`;
+const replayKey = (ghost: GhostLap): string => `${environmentKey(ghost)}\u0000${ghost.createdAt}\u0000${ghost.lapMs}`;
+
+/** Compatible attempts, newest first. The fastest is selected separately. */
+export function compatibleGhosts(
+  ghosts: readonly GhostLap[], environmentId: string, aircraftId: string,
+): GhostLap[] {
+  return ghosts.filter((ghost) => ghost.environmentId === environmentId && ghost.aircraftId === aircraftId)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+/**
+ * Retain fastest-per-environment first, then newest attempts. Both count and
+ * total samples are bounded so localStorage failure is not the pruning policy.
+ */
+export function retainGhostLibrary(ghosts: readonly GhostLap[]): GhostLap[] {
+  const valid = ghosts.filter(validGhostLap);
+  const groups = new Map<string, GhostLap[]>();
+  for (const ghost of valid) {
+    const group = groups.get(environmentKey(ghost)) ?? [];
+    if (!group.some((entry) => replayKey(entry) === replayKey(ghost))) group.push(ghost);
+    groups.set(environmentKey(ghost), group);
+  }
+  const fastest: GhostLap[] = [];
+  const recent: GhostLap[] = [];
+  for (const group of groups.values()) {
+    const best = [...group].sort((a, b) => a.lapMs - b.lapMs)[0];
+    fastest.push(best);
+    recent.push(...group.filter((ghost) => ghost !== best)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .slice(0, MAX_GHOSTS_PER_ENVIRONMENT - 1));
+  }
+  fastest.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  recent.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const retained: GhostLap[] = [];
+  let samples = 0;
+  for (const ghost of [...fastest, ...recent]) {
+    if (retained.length >= MAX_SAVED_GHOSTS || samples + ghost.samples.length > MAX_LIBRARY_SAMPLES) continue;
+    retained.push(ghost); samples += ghost.samples.length;
+  }
+  return retained;
+}
+
+export function storeGhostLap(
+  ghost: GhostLap, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage,
+): GhostLap[] {
+  if (!validGhostLap(ghost)) return loadGhosts(storage);
+  return persistGhosts(retainGhostLibrary([ghost, ...loadGhosts(storage)]), storage);
+}
+
+export function removeGhostLap(
+  ghost: GhostLap, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage,
+): GhostLap[] {
+  return persistGhosts(loadGhosts(storage).filter((entry) => replayKey(entry) !== replayKey(ghost)), storage);
+}
+
 export function storeBestGhost(
   ghost: GhostLap, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage,
 ): GhostLap[] {
@@ -158,17 +236,7 @@ export function storeBestGhost(
   if (existing && existing.lapMs <= ghost.lapMs) return current;
   const next = [ghost, ...current.filter((entry) => entry.environmentId !== ghost.environmentId || entry.aircraftId !== ghost.aircraftId)]
     .slice(0, MAX_SAVED_GHOSTS);
-  const compact = next.map((entry) => ({
-    v: 1, t: entry.trackId, e: entry.environmentId, a: entry.aircraftId, l: entry.lapMs, c: entry.createdAt,
-    s: entry.samples.map((sample) => [
-      sample.tMs,
-      ...sample.position.map((value) => Math.round(value * 1_000) / 1_000),
-      ...sample.rotation.map((value) => Math.round(value * 100_000) / 100_000),
-      ...(sample.controls?.map((value) => Math.round(value * 1_000) / 1_000) ?? []),
-    ]),
-  }));
-  try { storage.setItem(GHOST_LIBRARY_KEY, JSON.stringify(compact)); return next; }
-  catch { return current; }
+  return persistGhosts(next, storage);
 }
 
 export function bestGhost(ghosts: readonly GhostLap[], environmentId: string, aircraftId: string): GhostLap | null {

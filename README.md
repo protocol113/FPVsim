@@ -213,12 +213,15 @@ opening passes do not count. Legacy tracks without authored race metadata still
 derive a conservative three-lap route from the first arch and gates before the
 next arch.
 
-Every new best lap also records a bounded 40 Hz pose plus normalized pilot
-sticks. In CONFIG, **Watch FPV** replays that lap through the aircraft's normal
-camera/lens profile while disarmed, with pause, scrub, ¼×/½×/1× speed, elapsed
-time, and live stick indicators. Older pose-only ghosts remain compatible.
-Arming exits analysis immediately; replay never feeds pose or controls back into
-Betaflight or physics.
+Every completed lap records a bounded 40 Hz pose plus normalized pilot sticks.
+The per-setup library keeps the fastest lap plus five newest attempts, under a
+global 24,000-sample/16-run ceiling. CONFIG can select and **Watch FPV** through
+the aircraft's normal camera/lens profile while disarmed, with pause, scrub,
+¼×/½×/1× speed, elapsed time, and live stick indicators. Individual runs can be
+exported/imported as strictly validated `.fpvreplay.json` files or removed with
+a two-step delete. Older pose-only ghosts remain compatible. Arming exits
+analysis immediately; replay never feeds pose or controls back into Betaflight
+or physics. The translucent race ghost always remains the fastest compatible lap.
 
 ## Licensing
 

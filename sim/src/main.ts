@@ -23,7 +23,8 @@ import {
   type RaceMode, type RaceResult,
 } from './race/results';
 import {
-  bestGhost, GhostRecorder, loadGhosts, sampleGhost, storeBestGhost, type GhostLap,
+  bestGhost, compatibleGhosts, GhostRecorder, loadGhosts, removeGhostLap, sampleGhost,
+  storeGhostLap, validGhostLap, type GhostLap,
 } from './race/ghost';
 import {
   AIRCRAFT_PROFILE_LIST,
@@ -272,6 +273,8 @@ let raceGridSlot = 0;
 const GHOST_ENABLED_KEY = 'fpvsim-ghost-enabled-v1';
 let ghostEnabled = localStorage.getItem(GHOST_ENABLED_KEY) !== 'false';
 let activeGhost: GhostLap | null = null;
+let replayGhost: GhostLap | null = null;
+let replayChoices: GhostLap[] = [];
 let ghostLapStartMs = 0;
 let ghostRecording = false;
 const ghostRecorder = new GhostRecorder();
@@ -282,12 +285,13 @@ let replayAnchorWallMs = 0;
 let replaySpeed = 1;
 
 function setReplayElapsed(elapsedMs: number, now = performance.now()): void {
-  replayElapsedMs = Math.max(0, Math.min(activeGhost?.lapMs ?? 0, elapsedMs));
+  replayElapsedMs = Math.max(0, Math.min(replayGhost?.lapMs ?? 0, elapsedMs));
   replayAnchorWallMs = now;
 }
 
 function startReplay(): void {
-  if (!activeGhost) { toast('No best lap recorded for this track and aircraft.'); return; }
+  replayGhost ??= activeGhost;
+  if (!replayGhost) { toast('No replay recorded for this track and aircraft.'); return; }
   if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) { toast('Disarm before watching a replay.'); return; }
   if (multiplayer.state.status === 'lobby') { toast('Leave the multiplayer room before replay analysis.'); return; }
   replayActive = true; replayPaused = false; replaySpeed = Number(replaySpeedSelect.value) || 1;
@@ -301,9 +305,9 @@ function stopReplay(): void {
 }
 
 function updateReplayHud(sample: ReturnType<typeof sampleGhost>): void {
-  if (!activeGhost || !sample) return;
-  replayProgress.value = String(Math.round(replayElapsedMs / activeGhost.lapMs * 1000));
-  replayTime.textContent = `${formatRaceTime(replayElapsedMs * 1_000)} / ${formatRaceTime(activeGhost.lapMs * 1_000)}`;
+  if (!replayGhost || !sample) return;
+  replayProgress.value = String(Math.round(replayElapsedMs / replayGhost.lapMs * 1000));
+  replayTime.textContent = `${formatRaceTime(replayElapsedMs * 1_000)} / ${formatRaceTime(replayGhost.lapMs * 1_000)}`;
   const controls = sample.controls ?? [0, 0, 0, 0];
   replayLeftStick.style.left = `${50 + controls[3] * 45}%`;
   replayLeftStick.style.top = `${95 - controls[2] * 90}%`;
@@ -319,7 +323,7 @@ replayPlay.addEventListener('click', () => {
   replayPlay.textContent = replayPaused ? 'PLAY' : 'PAUSE';
 });
 replayProgress.addEventListener('input', () => {
-  if (activeGhost) setReplayElapsed(Number(replayProgress.value) / 1000 * activeGhost.lapMs);
+  if (replayGhost) setReplayElapsed(Number(replayProgress.value) / 1000 * replayGhost.lapMs);
 });
 replaySpeedSelect.addEventListener('change', () => {
   const now = performance.now();
@@ -330,10 +334,29 @@ document.getElementById('replay-close')!.addEventListener('click', stopReplay);
 
 function refreshActiveGhost(): void {
   if (replayActive) stopReplay();
-  activeGhost = bestGhost(loadGhosts(), currentGhostEnvironmentId(), activeAircraftId);
+  const all = loadGhosts();
+  const compatible = compatibleGhosts(all, currentGhostEnvironmentId(), activeAircraftId);
+  activeGhost = bestGhost(compatible, currentGhostEnvironmentId(), activeAircraftId);
+  const previous = replayGhost;
+  replayChoices = activeGhost
+    ? [activeGhost, ...compatible.filter((ghost) => ghost !== activeGhost)] : [];
+  replayGhost = replayChoices.find((ghost) => previous && ghost.createdAt === previous.createdAt
+    && ghost.lapMs === previous.lapMs) ?? activeGhost;
+  const replaySelect = document.getElementById('p-replay-select') as HTMLSelectElement | null;
+  if (replaySelect) {
+    replaySelect.replaceChildren(...replayChoices.map((ghost, index) => {
+      const delta = activeGhost ? ghost.lapMs - activeGhost.lapMs : 0;
+      const label = index === 0
+        ? `BEST · ${(ghost.lapMs / 1_000).toFixed(3)} s`
+        : `${delta >= 0 ? '+' : ''}${(delta / 1_000).toFixed(3)} · ${new Date(ghost.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`;
+      return new Option(label, String(index));
+    }));
+    replaySelect.value = String(Math.max(0, replayChoices.indexOf(replayGhost!)));
+    replaySelect.disabled = replayChoices.length === 0;
+  }
   const status = document.getElementById('p-ghost-status');
   if (status) status.textContent = activeGhost
-    ? `best lap ${(activeGhost.lapMs / 1_000).toFixed(3)} s` : 'no saved lap for this track/model';
+    ? `${compatible.length} saved · best ${(activeGhost.lapMs / 1_000).toFixed(3)} s` : 'no saved lap for this track/model';
 }
 
 function currentGhostEnvironmentId(): string {
@@ -982,10 +1005,13 @@ function buildPanel(): void {
     <textarea id="p-cli" placeholder="set p_pitch = 55&#10;set roll_srate = 70&#10;save"></textarea>
     <button id="p-cli-send">Apply to FC</button>
     <div id="cli-out"></div>
-    <h3>best-lap ghost</h3>
+    <h3>lap replays</h3>
     <button id="p-ghost-toggle">${ghostEnabled ? 'Ghost ON' : 'Ghost OFF'}</button>
     <button id="p-replay-watch">Watch FPV</button>
-    <span id="p-ghost-status">loading…</span>
+    <select id="p-replay-select" style="width:100%;margin:4px 0" aria-label="saved lap replay"></select>
+    <div><button id="p-replay-export">Export</button><button id="p-replay-import">Import</button><button id="p-replay-delete">Delete</button></div>
+    <input id="p-replay-file" type="file" accept="application/json,.fpvreplay.json" hidden>
+    <div id="p-ghost-status">loading…</div>
     <h3>blackbox</h3>
     <button id="p-bbl">Download latest .BFL</button>
     <h3>impact playback</h3>
@@ -1044,6 +1070,43 @@ function buildPanel(): void {
     if (!ghostEnabled) renderer.removeRemotePilot('__best_lap_ghost__');
   });
   document.getElementById('p-replay-watch')!.addEventListener('click', startReplay);
+  (document.getElementById('p-replay-select') as HTMLSelectElement).addEventListener('change', (event) => {
+    replayGhost = replayChoices[Number((event.currentTarget as HTMLSelectElement).value)] ?? activeGhost;
+  });
+  document.getElementById('p-replay-export')!.addEventListener('click', () => {
+    if (!replayGhost) { toast('No replay selected.'); return; }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(replayGhost)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${currentRaceTrackName.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 48) || 'lap'}-${Math.round(replayGhost.lapMs)}.fpvreplay.json`;
+    link.click(); URL.revokeObjectURL(url);
+  });
+  const replayFile = document.getElementById('p-replay-file') as HTMLInputElement;
+  document.getElementById('p-replay-import')!.addEventListener('click', () => replayFile.click());
+  replayFile.addEventListener('change', () => {
+    const file = replayFile.files?.[0]; replayFile.value = '';
+    if (!file) return;
+    if (file.size > 5_000_000) { toast('Replay rejected: file is larger than 5 MB.'); return; }
+    void file.text().then((text) => {
+      const parsed: unknown = JSON.parse(text);
+      if (!validGhostLap(parsed)) throw new Error('Replay file is invalid or outside safe limits.');
+      storeGhostLap(parsed);
+      refreshActiveGhost();
+      toast(parsed.environmentId === currentGhostEnvironmentId() && parsed.aircraftId === activeAircraftId
+        ? 'Replay imported.' : 'Replay imported for a different track/setup.');
+    }).catch((error) => toast(error instanceof Error ? error.message : 'Replay import failed.', 5000));
+  });
+  const replayDelete = document.getElementById('p-replay-delete') as HTMLButtonElement;
+  replayDelete.addEventListener('click', () => {
+    if (!replayGhost) { toast('No replay selected.'); return; }
+    if (replayDelete.dataset.confirm !== 'yes') {
+      replayDelete.dataset.confirm = 'yes'; replayDelete.textContent = 'Confirm delete';
+      setTimeout(() => { replayDelete.dataset.confirm = ''; replayDelete.textContent = 'Delete'; }, 4000);
+      return;
+    }
+    removeGhostLap(replayGhost); replayGhost = null; refreshActiveGhost();
+    replayDelete.dataset.confirm = ''; replayDelete.textContent = 'Delete'; toast('Replay deleted.');
+  });
   refreshActiveGhost();
 
   const damagePreset = document.getElementById('p-damage-preset') as HTMLSelectElement;
@@ -1478,7 +1541,7 @@ worker.onmessage = (e) => {
           event.atUs / 1_000, currentRaceTrackId, currentGhostEnvironmentId(), activeAircraftId,
         ) : null;
       if (recordedGhost) {
-        storeBestGhost(recordedGhost);
+        storeGhostLap(recordedGhost);
         refreshActiveGhost();
       }
       raceLastLapUs = event.lapUs; raceBestLapUs = event.bestLapUs;
@@ -1736,19 +1799,19 @@ function frame(now = performance.now()): void {
   } else {
     renderer.setCameraDamage(poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS]);
   }
-  if (replayActive && activeGhost) {
+  if (replayActive && replayGhost) {
     if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) stopReplay();
     else {
       if (!replayPaused) {
         replayElapsedMs += (now - replayAnchorWallMs) * replaySpeed;
         replayAnchorWallMs = now;
-        if (replayElapsedMs >= activeGhost.lapMs) {
-          replayElapsedMs = activeGhost.lapMs;
+        if (replayElapsedMs >= replayGhost.lapMs) {
+          replayElapsedMs = replayGhost.lapMs;
           replayPaused = true;
           replayPlay.textContent = 'PLAY';
         }
       }
-      const replaySample = sampleGhost(activeGhost, replayElapsedMs);
+      const replaySample = sampleGhost(replayGhost, replayElapsedMs);
       if (replaySample) {
         renderer.setPoseNED(replaySample.position, replaySample.rotation);
         renderer.setCameraDamage(0, 0);
