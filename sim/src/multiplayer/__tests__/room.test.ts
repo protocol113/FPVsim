@@ -27,6 +27,7 @@ describe('authoritative multiplayer rooms', () => {
     rooms.handle('guest', { type: 'join', version: 1, pilotName: 'G', roomCode: 'AAAAAA' });
     expect(rooms.handle('guest', { type: 'rules', rules: { ...rules, laps: 8 } })[0].message).toMatchObject({ code: 'HOST_ONLY' });
     expect(rooms.handle('guest', { type: 'start', serverTimeMs: 4_000 })[0].message).toMatchObject({ code: 'HOST_ONLY' });
+    expect(rooms.handle('guest', { type: 'standings', standings: [] })[0].message).toMatchObject({ code: 'HOST_ONLY' });
   });
 
   it('drops reordered and excessively frequent snapshots', () => {

@@ -1,6 +1,6 @@
 import {
   encodeMessage, MULTIPLAYER_PROTOCOL_VERSION, type ClientMessage, type LobbyRules,
-  type PilotSnapshot, type RoomPilot, type ServerMessage,
+  type PilotSnapshot, type PilotStanding, type RoomPilot, type ServerMessage,
 } from './protocol';
 
 export interface MultiplayerState {
@@ -13,6 +13,7 @@ export interface MultiplayerState {
   error: string;
   clockOffsetMs: number;
   roundTripMs: number;
+  standings: PilotStanding[];
 }
 
 type StateListener = (state: Readonly<MultiplayerState>) => void;
@@ -28,7 +29,7 @@ export class MultiplayerClient {
   private offsetSamples: Array<{ offset: number; rtt: number }> = [];
   readonly state: MultiplayerState = {
     status: 'offline', pilotId: '', roomCode: '', host: false, pilots: [], rules: null,
-    error: '', clockOffsetMs: 0, roundTripMs: 0,
+    error: '', clockOffsetMs: 0, roundTripMs: 0, standings: [],
   };
 
   constructor(private readonly url: string) {}
@@ -58,13 +59,14 @@ export class MultiplayerClient {
   setRules(rules: LobbyRules): void { this.send({ type: 'rules', rules }); }
   start(serverTimeMs = this.serverTimeMs() + 3_000): void { this.send({ type: 'start', serverTimeMs }); }
   sendSnapshot(snapshot: PilotSnapshot): void { this.send({ type: 'snapshot', snapshot }); }
+  sendStandings(standings: PilotStanding[]): void { this.send({ type: 'standings', standings }); }
   serverTimeMs(): number { return performance.now() + this.state.clockOffsetMs; }
 
   leave(): void {
     if (this.socket?.readyState === WebSocket.OPEN) this.send({ type: 'leave' });
     this.closeSocket();
     Object.assign(this.state, {
-      status: 'offline', pilotId: '', roomCode: '', host: false, pilots: [], rules: null, error: '',
+      status: 'offline', pilotId: '', roomCode: '', host: false, pilots: [], rules: null, error: '', standings: [],
     });
     this.emit();
   }
@@ -112,6 +114,7 @@ export class MultiplayerClient {
       case 'snapshot':
         for (const listener of this.snapshotListeners) listener(message.pilotId, message.snapshot);
         return;
+      case 'standings': this.state.standings = message.standings; break;
       case 'pong': this.acceptPong(message); break;
       case 'error': this.state.error = message.message; break;
       case 'start': window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-start', { detail: message.serverTimeMs })); break;

@@ -26,12 +26,22 @@ export interface PilotSnapshot {
   crashed: boolean;
 }
 
+export interface PilotStanding {
+  pilotId: string;
+  lap: number;
+  nextCheckpoint: number;
+  finished: boolean;
+  raceTimeMs: number | null;
+  bestLapMs: number | null;
+}
+
 export type ClientMessage =
   | { type: 'create'; version: number; pilotName: string; rules: LobbyRules }
   | { type: 'join'; version: number; roomCode: string; pilotName: string }
   | { type: 'ready'; ready: boolean }
   | { type: 'rules'; rules: LobbyRules }
   | { type: 'snapshot'; snapshot: PilotSnapshot }
+  | { type: 'standings'; standings: PilotStanding[] }
   | { type: 'start'; serverTimeMs: number }
   | { type: 'leave' }
   | { type: 'ping'; nonce: number; clientTimeMs: number };
@@ -48,6 +58,7 @@ export type ServerMessage =
   | { type: 'roster'; pilots: RoomPilot[] }
   | { type: 'rules'; rules: LobbyRules }
   | { type: 'snapshot'; pilotId: string; snapshot: PilotSnapshot }
+  | { type: 'standings'; standings: PilotStanding[] }
   | { type: 'start'; serverTimeMs: number }
   | { type: 'pilot-left'; pilotId: string }
   | { type: 'pong'; nonce: number; clientTimeMs: number; serverTimeMs: number }
@@ -109,6 +120,14 @@ export function isPilotSnapshot(value: unknown): value is PilotSnapshot {
   return normSquared >= 0.81 && normSquared <= 1.21;
 }
 
+function isStanding(value: unknown): value is PilotStanding {
+  const v = object(value);
+  return Boolean(v) && text(v!.pilotId, 1, 64) && integer(v!.lap, 0, 99)
+    && integer(v!.nextCheckpoint, 0, 199) && typeof v!.finished === 'boolean'
+    && (v!.raceTimeMs === null || finite(v!.raceTimeMs, 0, 86_400_000))
+    && (v!.bestLapMs === null || finite(v!.bestLapMs, 0, 86_400_000));
+}
+
 export function parseClientMessage(raw: string): ClientMessage | null {
   if (raw.length > 16_384) return null;
   let parsed: unknown;
@@ -132,6 +151,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'ready': return typeof v.ready === 'boolean' ? { type: 'ready', ready: v.ready } : null;
     case 'rules': return isLobbyRules(v.rules) ? { type: 'rules', rules: v.rules } : null;
     case 'snapshot': return isPilotSnapshot(v.snapshot) ? { type: 'snapshot', snapshot: v.snapshot } : null;
+    case 'standings': return Array.isArray(v.standings) && v.standings.length <= MAX_ROOM_PILOTS
+      && v.standings.every(isStanding) ? { type: 'standings', standings: v.standings } : null;
     case 'start': return finite(v.serverTimeMs, 0, 1e15) ? { type: 'start', serverTimeMs: v.serverTimeMs } : null;
     case 'leave': return { type: 'leave' };
     case 'ping': return integer(v.nonce, 0, 0x7fffffff) && finite(v.clientTimeMs, 0, 1e15)

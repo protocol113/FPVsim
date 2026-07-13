@@ -80,6 +80,10 @@ export class MultiplayerRooms {
           message: { type: 'snapshot', pilotId: id, snapshot: message.snapshot },
         }];
       }
+      case 'standings': {
+        if (!member!.host) return [this.error(id, 'HOST_ONLY', 'Only the host can publish standings.')];
+        return [{ recipients: 'room', message: { type: 'standings', standings: message.standings } }];
+      }
       case 'ping': return [{
         recipients: [id],
         message: { type: 'pong', nonce: message.nonce, clientTimeMs: message.clientTimeMs, serverTimeMs: this.now() },

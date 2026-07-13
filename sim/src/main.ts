@@ -9,6 +9,8 @@ import { startCalibration } from './input/wizard';
 import { SimRenderer, defaultRenderSettings } from './render/scene';
 import { LENS_PROFILES, type LensProfileId } from './render/lensProfiles';
 import { TrackEditor } from './map/editor';
+import { COURSE, cloneCourse, type CourseItem } from './map/course';
+import type { AuthoredRace } from './map/track-package';
 import {
   loadRaceResults, personalBests, RaceScorer, storeRaceResult, type RaceMode, type RaceResult,
 } from './race/results';
@@ -22,12 +24,14 @@ import {
   DAMAGE_PRESETS, damagePresetFor, sanitizeDamagePolicy, type DamagePolicy, type DamagePresetId,
 } from './physics/damage-policy';
 import {
-  DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
-  type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
+  conformCourseToTerrain, DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
+  TerrainField, type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
 } from './map/terrain';
 import { defaultMultiplayerUrl, MultiplayerClient } from './multiplayer/client';
 import { RemotePilotBuffer } from './multiplayer/interpolation';
 import type { LobbyRules, PilotSnapshot } from './multiplayer/protocol';
+import { HostRaceAuthority } from './multiplayer/authority';
+import { definitionFromAuthoredRace, deriveRaceDefinition } from './race/tracker';
 
 function fatal(message: string): never {
   const el = document.getElementById('fatal')!;
@@ -154,7 +158,11 @@ function applyTerrainSettings(next: TerrainSettings): void {
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
 renderer.setTerrain(terrainSettings);
+let currentCourse: CourseItem[] = cloneCourse(COURSE);
+let currentAuthoredRace: AuthoredRace | null = null;
 const trackEditor = new TrackEditor((course, name, race, trackId) => {
+  currentCourse = cloneCourse(course);
+  currentAuthoredRace = race ? { ...race, checkpointIds: [...race.checkpointIds], startGrid: { ...race.startGrid } } : null;
   renderer.setCourse(course);
   worker.postMessage({ type: 'course-update', course, name, race, trackId });
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
@@ -204,6 +212,8 @@ multiName.value = localStorage.getItem(PILOT_NAME_KEY) ?? '';
 let localReady = false;
 let multiplayerSequence = 0;
 const remotePilots = new Map<string, RemotePilotBuffer>();
+let hostRaceAuthority: HostRaceAuthority | null = null;
+let lastStandingsSentMs = 0;
 
 function lobbyRules(): LobbyRules {
   const preset = damagePresetFor(damagePolicy);
@@ -264,8 +274,13 @@ multiplayer.onState((state) => {
     const label = document.createElement('span');
     label.textContent = `${pilot.host ? '★ ' : ''}${pilot.name}${pilot.id === state.pilotId ? ' (you)' : ''}`;
     const ready = document.createElement('span');
-    ready.textContent = pilot.ready ? 'READY' : 'NOT READY';
-    ready.style.color = pilot.ready ? '#76f59a' : '#91a9ba';
+    const standing = state.standings.find((entry) => entry.pilotId === pilot.id);
+    ready.textContent = standing
+      ? standing.finished
+        ? `FINISH ${(standing.raceTimeMs! / 1_000).toFixed(2)}s`
+        : `LAP ${standing.lap} · GATE ${standing.nextCheckpoint}`
+      : pilot.ready ? 'READY' : 'NOT READY';
+    ready.style.color = standing?.finished || pilot.ready ? '#76f59a' : '#91a9ba';
     row.append(label, ready);
     return row;
   }));
@@ -284,6 +299,7 @@ multiplayer.onSnapshot((pilotId, snapshot) => {
   let buffer = remotePilots.get(pilotId);
   if (!buffer) { buffer = new RemotePilotBuffer(); remotePilots.set(pilotId, buffer); }
   buffer.push(snapshot, performance.now());
+  if (multiplayer.state.host && hostRaceAuthority) hostRaceAuthority.update(pilotId, snapshot);
 });
 
 setInterval(() => {
@@ -299,10 +315,26 @@ setInterval(() => {
     crashed: Atomics.load(ctrl, CTRL_I32.CRASHED) === 1,
   };
   multiplayer.sendSnapshot(snapshot);
+  if (multiplayer.state.host && hostRaceAuthority) {
+    hostRaceAuthority.update(multiplayer.state.pilotId, snapshot);
+    const now = performance.now();
+    if (now - lastStandingsSentMs >= 100) {
+      multiplayer.sendStandings(hostRaceAuthority.standings());
+      lastStandingsSentMs = now;
+    }
+  }
 }, 1_000 / 30);
 
 window.addEventListener('fpvsim:multiplayer-start', (event) => {
   const goAt = (event as CustomEvent<number>).detail;
+  if (multiplayer.state.host) {
+    const terrainCourse = conformCourseToTerrain(currentCourse, new TerrainField(terrainSettings));
+    const definition = currentAuthoredRace
+      ? definitionFromAuthoredRace(terrainCourse, currentAuthoredRace, currentRaceTrackName)
+      : deriveRaceDefinition(terrainCourse, currentRaceTrackName);
+    hostRaceAuthority = definition ? new HostRaceAuthority({ ...definition, laps: multiplayer.state.rules?.laps ?? definition.laps }) : null;
+    hostRaceAuthority?.begin(multiplayer.state.pilots.map((pilot) => pilot.id), goAt);
+  }
   closeMultiplayer();
   raceModeSelect.value = 'race';
   if (!raceTimingEnabled) raceToggle.click();
