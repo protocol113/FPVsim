@@ -18,6 +18,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { COURSE, BoxSpec, CylinderSpec, CourseItem } from './course';
 import { DEFAULT_TERRAIN, TerrainField, type TerrainThemeId } from './terrain';
+import {
+  DEFAULT_WIND, sanitizeWindSettings, windTravelYawThree, type WindSettings,
+} from '../physics/wind';
 
 export interface CourseAssets {
   /** add all of these to the scene */
@@ -481,8 +484,10 @@ export function buildCourseAssets(
   maxAnisotropy: number,
   course: readonly CourseItem[] = COURSE,
   terrain = new TerrainField(DEFAULT_TERRAIN),
+  windInput: WindSettings = DEFAULT_WIND,
 ): CourseAssets {
   const aniso = Math.max(1, Math.min(8, maxAnisotropy));
+  const wind = sanitizeWindSettings(windInput);
 
   const atlasTex = makeTexture(ATLAS, ATLAS, drawAtlas, aniso);
   const grassTex = makeTexture(512, 512, (ctx) => drawTerrainSurface(ctx, terrain.settings.theme), aniso, true);
@@ -545,7 +550,9 @@ export function buildCourseAssets(
         const clothH = 0.95;
         const cloth = new THREE.PlaneGeometry(clothW, clothH, 12, 5);
         cloth.translate(clothW / 2 + c.radius, c.height - clothH / 2 - 0.03, 0);
-        cloth.applyMatrix4(m);
+        const windYaw = wind.enabled && wind.speedMs > 0.05
+          ? windTravelYawThree(wind.directionDeg) : item.yaw;
+        cloth.applyMatrix4(itemMatrix(item.position, windYaw));
         flagGeos.push(cloth);
         break;
       }
@@ -614,11 +621,15 @@ export function buildCourseAssets(
   const flagsMerged = flagGeos.length ? mergeGeometries(flagGeos, false) : null;
   for (const g of flagGeos) g.dispose();
   const timeU = { value: 0 };
+  const strengthU = { value: wind.enabled ? Math.max(0.12, Math.min(1.8, wind.speedMs / 7)) : 0.08 };
+  const rateU = { value: wind.enabled ? 0.55 + Math.min(2, wind.speedMs / 8) : 0.25 };
   const flagMat = new THREE.MeshLambertMaterial({ map: flagTex, side: THREE.DoubleSide });
   flagMat.onBeforeCompile = (shader) => {
     shader.uniforms.uFlagTime = timeU;
+    shader.uniforms.uFlagStrength = strengthU;
+    shader.uniforms.uFlagRate = rateU;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uFlagTime;')
+      .replace('#include <common>', '#include <common>\nuniform float uFlagTime;\nuniform float uFlagStrength;\nuniform float uFlagRate;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -628,10 +639,11 @@ export function buildCourseAssets(
           // each flag gets a different phase for free.
           float e = uv.x;
           float ph = position.x * 0.6 + position.z * 0.6;
-          float w = sin(6.5 * e - 6.0 * uFlagTime + ph)
-                  + 0.45 * sin(11.0 * e - 9.5 * uFlagTime + ph * 1.7 + position.y * 3.0);
-          transformed += objectNormal * (w * e * 0.11);
-          transformed.y -= e * e * 0.05 * (0.6 + 0.4 * sin(2.0 * uFlagTime + ph));
+          float w = sin(6.5 * e - 6.0 * uFlagTime * uFlagRate + ph)
+                  + 0.45 * sin(11.0 * e - 9.5 * uFlagTime * uFlagRate + ph * 1.7 + position.y * 3.0);
+          transformed += objectNormal * (w * e * 0.11 * uFlagStrength);
+          transformed.y -= e * e * mix(0.14, 0.035, min(uFlagStrength, 1.0))
+            * (0.6 + 0.4 * sin(2.0 * uFlagTime * uFlagRate + ph));
         }`,
       );
   };

@@ -28,6 +28,13 @@ export interface LobbyRules {
     severityScale: number;
     opticalScale: number;
   };
+  wind: {
+    enabled: boolean;
+    directionDeg: number;
+    speedMs: number;
+    gustStrength: number;
+    seed: number;
+  };
 }
 
 export interface PilotSnapshot {
@@ -118,6 +125,7 @@ export function isLobbyRules(value: unknown): value is LobbyRules {
   if (!v) return false;
   const terrain = object(v.terrain);
   const damage = object(v.damage);
+  const wind = object(v.wind);
   return text(v.trackId, 1, 64)
     && typeof v.trackHash === 'string' && /^[a-f0-9]{64}$/.test(v.trackHash)
     && typeof v.configurationHash === 'string' && /^[a-f0-9]{64}$/.test(v.configurationHash)
@@ -135,7 +143,12 @@ export function isLobbyRules(value: unknown): value is LobbyRules {
     && Boolean(damage) && typeof damage!.enabled === 'boolean'
     && finite(damage!.thresholdScale, 1, 4)
     && finite(damage!.severityScale, 0, 1)
-    && finite(damage!.opticalScale, 0, 1);
+    && finite(damage!.opticalScale, 0, 1)
+    && Boolean(wind) && typeof wind!.enabled === 'boolean'
+    && finite(wind!.directionDeg, 0, 360)
+    && finite(wind!.speedMs, 0, 25)
+    && finite(wind!.gustStrength, 0, 1)
+    && integer(wind!.seed, -0x80000000, 0x7fffffff);
 }
 
 export function isPilotSnapshot(value: unknown): value is PilotSnapshot {

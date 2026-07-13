@@ -29,6 +29,7 @@ import {
 } from '../race/tracker';
 import type { RaceMode } from '../race/results';
 import { DAMAGE_PRESETS, sanitizeDamagePolicy, type DamagePolicy } from '../physics/damage-policy';
+import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from '../physics/wind';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
@@ -50,6 +51,7 @@ let crashEnabled = true;
 let damagePolicy: DamagePolicy = { ...DAMAGE_PRESETS.realistic };
 let terrainSettings: TerrainSettings = { ...DEFAULT_TERRAIN };
 let terrainField = new TerrainField(terrainSettings);
+let windSettings: WindSettings = { ...DEFAULT_WIND };
 let sourceCourse: CourseItem[] = cloneCourse(COURSE);
 let sourceAuthoredRace: AuthoredRace | null = null;
 let sourceTrackName = 'Default GP';
@@ -638,6 +640,7 @@ self.onmessage = async (e: MessageEvent) => {
       loop.quad.crashEnabled = crashEnabled;
       loop.quad.setDamagePolicy(damagePolicy);
       loop.quad.setTerrain(terrainField);
+      loop.quad.setWindSettings(windSettings);
       // Course-object collision (Rapier). Failure must not brick the sim:
       // catch, report, and fly with ground-plane-only physics.
       try {
@@ -723,6 +726,10 @@ self.onmessage = async (e: MessageEvent) => {
       resetSessionStats();
       post({ type: 'terrain-applied', settings: terrainSettings });
     }
+  } else if (msg?.type === 'wind-settings' && loop) {
+    windSettings = sanitizeWindSettings(msg.settings);
+    loop.quad.setWindSettings(windSettings);
+    post({ type: 'wind-applied', settings: windSettings });
   } else if (msg?.type === 'race-enabled' && typeof msg.enabled === 'boolean') {
     if (['practice', 'qualifying', 'time-trial', 'race'].includes(msg.mode)) raceMode = msg.mode as RaceMode;
     raceGridSlot = Number.isInteger(msg.gridSlot) ? Math.max(0, Math.min(15, msg.gridSlot)) : 0;

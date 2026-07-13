@@ -43,6 +43,13 @@ render-only backdrop: the same bilinear heightfield drives the mesh, slope
 normals, ground contact and sliding, ground effect, grass clearance, gate and
 Rapier placement, timing apertures, race-grid elevation, and AGL telemetry.
 
+Wind is optional and defaults to calm. CONFIG sets travel heading, speed,
+gust strength, and deterministic seed. It changes the actual relative airspeed
+seen by rotor/body drag, inflow, and aerodynamic moments; merged flag cloth
+points downwind and scales its motion with speed. Multiplayer rooms transfer
+the exact wind settings, and best-lap ghosts are scoped to the matching
+terrain/wind/damage environment.
+
 Your FC config persists in the browser (IndexedDB). First boot applies a sane
 default: ARM on AUX1, ACTUAL rates 20/54/67, `dshot_bidir = ON`,
 `blackbox_device = VIRTUAL`.

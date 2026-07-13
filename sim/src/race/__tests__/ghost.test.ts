@@ -11,7 +11,7 @@ function recorded(lapMs: number) {
   recorder.start(1_000);
   recorder.push(1_000, [0, 0, 0], [1, 0, 0, 0]);
   recorder.push(1_100, [10, 0, 0], [0, 0, 0, 1]);
-  return recorder.finish(1_000 + lapMs, 'track', 'aircraft')!;
+  return recorder.finish(1_000 + lapMs, 'track', 'track|calm', 'aircraft')!;
 }
 
 describe('best-lap ghosts', () => {
@@ -29,7 +29,7 @@ describe('best-lap ghosts', () => {
     storeBestGhost(recorded(250), storage);
     storeBestGhost(recorded(150), storage);
     expect(loadGhosts(storage)).toHaveLength(1);
-    expect(bestGhost(loadGhosts(storage), 'track', 'aircraft')?.lapMs).toBe(150);
+    expect(bestGhost(loadGhosts(storage), 'track|calm', 'aircraft')?.lapMs).toBe(150);
   });
 
   it('drops corrupt persisted entries', () => {

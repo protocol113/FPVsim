@@ -19,6 +19,7 @@ import type { CollisionWorld } from './collision';
 import { tallGrassHeightAtThree } from '../map/grass';
 import { DEFAULT_TERRAIN, TerrainField, type TerrainSettings } from '../map/terrain';
 import { DAMAGE_PRESETS, sanitizeDamagePolicy, type DamagePolicy } from './damage-policy';
+import { DEFAULT_WIND, WindField, type WindSettings } from './wind';
 import {
   Vec3,
   Quat,
@@ -152,6 +153,9 @@ export class QuadDynamics {
   propwashLevel = 0;
 
   private fWorldPropwashZ = 0;
+  private windField = new WindField(DEFAULT_WIND);
+  private windVelocityNed = v3();
+  private windTimeS = 0;
   private propDamageForceBody = v3();
 
   /** Course-object collision world (Rapier). Optional: null = ground only. */
@@ -429,6 +433,8 @@ export class QuadDynamics {
     this.collisionWorld = cw;
   }
 
+  setWindSettings(settings: WindSettings): void { this.windField = new WindField(settings); }
+
   /** Recompute derived geometry after a params change (hot-apply safe). */
   applyParams(params: PhysicsParams): void {
     this.p = params;
@@ -464,6 +470,7 @@ export class QuadDynamics {
     this.grassClearTime.fill(0);
     this.grassCleared.fill(false);
     this.s.crashed = false;
+    this.windTimeS = 0;
     this.groundContactActive = false;
     this.groundSkimTravel = 0;
     this.groundCatchCooldownRemaining = 0;
@@ -503,7 +510,14 @@ export class QuadDynamics {
     s.batteryVterm = vTerm;
 
     // ---- rotor-normal inflow (body z component of airspeed) ----
-    qRotateInv(this.vBody, s.quat, s.velocity);
+    this.windField.velocityAt(s.position, this.windTimeS, this.windVelocityNed);
+    vSet(
+      this.tmp,
+      s.velocity[0] - this.windVelocityNed[0],
+      s.velocity[1] - this.windVelocityNed[1],
+      s.velocity[2] - this.windVelocityNed[2],
+    );
+    qRotateInv(this.vBody, s.quat, this.tmp);
     // v_axial: positive when air flows INTO the rotor disk from above
     // (climbing => body-z-up motion => vBody[2] < 0 in NED-down body frame).
     const vAxial = -this.vBody[2];
@@ -811,6 +825,7 @@ export class QuadDynamics {
     vAddScaled(s.velocity, s.velocity, this.fWorld, dt / p.mass);
     vAddScaled(s.position, s.position, s.velocity, dt);
     qIntegrate(s.quat, s.omega, dt);
+    this.windTimeS += dt;
 
     // ---- ground plane (z=0) contact, oriented airframe support response ----
     this.out.contact = false;

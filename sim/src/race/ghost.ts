@@ -10,6 +10,7 @@ export interface GhostSample {
 export interface GhostLap {
   version: 1;
   trackId: string;
+  environmentId: string;
   aircraftId: string;
   lapMs: number;
   createdAt: string;
@@ -28,6 +29,7 @@ export function validGhostLap(value: unknown): value is GhostLap {
   if (!value || typeof value !== 'object') return false;
   const ghost = value as Partial<GhostLap>;
   if (ghost.version !== 1 || typeof ghost.trackId !== 'string' || ghost.trackId.length > 80
+    || typeof ghost.environmentId !== 'string' || ghost.environmentId.length < 1 || ghost.environmentId.length > 1_000
     || typeof ghost.aircraftId !== 'string' || ghost.aircraftId.length > 40
     || typeof ghost.lapMs !== 'number' || !Number.isFinite(ghost.lapMs) || ghost.lapMs <= 0 || ghost.lapMs > 600_000
     || typeof ghost.createdAt !== 'string' || !Number.isFinite(Date.parse(ghost.createdAt))
@@ -64,12 +66,12 @@ export class GhostRecorder {
     });
   }
 
-  finish(atMs: number, trackId: string, aircraftId: string): GhostLap | null {
+  finish(atMs: number, trackId: string, environmentId: string, aircraftId: string): GhostLap | null {
     this.recording = false;
     const lapMs = Math.round(atMs - this.startMs);
     if (lapMs <= 0 || this.samples.length < 2) return null;
     return {
-      version: 1, trackId, aircraftId, lapMs, createdAt: new Date().toISOString(),
+      version: 1, trackId, environmentId, aircraftId, lapMs, createdAt: new Date().toISOString(),
       samples: this.samples.map((sample) => ({ ...sample, position: [...sample.position], rotation: [...sample.rotation] })),
     };
   }
@@ -118,7 +120,7 @@ export function loadGhosts(storage: Pick<Storage, 'getItem'> = localStorage): Gh
       if (validGhostLap(entry)) return [entry];
       if (!entry || typeof entry !== 'object' || entry.v !== 1 || !Array.isArray(entry.s)) return [];
       const ghost: GhostLap = {
-        version: 1, trackId: entry.t, aircraftId: entry.a, lapMs: entry.l,
+        version: 1, trackId: entry.t, environmentId: entry.e, aircraftId: entry.a, lapMs: entry.l,
         createdAt: entry.c,
         samples: entry.s.map((sample: unknown) => Array.isArray(sample) && sample.length === 8 ? ({
           tMs: sample[0], position: [sample[1], sample[2], sample[3]],
@@ -135,12 +137,12 @@ export function storeBestGhost(
 ): GhostLap[] {
   if (!validGhostLap(ghost)) return loadGhosts(storage);
   const current = loadGhosts(storage);
-  const existing = current.find((entry) => entry.trackId === ghost.trackId && entry.aircraftId === ghost.aircraftId);
+  const existing = current.find((entry) => entry.environmentId === ghost.environmentId && entry.aircraftId === ghost.aircraftId);
   if (existing && existing.lapMs <= ghost.lapMs) return current;
-  const next = [ghost, ...current.filter((entry) => entry.trackId !== ghost.trackId || entry.aircraftId !== ghost.aircraftId)]
+  const next = [ghost, ...current.filter((entry) => entry.environmentId !== ghost.environmentId || entry.aircraftId !== ghost.aircraftId)]
     .slice(0, MAX_SAVED_GHOSTS);
   const compact = next.map((entry) => ({
-    v: 1, t: entry.trackId, a: entry.aircraftId, l: entry.lapMs, c: entry.createdAt,
+    v: 1, t: entry.trackId, e: entry.environmentId, a: entry.aircraftId, l: entry.lapMs, c: entry.createdAt,
     s: entry.samples.map((sample) => [
       sample.tMs,
       ...sample.position.map((value) => Math.round(value * 1_000) / 1_000),
@@ -151,7 +153,7 @@ export function storeBestGhost(
   catch { return current; }
 }
 
-export function bestGhost(ghosts: readonly GhostLap[], trackId: string, aircraftId: string): GhostLap | null {
-  return ghosts.filter((ghost) => ghost.trackId === trackId && ghost.aircraftId === aircraftId)
+export function bestGhost(ghosts: readonly GhostLap[], environmentId: string, aircraftId: string): GhostLap | null {
+  return ghosts.filter((ghost) => ghost.environmentId === environmentId && ghost.aircraftId === aircraftId)
     .sort((a, b) => a.lapMs - b.lapMs)[0] ?? null;
 }

@@ -28,6 +28,7 @@ import {
 import {
   DAMAGE_PRESETS, damagePresetFor, sanitizeDamagePolicy, type DamagePolicy, type DamagePresetId,
 } from './physics/damage-policy';
+import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from './physics/wind';
 import {
   conformCourseToTerrain, DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
   TerrainField, type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
@@ -172,8 +173,20 @@ function applyTerrainSettings(next: TerrainSettings): void {
   renderer.setTerrain(terrainSettings);
   worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
 }
+const WIND_KEY = 'fpvsim-wind-v1';
+let windSettings: WindSettings = (() => {
+  try { return sanitizeWindSettings(JSON.parse(localStorage.getItem(WIND_KEY) ?? 'null')); }
+  catch { return { ...DEFAULT_WIND }; }
+})();
+function applyWindSettings(next: WindSettings): void {
+  windSettings = sanitizeWindSettings(next);
+  localStorage.setItem(WIND_KEY, JSON.stringify(windSettings));
+  renderer.setWind(windSettings);
+  worker.postMessage({ type: 'wind-settings', settings: windSettings });
+}
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
 renderer.setTerrain(terrainSettings);
+renderer.setWind(windSettings);
 let currentCourse: CourseItem[] = cloneCourse(COURSE);
 let currentAuthoredRace: AuthoredRace | null = null;
 const trackEditor = new TrackEditor((course, name, race, trackId) => {
@@ -215,10 +228,14 @@ let ghostRecording = false;
 const ghostRecorder = new GhostRecorder();
 
 function refreshActiveGhost(): void {
-  activeGhost = bestGhost(loadGhosts(), currentRaceTrackId, activeAircraftId);
+  activeGhost = bestGhost(loadGhosts(), currentGhostEnvironmentId(), activeAircraftId);
   const status = document.getElementById('p-ghost-status');
   if (status) status.textContent = activeGhost
     ? `best lap ${(activeGhost.lapMs / 1_000).toFixed(3)} s` : 'no saved lap for this track/model';
+}
+
+function currentGhostEnvironmentId(): string {
+  return JSON.stringify({ trackId: currentRaceTrackId, terrain: terrainSettings, wind: windSettings, damage: damagePolicy });
 }
 
 function beginGhostLap(atUs: number): void {
@@ -263,7 +280,8 @@ function lobbyConfigurationReady(): boolean {
     && confirmedAircraftId === rules!.aircraft
     && performance.now() >= aircraftArmReadyAtMs
     && JSON.stringify(terrainSettings) === JSON.stringify(rules!.terrain)
-    && JSON.stringify(damagePolicy) === JSON.stringify(rules!.damage)));
+    && JSON.stringify(damagePolicy) === JSON.stringify(rules!.damage)
+    && JSON.stringify(windSettings) === JSON.stringify(rules!.wind)));
 }
 
 function refreshLobbyReadyControl(): void {
@@ -284,6 +302,7 @@ function setLobbyConfigurationLocked(locked: boolean): void {
   for (const id of [
     'p-aircraft', 'p-damage-preset', 'p-damage-threshold', 'p-damage-severity', 'p-damage-optical',
     'p-terrain-profile', 'p-terrain-theme', 'p-terrain-amplitude', 'p-terrain-seed',
+    'p-wind-enabled', 'p-wind-direction', 'p-wind-speed', 'p-wind-gust', 'p-wind-seed',
   ]) {
     const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
     if (control) control.disabled = locked;
@@ -311,6 +330,7 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
     });
     applyTerrainSettings(rules.terrain);
     applyDamagePolicy(rules.damage);
+    applyWindSettings(rules.wind);
     raceMode = rules.raceMode === 'qualify' ? 'qualifying' : rules.raceMode;
     raceModeSelect.value = raceMode;
     raceLaps = rules.laps;
@@ -365,6 +385,7 @@ async function lobbyRules(): Promise<LobbyRules> {
     aircraft: activeAircraftId,
     terrain: { ...terrainSettings },
     damage: { ...damagePolicy },
+    wind: { ...windSettings },
   };
   return { ...fields, configurationHash: await hashLobbyConfiguration(fields) };
 }
@@ -417,7 +438,7 @@ multiplayer.onState((state) => {
   multiToggle.textContent = inRoom ? `ROOM ${state.roomCode}` : 'MULTI';
   if (!inRoom || !state.rules) return;
   multiRoomCode.textContent = state.roomCode;
-  multiRule.textContent = `${state.rules.raceMode.toUpperCase()} · ${state.rules.laps} laps · ${state.rules.aircraft} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.roundTripMs.toFixed(0)} ms`;
+  multiRule.textContent = `${state.rules.raceMode.toUpperCase()} · ${state.rules.laps} laps · ${state.rules.aircraft} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.rules.wind.enabled ? `${state.rules.wind.speedMs.toFixed(1)} m/s wind` : 'calm'} · ${state.roundTripMs.toFixed(0)} ms`;
   multiRoster.replaceChildren(...state.pilots.map((pilot) => {
     const row = document.createElement('li');
     const label = document.createElement('span');
@@ -610,6 +631,12 @@ function buildPanel(): void {
     <label>surface <select id="p-terrain-theme" style="width:145px">${TERRAIN_THEMES.map((theme) => `<option value="${theme.id}" ${theme.id === terrainSettings.theme ? 'selected' : ''}>${theme.label}</option>`).join('')}</select></label>
     <label>relief <input id="p-terrain-amplitude" type="range" min="25" max="200" step="5" value="${Math.round(terrainSettings.amplitudeScale * 100)}"><span id="p-terrain-amplitude-v">${Math.round(terrainSettings.amplitudeScale * 100)}%</span></label>
     <label>terrain seed <input id="p-terrain-seed" type="number" step="1" value="${terrainSettings.seed}" style="width:90px"></label>
+    <h3>wind</h3>
+    <label>enabled <input id="p-wind-enabled" type="checkbox" ${windSettings.enabled ? 'checked' : ''}></label>
+    <label>toward heading <input id="p-wind-direction" type="number" min="0" max="359" step="1" value="${Math.round(windSettings.directionDeg)}"><span>°</span></label>
+    <label>speed <input id="p-wind-speed" type="range" min="0" max="20" step="0.5" value="${windSettings.speedMs}"><span id="p-wind-speed-v">${windSettings.speedMs.toFixed(1)} m/s</span></label>
+    <label>gusts <input id="p-wind-gust" type="range" min="0" max="100" step="5" value="${Math.round(windSettings.gustStrength * 100)}"><span id="p-wind-gust-v">${Math.round(windSettings.gustStrength * 100)}%</span></label>
+    <label>wind seed <input id="p-wind-seed" type="number" step="1" value="${windSettings.seed}" style="width:90px"></label>
     <h3>aircraft</h3>
     <label>model <select id="p-aircraft">${AIRCRAFT_PROFILE_LIST.map(
       (p) => `<option value="${p.id}" ${p.id === activeAircraftId ? 'selected' : ''}>${p.label}</option>`,
@@ -744,6 +771,30 @@ function buildPanel(): void {
   });
   terrainAmplitude.addEventListener('change', updateTerrain);
   terrainSeed.addEventListener('change', updateTerrain);
+
+  const windEnabled = document.getElementById('p-wind-enabled') as HTMLInputElement;
+  const windDirection = document.getElementById('p-wind-direction') as HTMLInputElement;
+  const windSpeed = document.getElementById('p-wind-speed') as HTMLInputElement;
+  const windGust = document.getElementById('p-wind-gust') as HTMLInputElement;
+  const windSeed = document.getElementById('p-wind-seed') as HTMLInputElement;
+  const updateWind = (): void => applyWindSettings({
+    enabled: windEnabled.checked,
+    directionDeg: Number(windDirection.value),
+    speedMs: Number(windSpeed.value),
+    gustStrength: Number(windGust.value) / 100,
+    seed: Number(windSeed.value),
+  });
+  windEnabled.addEventListener('change', updateWind);
+  windDirection.addEventListener('change', updateWind);
+  windSpeed.addEventListener('input', () => {
+    document.getElementById('p-wind-speed-v')!.textContent = `${Number(windSpeed.value).toFixed(1)} m/s`;
+  });
+  windSpeed.addEventListener('change', updateWind);
+  windGust.addEventListener('input', () => {
+    document.getElementById('p-wind-gust-v')!.textContent = `${windGust.value}%`;
+  });
+  windGust.addEventListener('change', updateWind);
+  windSeed.addEventListener('change', updateWind);
 
   const crashEnabled = document.getElementById('p-crash-enabled') as HTMLInputElement;
   crashEnabled.addEventListener('change', () => {
@@ -988,6 +1039,7 @@ worker.onmessage = (e) => {
     toast('sim ready — Enter to arm, W for throttle', 4000);
     worker.postMessage({ type: 'aircraft-profile', id: activeAircraftId, applyFc: false });
     worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
+    worker.postMessage({ type: 'wind-settings', settings: windSettings });
     void loadInitialParams();
   } else if (msg?.type === 'sim-error') {
     fatal(`sim worker failed:\n${msg.error}`);
@@ -1062,7 +1114,9 @@ worker.onmessage = (e) => {
       raceLap = event.lap; raceNextCheckpoint = event.nextCheckpoint;
     } else if (event.type === 'lap') {
       const recordedGhost = ghostRecording
-        ? ghostRecorder.finish(event.atUs / 1_000, currentRaceTrackId, activeAircraftId) : null;
+        ? ghostRecorder.finish(
+          event.atUs / 1_000, currentRaceTrackId, currentGhostEnvironmentId(), activeAircraftId,
+        ) : null;
       if (recordedGhost) {
         storeBestGhost(recordedGhost);
         refreshActiveGhost();
@@ -1084,6 +1138,10 @@ worker.onmessage = (e) => {
     toast(`params applied: ${msg.changed.join(', ') || '(defaults)'}`);
   } else if (msg?.type === 'terrain-applied') {
     toast(`${msg.settings.profile} terrain · ${msg.settings.theme} surface`);
+  } else if (msg?.type === 'wind-applied') {
+    toast(msg.settings.enabled
+      ? `wind ${Number(msg.settings.speedMs).toFixed(1)} m/s toward ${Math.round(msg.settings.directionDeg)}°`
+      : 'wind calm');
   } else if (msg?.type === 'aircraft-profile-applied') {
     const appliedId = String(msg.id);
     if (!isAircraftProfileId(appliedId)) return;
@@ -1335,7 +1393,8 @@ function frame(now = performance.now()): void {
     `${telem[TELEM_F32.VBAT].toFixed(1)} V  ${(telem[TELEM_F32.SOC] * 100).toFixed(0)}%  ` +
     `${telem[TELEM_F32.CURRENT].toFixed(0)} A  ${telem[TELEM_F32.MAH].toFixed(0)} mAh\n` +
     `rpm ${[0, 1, 2, 3].map((i) => (telem[TELEM_F32.RPM_0 + i] / 1000).toFixed(1)).join(' ')} k\n` +
-    `${(telem[TELEM_F32.SPEED] * 3.6).toFixed(0)} km/h   alt ${telem[TELEM_F32.ALTITUDE].toFixed(1)} m`;
+    `${(telem[TELEM_F32.SPEED] * 3.6).toFixed(0)} km/h   alt ${telem[TELEM_F32.ALTITUDE].toFixed(1)} m` +
+    (windSettings.enabled ? `\nwind ${windSettings.speedMs.toFixed(1)} m/s → ${Math.round(windSettings.directionDeg)}°` : '');
 
   hudTR.textContent =
     (telem[TELEM_F32.ARMING_FLAGS]

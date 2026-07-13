@@ -14,6 +14,7 @@ const rules: LobbyRules = {
   aircraft: 'aer-elite-11',
   terrain: { profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1 },
   damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
+  wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0.25, seed: 4815 },
 };
 
 const snapshot: PilotSnapshot = {

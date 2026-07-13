@@ -16,6 +16,7 @@ import {
   conformCourseToTerrain, DEFAULT_TERRAIN, TerrainField, type TerrainSettings,
 } from '../map/terrain';
 import { LENS_PROFILES, type LensProfileId } from './lensProfiles';
+import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from '../physics/wind';
 
 export interface RenderSettings {
   fovDeg: number; // vertical FOV
@@ -52,6 +53,7 @@ export class SimRenderer {
   private courseAssets!: CourseAssets;
   private sourceCourse: CourseItem[] = COURSE;
   private terrain = new TerrainField(DEFAULT_TERRAIN);
+  private wind: WindSettings = { ...DEFAULT_WIND };
   private nedMatrix = new THREE.Matrix4();
   private threeMatrix = new THREE.Matrix4();
   /** Solid world-anchored wrapping grass fills the near field at launch height. */
@@ -237,7 +239,7 @@ export class SimRenderer {
     scene.add(new THREE.HemisphereLight(0xd8ecff, 0x3e4d33, 1.25));
     this.courseAssets = buildCourseAssets(
       this.renderer.capabilities.getMaxAnisotropy(),
-      conformCourseToTerrain(this.sourceCourse, this.terrain), this.terrain,
+      conformCourseToTerrain(this.sourceCourse, this.terrain), this.terrain, this.wind,
     );
     scene.add(...this.courseAssets.objects);
   }
@@ -257,11 +259,18 @@ export class SimRenderer {
     this.rebuildCourseAssets();
   }
 
+  setWind(settings: WindSettings): void {
+    this.wind = sanitizeWindSettings(settings);
+    this.rebuildCourseAssets();
+  }
+
   private rebuildCourseAssets(): void {
     for (const object of this.courseAssets.objects) this.scene.remove(object);
     this.courseAssets.dispose();
     const conformed = conformCourseToTerrain(this.sourceCourse, this.terrain);
-    this.courseAssets = buildCourseAssets(this.renderer.capabilities.getMaxAnisotropy(), conformed, this.terrain);
+    this.courseAssets = buildCourseAssets(
+      this.renderer.capabilities.getMaxAnisotropy(), conformed, this.terrain, this.wind,
+    );
     this.scene.add(...this.courseAssets.objects);
   }
 

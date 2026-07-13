@@ -21,7 +21,7 @@ export async function decodeLobbyTrack(
 }
 
 type ConfigurationFields = Pick<
-  LobbyRules, 'trackHash' | 'raceMode' | 'laps' | 'gridSlots' | 'aircraft' | 'terrain' | 'damage'
+  LobbyRules, 'trackHash' | 'raceMode' | 'laps' | 'gridSlots' | 'aircraft' | 'terrain' | 'damage' | 'wind'
 >;
 
 export async function hashLobbyConfiguration(fields: ConfigurationFields): Promise<string> {
@@ -33,6 +33,7 @@ export async function hashLobbyConfiguration(fields: ConfigurationFields): Promi
     aircraft: fields.aircraft,
     terrain: fields.terrain,
     damage: fields.damage,
+    wind: fields.wind,
   }));
 }
 

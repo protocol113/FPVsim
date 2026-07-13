@@ -27,6 +27,14 @@ A browser-based FPV drone simulator that runs **real Betaflight firmware** (SITL
 - Live MSP connection to app.betaflight.com (paste-CLI-diff instead)
 - Multiple maps, lap timing, DVR, multiplayer
 
+> **2026-07-12 post-MVP scope expansion (owner-directed):** the MVP above is
+> complete and the product goal now explicitly includes multiple landscapes,
+> a full track editor/sharing, racing, multiplayer, replay ghosts, damage, and
+> optional wind. These are no longer prohibited for post-MVP work. Wind must
+> remain deterministic, default off, use relative air velocity in the existing
+> force/moment model (not a random world-force shortcut), be included in lobby
+> configuration identity, and preserve the 8 kHz/integrated-graphics gates.
+
 ## Architecture
 
 Four domains:
@@ -63,7 +71,7 @@ Frames: NED body/earth matching the SITL packet convention. All state SI.
 
 ### Rigid body
 - ṗ = v
-- v̇ = −g·z_W + c·z_B − R·D·Rᵀ·v  (Faessler RA-L 2018 form; c = mass-normalized collective thrust)
+- v̇ = −g·z_W + c·z_B − R·D·Rᵀ·(v−v_wind)  (Faessler RA-L 2018 form; c = mass-normalized collective thrust)
 - Ṙ = R·ω̂
 - ω̇ = J⁻¹(τ − ω×Jω − τ_g − A·Rᵀ·v − B·ω)
 
