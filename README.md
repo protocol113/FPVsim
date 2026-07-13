@@ -79,6 +79,16 @@ CLI-diff-changes-flight.
 
 `DECISIONS.md` is the full build log. `SPEC.md` is the authoritative design.
 
+## Track editor
+
+Press **TRACK** in the lower-right corner. The top-down editor supports palette
+placement, drag positioning, exact X/Z/yaw/size fields, duplicate/delete,
+default or blank tracks, browser save/load, JSON import/export, and **Fly this
+track**. Applying a track rebuilds merged Three.js assets and Rapier colliders
+from the same serialized item array, so visible geometry remains collision
+geometry. The palette includes standard and 4 m gates, flags, pylons, crates,
+start/finish arches, sponsor walls, and low limbo hurdles.
+
 ## Licensing
 
 - `betaflight-sitl-wasm/` and the shipped `bf_sitl.wasm`/`bf_sitl.mjs` are

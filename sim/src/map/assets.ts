@@ -527,6 +527,7 @@ export function buildCourseAssets(maxAnisotropy: number, course: readonly Course
         break;
       }
 
+      case 'hurdle':
       case 'arch': {
         for (const c of item.colliders) {
           if (c.kind !== 'box') continue;

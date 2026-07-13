@@ -8,6 +8,7 @@ import { InputManager } from './input/input';
 import { startCalibration } from './input/wizard';
 import { SimRenderer, defaultRenderSettings } from './render/scene';
 import { LENS_PROFILES, type LensProfileId } from './render/lensProfiles';
+import { TrackEditor } from './map/editor';
 import {
   AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
@@ -49,6 +50,7 @@ const throttleFill = document.getElementById('throttle-fill')!;
 const toastEl = document.getElementById('toast')!;
 const panel = document.getElementById('panel')!;
 const configToggle = document.getElementById('config-toggle') as HTMLButtonElement;
+const trackToggle = document.getElementById('track-toggle') as HTMLButtonElement;
 
 const RATE_AXES = ['roll', 'pitch', 'yaw'] as const;
 const RATE_COLS = [
@@ -104,6 +106,13 @@ function saveRenderSettings(): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
+const trackEditor = new TrackEditor((course, name) => {
+  renderer.setCourse(course);
+  worker.postMessage({ type: 'course-update', course });
+  Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
+  toast(`track applied: ${name} · ${course.length} objects`);
+});
+trackToggle.addEventListener('click', () => trackEditor.open());
 
 function armingBlockText(flags: number): string {
   const reasons: string[] = [];

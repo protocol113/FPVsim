@@ -31,7 +31,7 @@ export interface CylinderSpec {
 export type ColliderSpec = BoxSpec | CylinderSpec;
 
 export interface CourseItem {
-  type: 'gate' | 'flag' | 'pylon' | 'box' | 'arch' | 'wall';
+  type: 'gate' | 'flag' | 'pylon' | 'box' | 'arch' | 'wall' | 'hurdle';
   /** ground-anchor position in three.js world space (y = 0 on the ground) */
   position: [number, number, number];
   /** yaw about world Y, radians */
@@ -131,7 +131,20 @@ export function wall(x: number, z: number, yawDeg = 0, width = 6, height = 2.5):
   };
 }
 
-export type CourseAssetId = 'gate-5ft' | 'gate-large' | 'flag' | 'pylon' | 'crate' | 'arch' | 'wall';
+/** Low limbo/hurdle element: fly over it or commit to the narrow space below. */
+export function hurdle(x: number, z: number, yawDeg = 0, width = 4, height = 1.8): CourseItem {
+  const t = 0.18;
+  return {
+    type: 'hurdle', position: [x, 0, z], yaw: d2r(yawDeg), size: width,
+    colliders: [
+      { kind: 'box', center: [-width / 2 - t / 2, height / 2, 0], size: [t, height, t] },
+      { kind: 'box', center: [width / 2 + t / 2, height / 2, 0], size: [t, height, t] },
+      { kind: 'box', center: [0, height, 0], size: [width + 2 * t, t, t] },
+    ],
+  };
+}
+
+export type CourseAssetId = 'gate-5ft' | 'gate-large' | 'flag' | 'pylon' | 'crate' | 'arch' | 'wall' | 'hurdle';
 
 export const COURSE_ASSET_CATALOG: ReadonlyArray<{ id: CourseAssetId; label: string }> = [
   { id: 'gate-5ft', label: '5 ft race gate' },
@@ -141,6 +154,7 @@ export const COURSE_ASSET_CATALOG: ReadonlyArray<{ id: CourseAssetId; label: str
   { id: 'crate', label: 'crate obstacle' },
   { id: 'arch', label: 'start/finish arch' },
   { id: 'wall', label: 'sponsor wall' },
+  { id: 'hurdle', label: 'limbo hurdle' },
 ];
 
 export function createCourseItem(id: CourseAssetId, x: number, z: number, yawDeg = 0): CourseItem {
@@ -152,6 +166,7 @@ export function createCourseItem(id: CourseAssetId, x: number, z: number, yawDeg
     case 'crate': return box(x, z, 3, yawDeg);
     case 'arch': return arch(x, z, yawDeg, 8, 6);
     case 'wall': return wall(x, z, yawDeg, 6, 2.5);
+    case 'hurdle': return hurdle(x, z, yawDeg, 4, 1.8);
   }
 }
 
