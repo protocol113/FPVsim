@@ -1,4 +1,4 @@
-import { cloneCourse, type CourseItem } from './course';
+import { cloneCourse, createCourseItem, type CourseAssetId, type CourseItem } from './course';
 
 export interface TrackEditSnapshot {
   course: CourseItem[];
@@ -43,6 +43,15 @@ export class TrackEditHistory {
 
 export function snap(value: number, increment: number): number {
   return increment > 0 ? Math.round(value / increment) * increment : value;
+}
+
+/** Shared by click placement and palette drag/drop so both author identical data. */
+export function createSnappedCourseItem(
+  asset: CourseAssetId, x: number, z: number, increment: number, id: string,
+): CourseItem {
+  const item = createCourseItem(asset, snap(x, increment), snap(z, increment));
+  item.id = id;
+  return item;
 }
 
 export function translatedSelection(

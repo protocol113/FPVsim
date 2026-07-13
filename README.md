@@ -158,8 +158,10 @@ timing/results, and real-WebSocket multiplayer authority.
 
 ## Track editor
 
-Press **TRACK** in the lower-right corner. The 3D editor supports orbit/pan/zoom,
-3D placement, raycast selection, Shift multi-selection, W/E/S
+Press **TRACK** in the lower-right corner. Drag any asset card directly onto the
+3D terrain; a cyan ghost shows its exact snapped collider footprint before the
+drop. Clicking a card and then terrain remains the keyboard/touch-friendly
+fallback. The editor also supports orbit/pan/zoom, raycast selection, Shift multi-selection, W/E/S
 translate/rotate/scale gizmos, configurable snapping, undo/redo, copy/paste,
 exact X/Y/Z plus pitch/yaw/roll/size fields, duplicate/delete, default or blank tracks, browser
 library save/load, portable `.fpvtrack.json` import/export, compressed
@@ -169,7 +171,7 @@ data is deeply validated first. Track files also carry the exact landscape
 shape, surface, relief, and seed; v1–v3 tracks migrate to flat terrain. The
 editor renders that same deterministic heightfield, places assets by raycast
 onto its surface, and treats authored Y as clearance above local ground.
-Editor previews are built directly from each
+Drop previews and editor objects are built directly from each
 object's collider primitives. Applying a track then rebuilds
 the optimized merged race assets and Rapier colliders from the same serialized
 item array, so visible geometry remains collision geometry. The palette includes

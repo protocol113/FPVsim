@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gate, flag } from '../course';
-import { snap, TrackEditHistory, translatedSelection } from '../editor-state';
+import { createSnappedCourseItem, snap, TrackEditHistory, translatedSelection } from '../editor-state';
 
 describe('track editor state', () => {
   it('undoes and redoes immutable collider-complete snapshots', () => {
@@ -21,5 +21,13 @@ describe('track editor state', () => {
     expect(moved[0].position).toEqual([0.5, 0, -0.25]);
     expect(moved[1].position).toEqual([2.5, 0, 2.75]);
     expect(snap(1.24, 0.5)).toBe(1);
+  });
+
+  it('creates the collider-complete snapped item shared by click and drag placement', () => {
+    const item = createSnappedCourseItem('dive-gate', 1.24, -2.26, 0.5, 'drop-id');
+    expect(item.id).toBe('drop-id');
+    expect(item.position).toEqual([1, 4, -2.5]);
+    expect(item.rotation).toBeDefined();
+    expect(item.colliders).toHaveLength(6);
   });
 });

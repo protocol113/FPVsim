@@ -21,6 +21,8 @@ export class TrackEditorViewport {
   private readonly orbit: OrbitControls;
   private readonly transform: TransformControls;
   private readonly content = new THREE.Group();
+  private readonly dropPreview = new THREE.Group();
+  private dropPreviewShapeKey = '';
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly grid: THREE.GridHelper;
@@ -44,6 +46,7 @@ export class TrackEditorViewport {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.setClearColor(0x10251b, 1);
     this.scene.add(this.content);
+    this.scene.add(this.dropPreview);
     this.scene.add(new THREE.HemisphereLight(0xddeeff, 0x31452f, 2.2));
     this.grid = new THREE.GridHelper(1200, 120, 0x58796a, 0x294738);
     this.grid.position.y = 0.012;
@@ -110,6 +113,59 @@ export class TrackEditorViewport {
     this.transform.setTranslationSnap(increment || null);
     this.transform.setRotationSnap(increment ? THREE.MathUtils.degToRad(5) : null);
     this.transform.setScaleSnap(increment || null);
+  }
+
+  groundPointAtClient(clientX: number, clientY: number): { x: number; z: number } | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0
+      || clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    this.pointer.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = this.raycaster.intersectObject(this.terrainMesh, false)[0];
+    return hit ? { x: hit.point.x, z: hit.point.z } : null;
+  }
+
+  /** Translucent preview is built from the exact serialized collider primitives. */
+  previewPlacement(item: CourseItem): void {
+    const shapeKey = JSON.stringify(item.colliders);
+    if (shapeKey !== this.dropPreviewShapeKey) {
+      this.clearDropPreview();
+      this.dropPreviewShapeKey = shapeKey;
+      for (const spec of item.colliders) {
+        const geometry = spec.kind === 'box'
+          ? new THREE.BoxGeometry(...spec.size)
+          : new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height, 14);
+        const material = new THREE.MeshBasicMaterial({
+          color: 0x6cecff, transparent: true, opacity: 0.48, depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(...spec.center);
+        this.dropPreview.add(mesh);
+      }
+    }
+    this.dropPreview.position.set(
+      item.position[0], terrainConformedY(item.position, this.terrain), item.position[2],
+    );
+    this.dropPreview.quaternion.set(...itemQuaternion(item));
+    this.dropPreview.visible = true;
+  }
+
+  clearDropPreview(): void {
+    for (const child of [...this.dropPreview.children]) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        const materials = Array.isArray(child.material) ? child.material : [child.material];
+        materials.forEach((material) => material.dispose());
+      }
+      this.dropPreview.remove(child);
+    }
+    this.dropPreview.visible = false;
+    this.dropPreviewShapeKey = '';
+    this.dropPreview.position.set(0, 0, 0);
+    this.dropPreview.quaternion.identity();
   }
 
   sync(
@@ -227,6 +283,7 @@ export class TrackEditorViewport {
     this.resizeObserver.disconnect();
     this.orbit.dispose();
     this.transform.dispose();
+    this.clearDropPreview();
     this.terrainMesh.geometry.dispose();
     const materials = Array.isArray(this.terrainMesh.material) ? this.terrainMesh.material : [this.terrainMesh.material];
     materials.forEach((material) => material.dispose());

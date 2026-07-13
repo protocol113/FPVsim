@@ -3,7 +3,6 @@ import {
   COURSE,
   COURSE_ASSET_CATALOG,
   cloneCourse,
-  createCourseItem,
   gate,
   flag,
   pylon,
@@ -14,7 +13,7 @@ import {
   type CourseAssetId,
   type CourseItem,
 } from './course';
-import { TrackEditHistory, snap } from './editor-state';
+import { createSnappedCourseItem, TrackEditHistory, snap } from './editor-state';
 import { TrackEditorViewport, type EditorTransformMode } from './editor-viewport';
 import { loadTrackLibrary, removeTrack, storeTrack } from './track-library';
 import {
@@ -60,6 +59,8 @@ export class TrackEditor {
   private race: AuthoredRace | null = null;
   private routeMode = false;
   private terrain: TerrainSettings;
+  private draggingAsset: CourseAssetId | null = null;
+  private dragPreviewKey = '';
 
   constructor(private readonly onApply: (
     course: CourseItem[], name: string, race: AuthoredRace | null, trackId: string, terrain: TerrainSettings,
@@ -77,8 +78,8 @@ export class TrackEditor {
         <label>surface <select id="te-terrain-theme" style="width:150px">${TERRAIN_THEMES.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}</select></label>
         <label>relief <input id="te-terrain-relief" type="range" min="25" max="200" step="5"><span id="te-terrain-relief-v"></span></label>
         <label>seed <input id="te-terrain-seed" type="number" step="1" style="width:90px"></label>
-        <h3>assets</h3><select id="te-asset" style="width:100%">${COURSE_ASSET_CATALOG.map((a) => `<option value="${a.id}">${a.label}</option>`).join('')}</select>
-        <button id="te-place" style="width:100%;margin-top:6px">PLACE ASSET</button>
+        <h3>assets</h3><div style="color:#8fc8ef;font-size:11px;margin-bottom:5px">drag into the world · or click then click terrain</div>
+        <div id="te-palette" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">${COURSE_ASSET_CATALOG.map((a) => `<button type="button" draggable="true" data-asset="${a.id}" title="Drag ${a.label} into the world" style="min-height:42px;padding:5px;cursor:grab;background:#172b3a;color:#d7e6ef;border:1px solid #385267;border-radius:4px;font:11px/1.2 ui-monospace,monospace">${a.label}</button>`).join('')}</div>
         <div style="margin-top:8px"><button id="te-move">move W</button><button id="te-rotate">rotate E</button><button id="te-scale">scale S</button></div>
         <div style="margin-top:8px"><button id="te-undo">undo</button><button id="te-redo">redo</button><label style="margin-left:8px">snap <select id="te-snap"><option value="0">off</option><option value="0.1" selected>0.1 m</option><option value="0.25">0.25 m</option><option value="0.5">0.5 m</option><option value="1">1 m</option></select></label></div>
         <h3>selected object(s)</h3><div id="te-none">select an object · shift-click adds</div><div id="te-fields" style="display:none">
@@ -117,7 +118,7 @@ export class TrackEditor {
   }
 
   open(): void { this.root.style.display = 'block'; this.viewport.setActive(true); this.fit(); this.draw(); }
-  close(): void { this.root.style.display = 'none'; this.viewport.setActive(false); }
+  close(): void { this.endAssetDrag(); this.root.style.display = 'none'; this.viewport.setActive(false); }
   setTerrain(settings: TerrainSettings): void {
     this.terrain = sanitizeTerrainSettings(settings);
     this.viewport.setTerrain(this.terrain);
@@ -132,8 +133,51 @@ export class TrackEditor {
     q('te-move').onclick = () => mode('translate'); q('te-rotate').onclick = () => mode('rotate'); q('te-scale').onclick = () => mode('scale');
     q('te-undo').onclick = () => this.restore(this.history.undo(this.snapshot()));
     q('te-redo').onclick = () => this.restore(this.history.redo(this.snapshot()));
-    q<HTMLSelectElement>('te-asset').onchange = (e) => { this.asset = (e.currentTarget as HTMLSelectElement).value as CourseAssetId; };
-    q<HTMLButtonElement>('te-place').onclick = () => { this.placing = true; this.viewport.setPlacing(true); q('te-status').textContent = 'click the ground to place'; };
+    const assetIds = new Set(COURSE_ASSET_CATALOG.map((entry) => entry.id));
+    const paletteButtons = [...this.root.querySelectorAll<HTMLButtonElement>('#te-palette [data-asset]')];
+    for (const button of paletteButtons) {
+      const asset = button.dataset.asset as CourseAssetId;
+      button.onclick = () => {
+        this.asset = asset;
+        this.placing = true;
+        this.viewport.setPlacing(true);
+        paletteButtons.forEach((entry) => entry.setAttribute('aria-pressed', String(entry === button)));
+        q('te-status').textContent = `click terrain to place ${button.textContent?.toLowerCase()}`;
+        this.draw();
+      };
+      button.ondragstart = (event) => {
+        this.draggingAsset = asset;
+        event.dataTransfer?.setData('application/x-fpvsim-asset', asset);
+        event.dataTransfer?.setData('text/plain', asset);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy';
+        button.style.opacity = '0.55';
+      };
+      button.ondragend = () => { button.style.opacity = ''; this.endAssetDrag(); };
+    }
+    this.canvas.addEventListener('dragover', (event) => {
+      const asset = this.draggingAsset;
+      if (!asset || !assetIds.has(asset)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      const point = this.viewport.groundPointAtClient(event.clientX, event.clientY);
+      if (!point) { this.viewport.clearDropPreview(); this.dragPreviewKey = ''; return; }
+      const x = snap(point.x, this.snapIncrement), z = snap(point.z, this.snapIncrement);
+      const key = `${asset}:${x}:${z}`;
+      if (key !== this.dragPreviewKey) {
+        this.dragPreviewKey = key;
+        this.viewport.previewPlacement(createSnappedCourseItem(asset, x, z, 0, 'drop-preview'));
+      }
+    });
+    this.canvas.addEventListener('dragleave', () => { this.viewport.clearDropPreview(); this.dragPreviewKey = ''; });
+    this.canvas.addEventListener('drop', (event) => {
+      event.preventDefault();
+      const transferred = event.dataTransfer?.getData('application/x-fpvsim-asset') as CourseAssetId | undefined;
+      const asset = this.draggingAsset ?? transferred;
+      const point = this.viewport.groundPointAtClient(event.clientX, event.clientY);
+      if (asset && assetIds.has(asset) && point) this.placeAssetAt(asset, point.x, point.z);
+      else q('te-status').textContent = 'drop the asset onto visible terrain';
+      this.endAssetDrag();
+    });
     q<HTMLInputElement>('te-name').oninput = (e) => { this.name = (e.currentTarget as HTMLInputElement).value; };
     const terrainChanged = (): void => {
       this.terrain = sanitizeTerrainSettings({
@@ -262,13 +306,23 @@ export class TrackEditor {
 
   private place3D(x: number, z: number): void {
     if (!this.placing) return;
+    this.placeAssetAt(this.asset, x, z);
+  }
+
+  private placeAssetAt(asset: CourseAssetId, x: number, z: number): void {
     this.history.capture(this.course, this.selectedSet);
-    const item = createCourseItem(this.asset, snap(x, this.snapIncrement), snap(z, this.snapIncrement));
-    item.id = newCourseObjectId();
+    const item = createSnappedCourseItem(asset, x, z, this.snapIncrement, newCourseObjectId());
     this.course.push(item);
     this.selected = this.course.length - 1; this.selectedSet = new Set([this.selected]);
     this.placing = false; this.viewport.setPlacing(false);
-    this.root.querySelector('#te-status')!.textContent = 'asset placed'; this.syncFields(); this.draw();
+    this.root.querySelector('#te-status')!.textContent = `${COURSE_ASSET_CATALOG.find((entry) => entry.id === asset)?.label ?? 'asset'} placed · undo removes it`;
+    this.syncFields(); this.draw();
+  }
+
+  private endAssetDrag(): void {
+    this.draggingAsset = null;
+    this.dragPreviewKey = '';
+    this.viewport?.clearDropPreview();
   }
 
   private transform3D(index: number, position: [number, number, number], rotation: CourseQuaternion, size: number): void {
