@@ -220,14 +220,17 @@ export class QuadDynamics {
         (equivalentDeltaSpeed - p.lensCrackThreshold) / Math.max(p.lensCrackThreshold, 1e-6),
         1,
       );
-      if (roll < p.lensCrackChance * (0.35 + 0.65 * excessRatio)) {
+      // A glancing just-over-threshold hit should almost never damage optics;
+      // probability ramps quadratically toward truly hard nose strikes.
+      const impactWeight = 0.12 + 0.88 * excessRatio * excessRatio;
+      if (roll < p.lensCrackChance * impactWeight) {
         this.s.lensCrackSeverity = Math.min(1, Math.max(
           this.s.lensCrackSeverity,
           0.22 + 0.68 * excessRatio,
         ));
       }
       const focusRoll = ((h ^ 0xa511e9b3) >>> 0) / 4294967296;
-      if (focusRoll < p.cameraDefocusChance * (0.25 + 0.75 * excessRatio)) {
+      if (focusRoll < p.cameraDefocusChance * impactWeight) {
         this.s.cameraDefocus = Math.min(1, Math.max(this.s.cameraDefocus, 0.25 + 0.55 * excessRatio));
       }
     }
