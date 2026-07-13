@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import {
   COURSE,
   COURSE_ASSET_CATALOG,
@@ -20,11 +21,12 @@ import {
   createTrackPackage, decodeTrackShare, encodeTrackShare, parseTrackPackage, trackDownloadName,
   identifyCourse, inferRaceCheckpointIds, newCourseObjectId, type AuthoredRace, type TrackPackage,
 } from './track-package';
+import { itemQuaternion, type CourseQuaternion } from './course-transform';
 
 function resized(item: CourseItem, size: number): CourseItem {
   const [x, , z] = item.position;
   const yaw = item.yaw * 180 / Math.PI;
-  switch (item.type) {
+  const result = (() => { switch (item.type) {
     case 'gate': return gate(x, z, yaw, size);
     case 'flag': return flag(x, z, yaw, size);
     case 'pylon': return pylon(x, z, size);
@@ -32,7 +34,10 @@ function resized(item: CourseItem, size: number): CourseItem {
     case 'arch': return arch(x, z, yaw, size);
     case 'wall': return wall(x, z, yaw, size);
     case 'hurdle': return hurdle(x, z, yaw, size);
-  }
+  } })();
+  result.position[1] = item.position[1];
+  result.rotation = item.rotation ? [...item.rotation] : undefined;
+  return result;
 }
 
 export class TrackEditor {
@@ -67,8 +72,8 @@ export class TrackEditor {
         <div style="margin-top:8px"><button id="te-move">move W</button><button id="te-rotate">rotate E</button><button id="te-scale">scale S</button></div>
         <div style="margin-top:8px"><button id="te-undo">undo</button><button id="te-redo">redo</button><label style="margin-left:8px">snap <select id="te-snap"><option value="0">off</option><option value="0.1" selected>0.1 m</option><option value="0.25">0.25 m</option><option value="0.5">0.5 m</option><option value="1">1 m</option></select></label></div>
         <h3>selected object(s)</h3><div id="te-none">select an object · shift-click adds</div><div id="te-fields" style="display:none">
-          <label>X m <input id="te-x" type="number" step="0.1"></label><label>Z m <input id="te-z" type="number" step="0.1"></label>
-          <label>yaw ° <input id="te-yaw" type="number" step="5"></label><label>size m <input id="te-size" type="number" min="0.1" step="0.1"></label>
+          <label>X m <input id="te-x" type="number" step="0.1"></label><label>Y m <input id="te-y" type="number" step="0.1"></label><label>Z m <input id="te-z" type="number" step="0.1"></label>
+          <label>pitch ° <input id="te-pitch" type="number" step="5"></label><label>yaw ° <input id="te-yaw" type="number" step="5"></label><label>roll ° <input id="te-roll" type="number" step="5"></label><label>size m <input id="te-size" type="number" min="0.1" step="0.1"></label>
           <div><button id="te-duplicate">duplicate</button><button id="te-delete">delete</button><button id="te-copy">copy</button><button id="te-paste">paste</button></div>
         </div>
         <h3>race setup</h3>
@@ -91,7 +96,7 @@ export class TrackEditor {
     this.viewport = new TrackEditorViewport(this.canvas, {
       select: (index, additive) => this.select3D(index, additive),
       place: (x, z) => this.place3D(x, z),
-      transform: (index, x, z, yaw, size) => this.transform3D(index, x, z, yaw, size),
+      transform: (index, position, rotation, size) => this.transform3D(index, position, rotation, size),
     });
     this.bind();
     this.syncRaceFields();
@@ -119,12 +124,20 @@ export class TrackEditor {
       const next = resized(old, Math.max(0.1, Number(q<HTMLInputElement>('te-size').value)));
       next.id = old.id;
       next.position[0] = Number(q<HTMLInputElement>('te-x').value);
+      next.position[1] = Number(q<HTMLInputElement>('te-y').value);
       next.position[2] = Number(q<HTMLInputElement>('te-z').value);
-      next.yaw = Number(q<HTMLInputElement>('te-yaw').value) * Math.PI / 180;
+      const euler = new THREE.Euler(
+        THREE.MathUtils.degToRad(Number(q<HTMLInputElement>('te-pitch').value)),
+        THREE.MathUtils.degToRad(Number(q<HTMLInputElement>('te-yaw').value)),
+        THREE.MathUtils.degToRad(Number(q<HTMLInputElement>('te-roll').value)), 'YXZ',
+      );
+      const rotation = new THREE.Quaternion().setFromEuler(euler);
+      next.rotation = [rotation.x, rotation.y, rotation.z, rotation.w];
+      next.yaw = euler.y;
       this.course[this.selected] = next;
       this.draw();
     };
-    for (const id of ['te-x', 'te-z', 'te-yaw', 'te-size']) {
+    for (const id of ['te-x', 'te-y', 'te-z', 'te-pitch', 'te-yaw', 'te-roll', 'te-size']) {
       const input = q<HTMLInputElement>(id);
       input.onfocus = () => this.history.capture(this.course, this.selectedSet);
       input.oninput = update;
@@ -178,7 +191,16 @@ export class TrackEditor {
   private syncFields(): void {
     const q = <T extends HTMLElement>(id: string): T => this.root.querySelector(`#${id}`)! as T;
     q('te-none').style.display = this.selected < 0 ? '' : 'none'; q('te-fields').style.display = this.selected < 0 ? 'none' : '';
-    if (this.selected < 0) return; const item = this.course[this.selected]; q<HTMLInputElement>('te-x').value = item.position[0].toFixed(1); q<HTMLInputElement>('te-z').value = item.position[2].toFixed(1); q<HTMLInputElement>('te-yaw').value = (item.yaw * 180 / Math.PI).toFixed(0); q<HTMLInputElement>('te-size').value = item.size.toFixed(2);
+    if (this.selected < 0) return;
+    const item = this.course[this.selected];
+    const euler = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...itemQuaternion(item)), 'YXZ');
+    q<HTMLInputElement>('te-x').value = item.position[0].toFixed(1);
+    q<HTMLInputElement>('te-y').value = item.position[1].toFixed(1);
+    q<HTMLInputElement>('te-z').value = item.position[2].toFixed(1);
+    q<HTMLInputElement>('te-pitch').value = THREE.MathUtils.radToDeg(euler.x).toFixed(0);
+    q<HTMLInputElement>('te-yaw').value = THREE.MathUtils.radToDeg(euler.y).toFixed(0);
+    q<HTMLInputElement>('te-roll').value = THREE.MathUtils.radToDeg(euler.z).toFixed(0);
+    q<HTMLInputElement>('te-size').value = item.size.toFixed(2);
   }
 
   private fit(): void {
@@ -212,12 +234,14 @@ export class TrackEditor {
     this.root.querySelector('#te-status')!.textContent = 'asset placed'; this.syncFields(); this.draw();
   }
 
-  private transform3D(index: number, x: number, z: number, yaw: number, size: number): void {
+  private transform3D(index: number, position: [number, number, number], rotation: CourseQuaternion, size: number): void {
     const old = this.course[index]; if (!old) return;
     this.history.capture(this.course, this.selectedSet);
     const next = resized(old, Math.max(0.1, size));
     next.id = old.id;
-    next.position[0] = snap(x, this.snapIncrement); next.position[2] = snap(z, this.snapIncrement); next.yaw = yaw;
+    next.position = position.map((value) => snap(value, this.snapIncrement)) as [number, number, number];
+    next.rotation = rotation;
+    next.yaw = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...rotation), 'YXZ').y;
     this.course[index] = next; this.syncFields(); this.draw();
   }
 

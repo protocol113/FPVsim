@@ -38,6 +38,8 @@ export interface CourseItem {
   position: [number, number, number];
   /** yaw about world Y, radians */
   yaw: number;
+  /** Full Three.js orientation [x,y,z,w]. Omitted by legacy yaw-only tracks. */
+  rotation?: [number, number, number, number];
   /**
    * Type-specific principal dimension:
    *  gate: aperture side length (square air-gate), m
@@ -146,11 +148,12 @@ export function hurdle(x: number, z: number, yawDeg = 0, width = 4, height = 1.8
   };
 }
 
-export type CourseAssetId = 'gate-5ft' | 'gate-large' | 'flag' | 'pylon' | 'crate' | 'arch' | 'wall' | 'hurdle';
+export type CourseAssetId = 'gate-5ft' | 'gate-large' | 'dive-gate' | 'flag' | 'pylon' | 'crate' | 'arch' | 'wall' | 'hurdle';
 
 export const COURSE_ASSET_CATALOG: ReadonlyArray<{ id: CourseAssetId; label: string }> = [
   { id: 'gate-5ft', label: '5 ft race gate' },
   { id: 'gate-large', label: '4 m large gate' },
+  { id: 'dive-gate', label: 'pitched dive gate' },
   { id: 'flag', label: 'race flag' },
   { id: 'pylon', label: 'inflatable pylon' },
   { id: 'crate', label: 'crate obstacle' },
@@ -163,6 +166,15 @@ export function createCourseItem(id: CourseAssetId, x: number, z: number, yawDeg
   switch (id) {
     case 'gate-5ft': return gate(x, z, yawDeg, 1.52, 2.1);
     case 'gate-large': return gate(x, z, yawDeg, 4, 3.2);
+    case 'dive-gate': {
+      const item = gate(x, z, yawDeg, 1.52, 2.1);
+      const pitch = d2r(60), yaw = d2r(yawDeg);
+      const sx = Math.sin(pitch / 2), cx = Math.cos(pitch / 2);
+      const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2);
+      item.position[1] = 4;
+      item.rotation = [cy * sx, sy * cx, -sy * sx, cy * cx];
+      return item;
+    }
     case 'flag': return flag(x, z, yawDeg, 3);
     case 'pylon': return pylon(x, z, 8);
     case 'crate': return box(x, z, 3, yawDeg);
@@ -176,6 +188,7 @@ export function cloneCourse(course: readonly CourseItem[]): CourseItem[] {
   return course.map((item) => ({
     ...item,
     position: [...item.position],
+    rotation: item.rotation ? [...item.rotation] : undefined,
     colliders: item.colliders.map((c) => c.kind === 'box'
       ? { ...c, center: [...c.center], size: [...c.size] }
       : { ...c, center: [...c.center] }),

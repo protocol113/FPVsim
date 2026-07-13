@@ -6,10 +6,18 @@ describe('track asset catalog', () => {
   it('creates collider-complete items for every editor asset', () => {
     for (const asset of COURSE_ASSET_CATALOG) {
       const item = createCourseItem(asset.id, 12, -8, 35);
-      expect(item.position).toEqual([12, 0, -8]);
+      expect(item.position[0]).toBe(12);
+      expect(item.position[2]).toBe(-8);
       expect(item.colliders.length).toBeGreaterThan(0);
       expect(item.colliders.every((c) => Number.isFinite(c.center[0]) && Number.isFinite(c.center[1]))).toBe(true);
     }
+  });
+
+  it('ships a flyable full-3D dive-gate prefab', () => {
+    const item = createCourseItem('dive-gate', 0, -20, 30);
+    expect(item.position[1]).toBeGreaterThan(0);
+    expect(item.rotation).toHaveLength(4);
+    expect(Math.hypot(...item.rotation!)).toBeCloseTo(1);
   });
 
   it('deep-clones editable positions and collider geometry', () => {

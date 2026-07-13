@@ -1,4 +1,5 @@
 import type { BoxSpec, CourseItem, CylinderSpec } from '../map/course';
+import { worldToLocal } from '../map/course-transform';
 import { conformCourseToTerrain, TerrainField, type TerrainSettings } from '../map/terrain';
 
 export interface VideoLinkSettings {
@@ -39,9 +40,7 @@ const smoothstep = (a: number, b: number, x: number): number => {
 };
 
 function localPoint(item: CourseItem, point: ArrayLike<number>): [number, number, number] {
-  const x = point[0] - item.position[0], z = point[2] - item.position[2];
-  const c = Math.cos(item.yaw), s = Math.sin(item.yaw);
-  return [c * x - s * z, point[1] - item.position[1], s * x + c * z];
+  return worldToLocal(item, point);
 }
 
 function segmentBox(a: ArrayLike<number>, b: ArrayLike<number>, collider: BoxSpec): boolean {

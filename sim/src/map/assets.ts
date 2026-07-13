@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { COURSE, BoxSpec, CylinderSpec, CourseItem } from './course';
+import { itemQuaternion } from './course-transform';
 import { DEFAULT_TERRAIN, TerrainField, type TerrainThemeId } from './terrain';
 import {
   DEFAULT_WIND, sanitizeWindSettings, windTravelYawThree, type WindSettings,
@@ -468,8 +469,12 @@ function mapBoxUVs(
 // course geometry — built from the collider specs so visuals == physics
 // ---------------------------------------------------------------------------
 
-function itemMatrix(pos: readonly number[], yaw: number): THREE.Matrix4 {
-  return new THREE.Matrix4().makeRotationY(yaw).setPosition(pos[0], pos[1], pos[2]);
+function itemMatrix(item: CourseItem): THREE.Matrix4 {
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(...item.position),
+    new THREE.Quaternion(...itemQuaternion(item)),
+    new THREE.Vector3(1, 1, 1),
+  );
 }
 
 function pushBox(list: THREE.BufferGeometry[], spec: BoxSpec, m: THREE.Matrix4, build: (g: THREE.BoxGeometry) => void): void {
@@ -499,7 +504,7 @@ export function buildCourseAssets(
   let gateNo = 0;
 
   for (const item of course) {
-    const m = itemMatrix(item.position, item.yaw);
+    const m = itemMatrix(item);
 
     switch (item.type) {
       case 'gate': {
@@ -552,7 +557,9 @@ export function buildCourseAssets(
         cloth.translate(clothW / 2 + c.radius, c.height - clothH / 2 - 0.03, 0);
         const windYaw = wind.enabled && wind.speedMs > 0.05
           ? windTravelYawThree(wind.directionDeg) : item.yaw;
-        cloth.applyMatrix4(itemMatrix(item.position, windYaw));
+        cloth.applyMatrix4(item.rotation
+          ? itemMatrix(item)
+          : new THREE.Matrix4().makeRotationY(windYaw).setPosition(...item.position));
         flagGeos.push(cloth);
         break;
       }

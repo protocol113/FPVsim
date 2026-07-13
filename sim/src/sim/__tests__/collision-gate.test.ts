@@ -16,6 +16,8 @@ import { SimLoop } from '../loop';
 import { defaultParams } from '../../physics/params';
 import { initCollision, CollisionWorld } from '../../physics/collision';
 import { Quat } from '../../physics/math3d';
+import { gate } from '../../map/course';
+import { localToWorld } from '../../map/course-transform';
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore - no types for the emscripten module
@@ -84,6 +86,16 @@ beforeAll(async () => {
 }, 120_000);
 
 describe('collision gate: course objects are solid', () => {
+  it('places a pitched and rolled frame at the exact shared visual transform', async () => {
+    const item = gate(4, -9, 0);
+    item.position[1] = 5;
+    item.rotation = [0.23911762, 0.36964381, -0.09904576, 0.8923991];
+    const tilted = await initCollision([item]);
+    const nedFromWorld = ([x, y, z]: readonly number[]): [number, number, number] => [-z, x, -y];
+    expect(tilted.query(nedFromWorld(localToWorld(item, [0, 2.2, 0])), QUAT_LEVEL)).toBe(0);
+    expect(tilted.query(nedFromWorld(localToWorld(item, item.colliders[0].center)), QUAT_LEVEL)).toBeGreaterThan(0);
+  });
+
   it('static geometry sanity: aperture free, frame solid, poles vertical', () => {
     // aperture center of gate(0,-30): free air
     expect(cw.query([30, 0, -2.2], QUAT_LEVEL)).toBe(0);

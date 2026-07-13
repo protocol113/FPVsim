@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { CourseItem } from './course';
+import { itemQuaternion, type CourseQuaternion } from './course-transform';
 
 export type EditorTransformMode = 'translate' | 'rotate' | 'scale';
 
 export interface EditorViewportCallbacks {
   select(index: number, additive: boolean): void;
   place(x: number, z: number): void;
-  transform(index: number, x: number, z: number, yaw: number, scale: number): void;
+  transform(index: number, position: [number, number, number], rotation: CourseQuaternion, scale: number): void;
 }
 
 /** Three.js authoring viewport. Preview geometry is built from collider specs. */
@@ -108,7 +109,7 @@ export class TrackEditorViewport {
     course.forEach((item, index) => {
       const group = new THREE.Group();
       group.position.set(item.position[0], item.position[1], item.position[2]);
-      group.rotation.y = item.yaw;
+      group.quaternion.set(...itemQuaternion(item));
       group.userData.index = index;
       const routeIndex = item.id ? routeOrder.get(item.id) : undefined;
       const color = selected.has(index) ? 0xfff36b
@@ -228,7 +229,12 @@ export class TrackEditorViewport {
     const group = this.itemGroups[this.activeIndex];
     if (!group) return;
     const uniformScale = Math.max(0.05, (group.scale.x + group.scale.y + group.scale.z) / 3);
-    this.callbacks.transform(this.activeIndex, group.position.x, group.position.z, group.rotation.y, this.transformStartSize * uniformScale);
+    this.callbacks.transform(
+      this.activeIndex,
+      [group.position.x, group.position.y, group.position.z],
+      [group.quaternion.x, group.quaternion.y, group.quaternion.z, group.quaternion.w],
+      this.transformStartSize * uniformScale,
+    );
   }
 
   private resize(): void {

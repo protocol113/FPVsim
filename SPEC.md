@@ -157,6 +157,8 @@ Load a sane 4.5+ default: acro, rates typical (e.g. actual rates 200 center / 67
 
 Three.js, one static map (flat ground + a grid of simple gates/boxes, merged geometry, baked/hemisphere lighting, no shadows), simple quad mesh, FPV camera with configurable tilt (default 25°) and FOV (default 4:3 150° diagonal equivalent — expose as setting). Resolution scale slider (default 0.8). Pose interpolated from physics SAB. Target 60 fps on integrated graphics.
 
+**2026-07-12 post-MVP correction:** Authored course objects are no longer constrained to upright yaw-only placement. Portable tracks may carry a normalized Three.js quaternion, and editor preview, merged flight visuals, Rapier primitives, RF obstruction, and race aperture timing must consume that same transform. Legacy yaw-only tracks remain valid and migrate on load.
+
 ## Input
 
 Gamepad API on main thread, rAF-cadence polling, axes mapped AETR with a mapping/calibration UI (min/center/max per axis, invert). Write normalized [-1,1]·1000+1500 style RC channels into SAB; FC worker converts to SITL RC input (SITL RC via fdm-adjacent RC packet or MSP RX — research the cleanest path; SITL supports RC via UDP 9004 in stock form, replace with the same in-memory mechanism).

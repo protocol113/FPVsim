@@ -20,7 +20,7 @@ describe('portable track packages', () => {
     expect(migrated.format).toBe('fpvsim-track');
     expect(migrated.name).toBe('Old Track');
     expect(migrated.course.map(({ id: _id, ...item }) => item)).toEqual(course);
-    expect(migrated.version).toBe(2);
+    expect(migrated.version).toBe(3);
     expect(migrated.race).toBeNull();
   });
 
@@ -34,6 +34,18 @@ describe('portable track packages', () => {
     expect(parseTrackPackage(track).race).toEqual(race);
     expect((await decodeTrackShare(await encodeTrackShare(track))).race).toEqual(race);
     expect(() => createTrackPackage('Bad', course, undefined, { ...race, checkpointIds: ['missing', course[1].id!] })).toThrow('invalid race');
+  });
+
+  it('preserves a normalized full-3D gate orientation and migrates v2 tracks', () => {
+    const item = gate(0, 0, 25);
+    item.rotation = [Math.sin(Math.PI / 12), 0, 0, Math.cos(Math.PI / 12)];
+    const track = createTrackPackage('Dive', [item]);
+    expect(parseTrackPackage(track).course[0].rotation).toEqual(item.rotation);
+    const v2 = { ...track, version: 2, course: track.course.map(({ rotation: _rotation, ...entry }) => entry) };
+    expect(parseTrackPackage(v2).version).toBe(3);
+    const invalid = structuredClone(track);
+    invalid.course[0].rotation = [0, 0, 0, 2];
+    expect(() => parseTrackPackage(invalid)).toThrow('invalid track geometry');
   });
 
   it('rejects malformed or pathological collider data', () => {

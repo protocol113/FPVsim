@@ -1,4 +1,5 @@
 import type { CourseItem } from '../map/course';
+import { itemAxes, localToWorld } from '../map/course-transform';
 import type { AuthoredRace } from '../map/track-package';
 
 export interface RaceCheckpoint {
@@ -6,8 +7,12 @@ export interface RaceCheckpoint {
   label: string;
   /** Three.js world-space aperture center. */
   position: [number, number, number];
-  /** Gate yaw about world Y. Forward travel is local -Z. */
+  /** Horizontal heading retained for a level starting grid. */
   yaw: number;
+  /** Full 3D aperture basis in Three world space. */
+  right?: [number, number, number];
+  up?: [number, number, number];
+  forward?: [number, number, number];
   width: number;
   height: number;
 }
@@ -26,6 +31,17 @@ export type RaceEvent =
   | { type: 'lap'; atUs: number; lap: number; lapUs: number; raceUs: number; bestLapUs: number; nextCheckpoint: number }
   | { type: 'finish'; atUs: number; laps: number; raceUs: number; bestLapUs: number };
 
+function checkpointAxes(checkpoint: RaceCheckpoint): {
+  right: [number, number, number]; up: [number, number, number]; forward: [number, number, number];
+} {
+  const sin = Math.sin(checkpoint.yaw), cos = Math.cos(checkpoint.yaw);
+  return {
+    right: checkpoint.right ?? [cos, 0, -sin],
+    up: checkpoint.up ?? [0, 1, 0],
+    forward: checkpoint.forward ?? [-sin, 0, -cos],
+  };
+}
+
 function checkpointFromItem(item: CourseItem, index: number): RaceCheckpoint | null {
   if (item.type !== 'gate' && item.type !== 'arch') return null;
   let centerY: number;
@@ -40,11 +56,14 @@ function checkpointFromItem(item: CourseItem, index: number): RaceCheckpoint | n
     height = tower?.kind === 'box' ? tower.size[1] : item.size * 0.72;
     centerY = height / 2;
   }
+  const axes = itemAxes(item);
+  const position = localToWorld(item, [0, centerY, 0]);
   return {
     id: item.id ?? `item-${index}`,
     label: item.type === 'arch' ? 'start / finish' : `gate ${index}`,
-    position: [item.position[0], centerY, item.position[2]],
-    yaw: item.yaw,
+    position,
+    yaw: Math.atan2(-axes.forward[0], -axes.forward[2]),
+    ...axes,
     width: item.size,
     height,
   };
@@ -226,20 +245,21 @@ export class RaceTracker {
   }
 
   private crossingFraction(checkpoint: RaceCheckpoint, from: ArrayLike<number>, to: ArrayLike<number>): number | null {
-    const sin = Math.sin(checkpoint.yaw);
-    const cos = Math.cos(checkpoint.yaw);
-    // Forward points down the object's local -Z axis.
-    const nx = -sin;
-    const nz = -cos;
-    const d0 = (from[0] - checkpoint.position[0]) * nx + (from[2] - checkpoint.position[2]) * nz;
-    const d1 = (to[0] - checkpoint.position[0]) * nx + (to[2] - checkpoint.position[2]) * nz;
+    const axes = checkpointAxes(checkpoint);
+    const relative = (point: ArrayLike<number>, axis: ArrayLike<number>): number =>
+      (point[0] - checkpoint.position[0]) * axis[0]
+      + (point[1] - checkpoint.position[1]) * axis[1]
+      + (point[2] - checkpoint.position[2]) * axis[2];
+    const d0 = relative(from, axes.forward);
+    const d1 = relative(to, axes.forward);
     if (d0 > 0 || d1 <= 0 || d1 === d0) return null;
     const fraction = -d0 / (d1 - d0);
     const x = from[0] + (to[0] - from[0]) * fraction - checkpoint.position[0];
     const y = from[1] + (to[1] - from[1]) * fraction - checkpoint.position[1];
     const z = from[2] + (to[2] - from[2]) * fraction - checkpoint.position[2];
-    const lateral = cos * x - sin * z;
-    return Math.abs(lateral) <= checkpoint.width / 2 && Math.abs(y) <= checkpoint.height / 2
+    const lateral = x * axes.right[0] + y * axes.right[1] + z * axes.right[2];
+    const vertical = x * axes.up[0] + y * axes.up[1] + z * axes.up[2];
+    return Math.abs(lateral) <= checkpoint.width / 2 && Math.abs(vertical) <= checkpoint.height / 2
       ? fraction : null;
   }
 
@@ -252,8 +272,11 @@ export class RaceTracker {
 
 /** Signed gate-plane progress: negative behind, positive past forward. */
 export function checkpointProgressNed(positionNed: ArrayLike<number>, checkpoint: RaceCheckpoint): number {
+  const forward = checkpointAxes(checkpoint).forward;
   const worldX = positionNed[1];
+  const worldY = -positionNed[2];
   const worldZ = -positionNed[0];
-  return (worldX - checkpoint.position[0]) * -Math.sin(checkpoint.yaw)
-    + (worldZ - checkpoint.position[2]) * -Math.cos(checkpoint.yaw);
+  return (worldX - checkpoint.position[0]) * forward[0]
+    + (worldY - checkpoint.position[1]) * forward[1]
+    + (worldZ - checkpoint.position[2]) * forward[2];
 }

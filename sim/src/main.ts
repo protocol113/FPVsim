@@ -380,7 +380,7 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
 async function lobbyRules(): Promise<LobbyRules> {
   const timestamp = new Date().toISOString();
   const previous: TrackPackage = {
-    format: 'fpvsim-track', version: 2, id: currentRaceTrackId, name: currentRaceTrackName,
+    format: 'fpvsim-track', version: 3, id: currentRaceTrackId, name: currentRaceTrackName,
     createdAt: timestamp, updatedAt: timestamp, course: cloneCourse(currentCourse), race: currentAuthoredRace,
   };
   let track = createTrackPackage(currentRaceTrackName, currentCourse, previous, currentAuthoredRace);

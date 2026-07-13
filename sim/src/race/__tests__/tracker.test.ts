@@ -82,4 +82,26 @@ describe('deterministic race tracker', () => {
     expect((grid[0].position[2] + grid[3].position[2]) / 2).toBeCloseTo(-5);
     expect(checkpointProgressNed(ned(...grid[0].position), resolved.checkpoints[0])).toBeLessThan(0);
   });
+
+  it('times a pitched dive gate on its true 3D aperture plane', () => {
+    const course = [arch(0, 0, 0), gate(0, -20, 0)];
+    course[0].id = 'start_arch'; course[1].id = 'dive_gate';
+    course[1].position[1] = 8;
+    course[1].rotation = [Math.sin(Math.PI / 8), 0, 0, Math.cos(Math.PI / 8)];
+    const race = { laps: 1, checkpointIds: ['start_arch', 'dive_gate'], startGrid: { slots: 1, spacingM: 1.5, setbackM: 4 } };
+    const resolved = definitionFromAuthoredRace(course, race)!;
+    const checkpoint = resolved.checkpoints[1];
+    expect(checkpoint.forward?.[1]).toBeGreaterThan(0.6);
+    const events: RaceEvent[] = [];
+    const tracker = new RaceTracker(resolved, (event) => events.push(event));
+    const sample = (distance: number, time: number): void => {
+      const p = checkpoint.position.map((value, axis) => value + checkpoint.forward![axis] * distance) as [number, number, number];
+      tracker.update(ned(...p), time, true);
+    };
+    // Cross start first, then approach/cross the tilted gate along its normal.
+    tracker.update(ned(0, 2.16, 5), 0, true);
+    tracker.update(ned(0, 2.16, -5), 1_000, true);
+    sample(-3, 2_000); sample(3, 3_000);
+    expect(events.map((event) => event.type)).toEqual(['start', 'checkpoint']);
+  });
 });

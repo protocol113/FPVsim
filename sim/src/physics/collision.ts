@@ -32,6 +32,7 @@
 
 import type { Collider, Cuboid, World } from '@dimforge/rapier3d-compat';
 import { COURSE, ColliderSpec, CourseItem } from '../map/course';
+import { itemAxes, localToWorld } from '../map/course-transform';
 import { Vec3, Quat, v3 } from './math3d';
 
 type RapierModule = typeof import('@dimforge/rapier3d-compat');
@@ -102,20 +103,15 @@ function colliderPose(
   item: CourseItem,
   spec: ColliderSpec,
 ): { center: Vec3; quat: Quat } {
-  const cos = Math.cos(item.yaw);
-  const sin = Math.sin(item.yaw);
-  const [cx, cy, cz] = spec.center;
-  // item local -> three world (yaw about three +Y, then translate)
-  const wx = cx * cos + cz * sin + item.position[0];
-  const wy = cy + item.position[1];
-  const wz = -cx * sin + cz * cos + item.position[2];
+  const [wx, wy, wz] = localToWorld(item, spec.center);
   // three world -> NED
   const center: Vec3 = [-wz, wx, -wy];
-  // total rotation M = T · R_yaw(ψ), T = three->NED axis map (rows n, e, d)
+  const { right, up, forward } = itemAxes(item);
+  const localZ = [-forward[0], -forward[1], -forward[2]] as const;
   const quat = mat3ToQuat(
-    sin, 0, -cos,
-    cos, 0, sin,
-    0, -1, 0,
+    -right[2], -up[2], -localZ[2],
+    right[0], up[0], localZ[0],
+    -right[1], -up[1], -localZ[1],
   );
   return { center, quat };
 }

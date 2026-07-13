@@ -1,6 +1,6 @@
 import { cloneCourse, type ColliderSpec, type CourseItem } from './course';
 
-export const TRACK_PACKAGE_VERSION = 2 as const;
+export const TRACK_PACKAGE_VERSION = 3 as const;
 export const MAX_TRACK_OBJECTS = 500;
 export const MAX_TRACK_NAME_LENGTH = 80;
 
@@ -66,6 +66,10 @@ function validVector(value: unknown, length: number, positive = false): value is
     && value.every((entry) => finite(entry) && (!positive || entry > 0.005));
 }
 
+function validRotation(value: unknown): value is [number, number, number, number] {
+  return validVector(value, 4) && Math.abs(Math.hypot(...value) - 1) <= 0.01;
+}
+
 function validCollider(value: unknown): value is ColliderSpec {
   if (!value || typeof value !== 'object') return false;
   const collider = value as Partial<ColliderSpec>;
@@ -84,6 +88,7 @@ export function validCourse(value: unknown): value is CourseItem[] {
       && (item.id === undefined || (typeof item.id === 'string' && OBJECT_ID.test(item.id)))
       && validVector(item.position, 3)
       && finite(item.yaw, Math.PI * 200)
+      && (item.rotation === undefined || validRotation(item.rotation))
       && finite(item.size, 200) && item.size > 0.05
       && Array.isArray(item.colliders) && item.colliders.length > 0 && item.colliders.length <= 32
       && item.colliders.every(validCollider);
@@ -135,14 +140,14 @@ export function parseTrackPackage(value: unknown): TrackPackage {
   if (!raw.format && validCourse(raw.course)) {
     return createTrackPackage(cleanName(raw.name), raw.course);
   }
-  if (raw.format !== 'fpvsim-track' || (raw.version !== 1 && raw.version !== TRACK_PACKAGE_VERSION)) {
+  if (raw.format !== 'fpvsim-track' || (raw.version !== 1 && raw.version !== 2 && raw.version !== TRACK_PACKAGE_VERSION)) {
     throw new Error('unsupported track format');
   }
   if (typeof raw.id !== 'string' || !OBJECT_ID.test(raw.id)) throw new Error('invalid track id');
   if (!validDate(raw.createdAt) || !validDate(raw.updatedAt)) throw new Error('invalid track timestamp');
   if (!validCourse(raw.course)) throw new Error('invalid track geometry');
   const course = identifyCourse(raw.course);
-  const race = raw.version === TRACK_PACKAGE_VERSION && raw.race !== null && raw.race !== undefined
+  const race = (raw.version === 2 || raw.version === TRACK_PACKAGE_VERSION) && raw.race !== null && raw.race !== undefined
     ? (validAuthoredRace(raw.race, course) ? cloneRace(raw.race) : (() => { throw new Error('invalid race definition'); })())
     : null;
   return {
