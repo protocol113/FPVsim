@@ -51,6 +51,10 @@ import {
   decodeLobbyTrack, encodeLobbyTrack, hashLobbyConfiguration, verifyLobbyConfiguration,
 } from './multiplayer/configuration';
 import { definitionFromAuthoredRace, deriveRaceDefinition } from './race/tracker';
+import {
+  loadTrainingRecords, storeTrainingRecord, TrainingSession, trainingRecordKey,
+  type TrainingMode, type TrainingProgress,
+} from './race/training';
 
 function fatal(message: string): never {
   const el = document.getElementById('fatal')!;
@@ -288,6 +292,12 @@ let currentRaceTrackName = 'Default GP';
 let raceScorer: RaceScorer | null = null;
 let racePersonalBestLapUs = 0;
 let raceGridSlot = 0;
+const TRAINING_MODE_KEY = 'fpvsim-training-mode-v1';
+const savedTrainingMode = localStorage.getItem(TRAINING_MODE_KEY);
+let trainingMode: TrainingMode = savedTrainingMode === 'precision' || savedTrainingMode === 'consistency'
+  ? savedTrainingMode : 'off';
+let trainingSession: TrainingSession | null = null;
+let trainingProgress: TrainingProgress | null = null;
 const GHOST_ENABLED_KEY = 'fpvsim-ghost-enabled-v1';
 let ghostEnabled = localStorage.getItem(GHOST_ENABLED_KEY) !== 'false';
 let activeGhost: GhostLap | null = null;
@@ -994,13 +1004,18 @@ if (invitedRoom) {
 raceToggle.addEventListener('click', () => {
   if (!raceAvailable) { toast('this track needs a start arch and at least one gate'); return; }
   if (!raceTimingEnabled && Atomics.load(ctrl, CTRL_I32.ARMED) === 1) { toast('disarm before entering race mode'); return; }
+  if (!raceTimingEnabled && trainingMode !== 'off') raceModeSelect.value = 'practice';
   raceTimingEnabled = !raceTimingEnabled;
   if (!raceTimingEnabled) {
     ghostRecording = false;
     ghostLapStartMs = 0;
     renderer.removeRemotePilot('__best_lap_ghost__');
+    trainingSession = null;
+    trainingProgress = null;
   } else {
     refreshActiveGhost();
+    trainingSession = trainingMode === 'off' ? null : new TrainingSession(trainingMode);
+    trainingProgress = trainingSession?.progress() ?? null;
   }
   raceMode = raceModeSelect.value as RaceMode;
   raceStartUs = raceFinishedUs = raceQualifyingEndUs = raceReactionUs = 0;
@@ -1125,6 +1140,9 @@ function buildPanel(): void {
     <div><button id="p-replay-export">Export</button><button id="p-replay-import">Import</button><button id="p-replay-delete">Delete</button></div>
     <input id="p-replay-file" type="file" accept="application/json,.fpvreplay.json" hidden>
     <div id="p-ghost-status">loading…</div>
+    <h3>pilot training</h3>
+    <label>drill <select id="p-training-mode"><option value="off">Off</option><option value="precision">Gate precision · 20</option><option value="consistency">Lap consistency · 5</option></select></label>
+    <div id="p-training-status" style="color:#8fbf8f"></div>
     <h3>blackbox</h3>
     <button id="p-bbl">Download latest .BFL</button>
     <h3>impact playback</h3>
@@ -1232,6 +1250,32 @@ function buildPanel(): void {
     replayDelete.dataset.confirm = ''; replayDelete.textContent = 'Delete'; toast('Replay deleted.');
   });
   refreshActiveGhost();
+
+  const trainingSelect = document.getElementById('p-training-mode') as HTMLSelectElement;
+  const trainingStatus = document.getElementById('p-training-status')!;
+  const refreshTrainingStatus = (): void => {
+    const key = trainingMode === 'off' ? '' : trainingRecordKey(currentGhostEnvironmentId(), activeAircraftId, trainingMode);
+    const best = key ? loadTrainingRecords().find((record) => record.key === key)?.score : undefined;
+    trainingStatus.textContent = trainingMode === 'off'
+      ? 'Select a drill, then enable RACE.'
+      : `${trainingMode === 'precision' ? 'Fly through the center of 20 gates.' : 'Complete five laps with minimum time spread.'}${best === undefined ? '' : ` Best ${best}%.`}`;
+  };
+  trainingSelect.value = trainingMode;
+  trainingSelect.addEventListener('change', () => {
+    if (raceTimingEnabled) {
+      trainingSelect.value = trainingMode;
+      toast('finish the current timed session before changing drills');
+      return;
+    }
+    trainingMode = trainingSelect.value as TrainingMode;
+    localStorage.setItem(TRAINING_MODE_KEY, trainingMode);
+    if (trainingMode !== 'off') raceModeSelect.value = 'practice';
+    trainingSession = null;
+    trainingProgress = null;
+    refreshTrainingStatus();
+    toast(trainingMode === 'off' ? 'training drill off' : `${trainingMode} drill ready · enable RACE and fly`);
+  });
+  refreshTrainingStatus();
 
   const damagePreset = document.getElementById('p-damage-preset') as HTMLSelectElement;
   const damageThreshold = document.getElementById('p-damage-threshold') as HTMLInputElement;
@@ -1646,6 +1690,18 @@ worker.onmessage = (e) => {
   } else if (msg?.type === 'race-event') {
     const event = msg.event;
     if (!raceTimingEnabled) return;
+    if (trainingSession && !trainingProgress?.complete) {
+      const progress = trainingSession.accept(event);
+      if (progress) {
+        trainingProgress = progress;
+        if (progress.complete) {
+          const key = trainingRecordKey(currentGhostEnvironmentId(), activeAircraftId, progress.mode);
+          const previous = loadTrainingRecords().find((record) => record.key === key)?.score ?? -1;
+          storeTrainingRecord(key, progress.score);
+          toast(`${progress.headline}${progress.score > previous ? ' · NEW BEST' : ''}`, 7000);
+        }
+      }
+    }
     if (event.type === 'start') {
       // Multiplayer qualifying owns a synchronized two-minute wall from GO;
       // its first start-line crossing begins lap timing but must not move that
@@ -2026,9 +2082,12 @@ function frame(now = performance.now()): void {
       ? ` · ${formatRaceTime(Math.max(0, raceQualifyingEndUs - poseB[POSE_F64.T_VIRTUAL_US]))} LEFT` : '';
     const comparison = racePersonalBestLapUs && raceLastLapUs
       ? ` · ${raceLastLapUs <= racePersonalBestLapUs ? 'PB' : '+' + ((raceLastLapUs - racePersonalBestLapUs) / 1e6).toFixed(2)}` : '';
-    raceHud.textContent = raceFinishedUs
+    const baseRaceHud = raceFinishedUs
       ? `FINISH  ${formatRaceTime(raceFinishedUs)}\nBEST  ${formatRaceTime(raceBestLapUs)}`
       : `${modeLap} · ${target}${qualifyingLeft}\n${formatRaceTime(elapsedUs)}${raceReactionUs ? ` · HOLESHOT ${formatRaceTime(raceReactionUs)}` : ''}${raceLastLapUs ? ` · LAST ${formatRaceTime(raceLastLapUs)}${comparison}` : ''}`;
+    raceHud.textContent = trainingProgress
+      ? `${baseRaceHud}\n${trainingProgress.headline} · ${trainingProgress.detail}`
+      : baseRaceHud;
   }
 
   throttleFill.style.height = `${input.throttlePct}%`;

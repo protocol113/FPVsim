@@ -33,6 +33,18 @@ describe('deterministic race tracker', () => {
     expect(events).toEqual([]);
   });
 
+  it('reports gate-center error in aperture-normalized coordinates', () => {
+    const events: RaceEvent[] = [];
+    const tracker = new RaceTracker(definition, (event) => events.push(event));
+    tracker.update(ned(0, 2, -5), 0, true);
+    tracker.update(ned(0, 2, -15), 1_000, true);
+    tracker.update(ned(1, 3, -25), 2_000, true);
+    tracker.update(ned(1, 3, -35), 3_000, true);
+    expect(events[1]).toMatchObject({
+      type: 'checkpoint', accuracy: { lateral: 0.5, vertical: 0.5, radial: Math.SQRT1_2 },
+    });
+  });
+
   it('enforces order and emits lap, best-lap, and finish results', () => {
     const events: RaceEvent[] = [];
     const tracker = new RaceTracker(definition, (event) => events.push(event));

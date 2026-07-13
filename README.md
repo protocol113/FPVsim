@@ -158,6 +158,12 @@ DNFs. Late spectators and reconnecting clients receive the room's latest
 authoritative standings immediately. New grid pilots and rule changes wait
 until the current heat ends; spectators may join while it is live.
 
+CONFIG → Pilot training adds two structured Practice drills. Gate Precision
+scores 20 ordered gate passes by normalized distance from the aperture center;
+Lap Consistency scores five clean laps by fastest-to-slowest spread. Progress
+stays in the race HUD and the best score is retained per exact track/setup and
+aircraft. Drills reuse the real race checkpoint stream and never alter flight.
+
 ## Tests
 
 ```sh

@@ -23,11 +23,18 @@ export interface RaceDefinition {
   checkpoints: RaceCheckpoint[];
 }
 
+export interface GateAccuracy {
+  /** Signed aperture offsets normalized so ±1 is the corresponding edge. */
+  lateral: number;
+  vertical: number;
+  radial: number;
+}
+
 export type RaceEvent =
   | { type: 'start'; atUs: number; lap: 1; nextCheckpoint: number }
   | { type: 'tone'; atUs: number; lap: 1; nextCheckpoint: 0 }
   | { type: 'holeshot'; atUs: number; lap: 1; reactionUs: number; nextCheckpoint: number }
-  | { type: 'checkpoint'; atUs: number; lap: number; checkpoint: number; splitUs: number; nextCheckpoint: number }
+  | { type: 'checkpoint'; atUs: number; lap: number; checkpoint: number; splitUs: number; nextCheckpoint: number; accuracy: GateAccuracy }
   | { type: 'lap'; atUs: number; lap: number; lapUs: number; raceUs: number; bestLapUs: number; nextCheckpoint: number }
   | { type: 'finish'; atUs: number; laps: number; raceUs: number; bestLapUs: number };
 
@@ -186,15 +193,15 @@ export class RaceTracker {
     }
 
     const checkpoint = this.definition.checkpoints[this.nextCheckpoint];
-    const fraction = this.crossingFraction(checkpoint, this.previous, current);
-    if (fraction !== null) {
-      const atUs = Math.round(this.previousUs + (virtualUs - this.previousUs) * fraction);
-      this.acceptCrossing(atUs);
+    const crossing = this.crossing(checkpoint, this.previous, current);
+    if (crossing !== null) {
+      const atUs = Math.round(this.previousUs + (virtualUs - this.previousUs) * crossing.fraction);
+      this.acceptCrossing(atUs, crossing.accuracy);
     }
     this.setPrevious(current, virtualUs);
   }
 
-  private acceptCrossing(atUs: number): void {
+  private acceptCrossing(atUs: number, accuracy: GateAccuracy): void {
     const definition = this.definition!;
     if (!this.running) {
       this.running = true;
@@ -221,7 +228,7 @@ export class RaceTracker {
       this.nextCheckpoint = crossed + 1 < definition.checkpoints.length ? crossed + 1 : 0;
       this.emit({
         type: 'checkpoint', atUs, lap: this.lap, checkpoint: crossed,
-        splitUs: atUs - this.lapStartUs, nextCheckpoint: this.nextCheckpoint,
+        splitUs: atUs - this.lapStartUs, nextCheckpoint: this.nextCheckpoint, accuracy,
       });
       return;
     }
@@ -244,7 +251,9 @@ export class RaceTracker {
     }
   }
 
-  private crossingFraction(checkpoint: RaceCheckpoint, from: ArrayLike<number>, to: ArrayLike<number>): number | null {
+  private crossing(checkpoint: RaceCheckpoint, from: ArrayLike<number>, to: ArrayLike<number>): {
+    fraction: number; accuracy: GateAccuracy;
+  } | null {
     const axes = checkpointAxes(checkpoint);
     const relative = (point: ArrayLike<number>, axis: ArrayLike<number>): number =>
       (point[0] - checkpoint.position[0]) * axis[0]
@@ -259,8 +268,17 @@ export class RaceTracker {
     const z = from[2] + (to[2] - from[2]) * fraction - checkpoint.position[2];
     const lateral = x * axes.right[0] + y * axes.right[1] + z * axes.right[2];
     const vertical = x * axes.up[0] + y * axes.up[1] + z * axes.up[2];
-    return Math.abs(lateral) <= checkpoint.width / 2 && Math.abs(vertical) <= checkpoint.height / 2
-      ? fraction : null;
+    const normalizedLateral = lateral / (checkpoint.width / 2);
+    const normalizedVertical = vertical / (checkpoint.height / 2);
+    return Math.abs(normalizedLateral) <= 1 && Math.abs(normalizedVertical) <= 1
+      ? {
+        fraction,
+        accuracy: {
+          lateral: normalizedLateral,
+          vertical: normalizedVertical,
+          radial: Math.hypot(normalizedLateral, normalizedVertical),
+        },
+      } : null;
   }
 
   private setPrevious(position: ArrayLike<number>, virtualUs: number): void {
