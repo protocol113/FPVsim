@@ -101,6 +101,14 @@ payload and message-rate bounds, and heartbeat cleanup. Flight control and
 physics remain local to each pilot, so network jitter never enters
 Betaflight's 8 kHz loop.
 
+The same service exposes the community track catalog at `/api/tracks`; the Vite
+development server embeds an equivalent local catalog. Standalone persistence
+defaults to `~/.fpvsim-work/community-tracks.json` and can be changed with
+`FPVSIM_CATALOG_PATH`. A static build hosted separately from the service should
+set `VITE_COMMUNITY_URL=https://relay.example/api/tracks` at build time. Public
+publishing is currently anonymous, immutable, content-deduplicated, capped at
+500 entries and 20 submissions/hour/IP, with no account moderation yet.
+
 Creating a room packages the exact collider-complete track plus its race route,
 terrain seed/theme/relief, aircraft, damage policy, mode, laps, and starting
 grid. Joining pilots verify and install that package before Ready is enabled;
@@ -182,6 +190,14 @@ Fabric flags and painted ground markings are deliberately pass-through; decals
 stay inside their supporting solid's silhouette. The palette includes
 standard and 4 m gates, flags, pylons, crates, start/finish arches, sponsor
 walls, low limbo hurdles, and a pitched dive-gate prefab.
+
+The **Community** section searches published tracks by track or pilot name,
+shows compact object/checkpoint/terrain metadata, and downloads full geometry
+only after selection. Every downloaded package passes the same strict parser as
+file imports and multiplayer transfer before entering the editor. Publishing
+creates an immutable content-addressed copy; duplicate authored content resolves
+to the existing entry instead of creating spam. Direct compressed links remain
+the private, serverless sharing path.
 
 Race setup lives in the same 3D workspace. **Detect route** converts the first
 arch/circuit into an editable authored route, or **Author route** lets you click

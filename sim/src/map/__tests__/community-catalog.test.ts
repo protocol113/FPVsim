@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { CommunityTrackCatalog } from '../../../community-catalog';
+import { createCourseItem } from '../course';
+import { createTrackPackage } from '../track-package';
+
+function track(name: string, id?: string) {
+  const created = createTrackPackage(name, [createCourseItem('arch', 0, 0), createCourseItem('gate-5ft', 0, -10)]);
+  return id ? { ...created, id } : created;
+}
+
+describe('community track catalog', () => {
+  it('publishes validated immutable packages and deduplicates identical content', () => {
+    const catalog = new CommunityTrackCatalog();
+    const package_ = track('Saturday GP');
+    const first = catalog.publish(package_, '  Justin\u0000  ', '2026-07-13T12:00:00.000Z');
+    const second = catalog.publish({ ...package_, id: 'different_local_id',
+      updatedAt: '2026-07-14T11:00:00.000Z' }, 'Someone else', '2026-07-14T12:00:00.000Z');
+    expect(second.id).toBe(first.id);
+    expect(catalog.list()).toEqual([expect.objectContaining({ name: 'Saturday GP', author: 'Justin', objects: 2 })]);
+    expect(catalog.get(first.id)).toEqual(package_);
+  });
+
+  it('searches names and authors newest-first without returning full geometry', () => {
+    const catalog = new CommunityTrackCatalog();
+    catalog.publish(track('Flow State'), 'Alice', '2026-07-12T12:00:00.000Z');
+    catalog.publish(track('Technical Field'), 'Bob', '2026-07-13T12:00:00.000Z');
+    expect(catalog.list().map((entry) => entry.name)).toEqual(['Technical Field', 'Flow State']);
+    expect(catalog.list('alice').map((entry) => entry.name)).toEqual(['Flow State']);
+    expect(catalog.list()[0]).not.toHaveProperty('course');
+  });
+
+  it('drops corrupt persisted records and rejects invalid publications', () => {
+    const catalog = new CommunityTrackCatalog([{ id: 'wrong', author: 'x', publishedAt: 'bad', track: {} }]);
+    expect(catalog.list()).toEqual([]);
+    expect(() => catalog.publish({ format: 'fpvsim-track', version: 4 }, 'x')).toThrow();
+  });
+});

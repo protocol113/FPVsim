@@ -9,6 +9,10 @@ import {
 } from './editor-viewport';
 import { loadTrackLibrary, removeTrack, storeTrack } from './track-library';
 import {
+  getCommunityTrack, listCommunityTracks, publishCommunityTrack as publishTrackToCommunity,
+  type CommunityTrackSummary,
+} from './community-client';
+import {
   createTrackPackage, decodeTrackShare, encodeTrackShare, parseTrackPackage, trackDownloadName,
   identifyCourse, inferRaceCheckpointIds, newCourseObjectId, type AuthoredRace, type TrackPackage,
 } from './track-package';
@@ -36,6 +40,8 @@ export class TrackEditor {
   private terrain: TerrainSettings;
   private draggingAsset: CourseAssetId | null = null;
   private dragPreviewKey = '';
+  private communityTracks: CommunityTrackSummary[] = [];
+  private communityLoaded = false;
 
   constructor(private readonly onApply: (
     course: CourseItem[], name: string, race: AuthoredRace | null, trackId: string, terrain: TerrainSettings,
@@ -74,6 +80,12 @@ export class TrackEditor {
         <div id="te-share-result" style="display:none;margin-top:6px"><input id="te-share-url" readonly aria-label="share link" style="width:100%"><a id="te-share-open" target="_blank" rel="noopener" style="color:#8fc8ef">open shared copy</a></div>
         <div style="margin-top:6px"><select id="te-library" style="max-width:170px"><option value="">saved tracks…</option></select><button id="te-load">load</button><button id="te-remove">delete</button></div>
         <div style="margin-top:6px"><button id="te-export">export track</button><label style="display:inline-block"><span style="display:inline-block;padding:5px 8px;background:#24394a;border:1px solid #557086">import track</span><input id="te-import" type="file" accept="application/json,.fpvtrack.json" style="display:none"></label></div>
+        <h3>community</h3>
+        <div style="display:flex;gap:4px"><input id="te-community-search" placeholder="track or pilot" maxlength="80" style="min-width:0;flex:1"><button id="te-community-find">find</button></div>
+        <select id="te-community-list" style="width:100%;margin-top:5px"><option value="">browse community tracks…</option></select>
+        <div style="margin-top:5px"><button id="te-community-load">open selected</button><button id="te-community-refresh">refresh</button></div>
+        <div style="margin-top:7px;display:flex;gap:4px"><input id="te-community-author" placeholder="pilot name" maxlength="24" style="min-width:0;flex:1"><button id="te-community-publish">publish this track</button></div>
+        <div style="color:#7393a8;font-size:10px;margin-top:3px">Public immutable copy · no account/moderation yet</div>
         <button id="te-fly" style="width:100%;margin-top:18px;background:#245f3a">FLY THIS TRACK</button><button id="te-close" style="width:100%;margin-top:6px">close</button>
         <p id="te-status" style="color:#8fbf9f"></p>
       </aside></div>`;
@@ -92,7 +104,10 @@ export class TrackEditor {
     window.addEventListener('hashchange', () => void this.loadSharedTrackFromLocation());
   }
 
-  open(): void { this.root.style.display = 'block'; this.viewport.setActive(true); this.fit(); this.draw(); }
+  open(): void {
+    this.root.style.display = 'block'; this.viewport.setActive(true); this.fit(); this.draw();
+    if (!this.communityLoaded) void this.refreshCommunity();
+  }
   close(): void { this.endAssetDrag(); this.root.style.display = 'none'; this.viewport.setActive(false); }
   setTerrain(settings: TerrainSettings): void {
     this.terrain = sanitizeTerrainSettings(settings);
@@ -209,6 +224,14 @@ export class TrackEditor {
     q('te-load').onclick = () => { const id = q<HTMLSelectElement>('te-library').value; const track = loadTrackLibrary().find((entry) => entry.id === id); if (track) this.loadTrack(track, 'loaded from library'); else q('te-status').textContent = 'choose a saved track'; };
     q('te-remove').onclick = () => { const id = q<HTMLSelectElement>('te-library').value; if (!id) return; removeTrack(id); if (this.currentTrack?.id === id) this.currentTrack = null; this.refreshLibrary(); q('te-status').textContent = 'removed from this browser'; };
     q('te-share').onclick = () => void this.copyShareLink();
+    q<HTMLInputElement>('te-community-author').value = localStorage.getItem('fpvsim-pilot-name-v1') ?? '';
+    q('te-community-find').onclick = () => void this.refreshCommunity();
+    q('te-community-refresh').onclick = () => void this.refreshCommunity();
+    q<HTMLInputElement>('te-community-search').onkeydown = (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); void this.refreshCommunity(); }
+    };
+    q('te-community-load').onclick = () => void this.loadCommunityTrack();
+    q('te-community-publish').onclick = () => void this.publishToCommunity();
     q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
     q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { this.loadTrack(parseTrackPackage(JSON.parse(await file.text())), 'imported — save to keep it in this browser'); } catch { q('te-status').textContent = 'invalid or unsupported track file'; } finally { (e.currentTarget as HTMLInputElement).value = ''; } };
     q('te-fly').onclick = () => {
@@ -372,6 +395,57 @@ export class TrackEditor {
     select.replaceChildren(new Option(tracks.length ? 'saved tracks…' : 'no saved tracks', ''));
     for (const track of tracks) select.add(new Option(`${track.name} · ${track.course.length}`, track.id));
     select.value = selectedId;
+  }
+
+  private async refreshCommunity(selectedId = ''): Promise<void> {
+    const status = this.root.querySelector('#te-status')!;
+    const select = this.root.querySelector('#te-community-list') as HTMLSelectElement;
+    const query = (this.root.querySelector('#te-community-search') as HTMLInputElement).value;
+    status.textContent = 'loading community tracks…';
+    try {
+      this.communityTracks = await listCommunityTracks(query);
+      select.replaceChildren(new Option(this.communityTracks.length ? 'community tracks…' : 'no matching tracks', ''));
+      for (const track of this.communityTracks) {
+        const terrain = track.terrain.profile === 'flat' ? track.terrain.theme : track.terrain.profile;
+        select.add(new Option(`${track.name} · ${track.author} · ${track.objects} objects · ${terrain}`, track.id));
+      }
+      select.value = selectedId;
+      this.communityLoaded = true;
+      status.textContent = `${this.communityTracks.length} community track${this.communityTracks.length === 1 ? '' : 's'} found`;
+    } catch (error) {
+      this.communityLoaded = false;
+      status.textContent = error instanceof Error ? `community unavailable: ${error.message}` : 'community catalog unavailable';
+    }
+  }
+
+  private async loadCommunityTrack(): Promise<void> {
+    const select = this.root.querySelector('#te-community-list') as HTMLSelectElement;
+    const status = this.root.querySelector('#te-status')!;
+    if (!select.value) { status.textContent = 'choose a community track first'; return; }
+    status.textContent = 'validating community track…';
+    try {
+      const track = await getCommunityTrack(select.value);
+      this.loadTrack(track, `community track by ${this.communityTracks.find((entry) => entry.id === select.value)?.author ?? 'another pilot'} — inspect, save, or fly`);
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : 'community track could not be loaded';
+    }
+  }
+
+  private async publishToCommunity(): Promise<void> {
+    const status = this.root.querySelector('#te-status')!;
+    const author = (this.root.querySelector('#te-community-author') as HTMLInputElement).value.trim();
+    if (!author) { status.textContent = 'enter a pilot name before publishing'; return; }
+    localStorage.setItem('fpvsim-pilot-name-v1', author.slice(0, 24));
+    status.textContent = 'validating and publishing immutable track copy…';
+    try {
+      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain);
+      const published = await publishTrackToCommunity(track, author);
+      (this.root.querySelector('#te-community-search') as HTMLInputElement).value = '';
+      await this.refreshCommunity(published.id);
+      status.textContent = `published “${published.name}” · community id ${published.id.slice(0, 8)}`;
+    } catch (error) {
+      status.textContent = error instanceof Error ? `publish failed: ${error.message}` : 'track could not be published';
+    }
   }
 
   private async copyShareLink(): Promise<void> {

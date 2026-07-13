@@ -1,7 +1,9 @@
 import { defineConfig, Plugin, ViteDevServer } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { attachMultiplayerRelay } from './multiplayer-relay';
+import { CommunityTrackCatalog } from './community-catalog';
 
 // COOP/COEP headers are required from the first commit: SharedArrayBuffer
 // (and therefore the whole FC/physics worker architecture) is unavailable
@@ -106,8 +108,63 @@ function multiplayerRelay(): Plugin {
   };
 }
 
+function communityCatalog(): Plugin {
+  const catalogPath = process.env.FPVSIM_CATALOG_PATH
+    ?? path.join(os.homedir(), '.fpvsim-work', 'community-tracks.json');
+  let stored: unknown = [];
+  try { stored = JSON.parse(fs.readFileSync(catalogPath, 'utf8')); } catch { /* new catalog */ }
+  const catalog = new CommunityTrackCatalog(stored);
+  const persist = (): void => {
+    fs.mkdirSync(path.dirname(catalogPath), { recursive: true });
+    const temporary = `${catalogPath}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(catalog.snapshot()));
+    fs.renameSync(temporary, catalogPath);
+  };
+  return {
+    name: 'fpvsim-community-catalog',
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (!url.pathname.startsWith('/api/tracks')) { next(); return; }
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method === 'GET' && url.pathname === '/api/tracks') {
+          res.end(JSON.stringify({ tracks: catalog.list(url.searchParams.get('q') ?? '') })); return;
+        }
+        if (req.method === 'GET' && /^\/api\/tracks\/[a-f0-9]{24}$/.test(url.pathname)) {
+          const track = catalog.get(url.pathname.slice('/api/tracks/'.length));
+          if (!track) { res.statusCode = 404; res.end(JSON.stringify({ error: 'Track not found' })); return; }
+          res.end(JSON.stringify(track)); return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/tracks') {
+          let body = '', bytes = 0, rejected = false;
+          req.on('data', (chunk) => {
+            bytes += chunk.length;
+            if (bytes > 2_000_000) { rejected = true; return; }
+            body += chunk;
+          });
+          req.on('end', () => {
+            try {
+              if (rejected) throw new Error('request too large');
+              const parsed = JSON.parse(body);
+              const record = catalog.publish(parsed.track, parsed.author);
+              persist(); res.statusCode = 201;
+              res.end(JSON.stringify({ track: catalog.describe(record.id) }));
+            } catch (error) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'invalid publication' }));
+            }
+          });
+          return;
+        }
+        res.statusCode = 404; res.end(JSON.stringify({ error: 'Not found' }));
+      });
+      server.config.logger.info('[community] track catalog available at /api/tracks');
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [tuningBridge(), multiplayerRelay()],
+  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog()],
   server: { headers: coiHeaders },
   preview: { headers: coiHeaders },
   build: { target: 'es2022' },
