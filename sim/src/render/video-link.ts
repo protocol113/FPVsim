@@ -117,7 +117,10 @@ export class VideoLinkModel {
     for (let i = 1; i < 32; i++) {
       const t = i / 32;
       const x = this.receiver[0] + dx * t, y = this.receiver[1] + dy * t, z = this.receiver[2] + dz * t;
-      if (this.terrain.heightAtWorld(x, z) > y - 0.12) { terrainBlocked = true; break; }
+      // Terrain blocks only when it rises above the direct ray. A negative
+      // clearance margin falsely classifies a low VTX antenna at the segment
+      // endpoint as buried while sitting normally above flat ground.
+      if (this.terrain.heightAtWorld(x, z) > y + 0.02) { terrainBlocked = true; break; }
     }
 
     let obstacleHits = 0;

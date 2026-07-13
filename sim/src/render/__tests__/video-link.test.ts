@@ -19,6 +19,7 @@ describe('analog video-link model', () => {
     expect(blockedState.obstacleHits).toBeGreaterThan(0);
     expect(blockedState.quality).toBeLessThan(clearState.quality);
     expect(clear.evaluate([0, 2, -700]).quality).toBeLessThan(0.1);
+    expect(clear.evaluate([0, 0.05, -12]).terrainBlocked).toBe(false);
   });
 
   it('sanitizes untrusted settings', () => {
