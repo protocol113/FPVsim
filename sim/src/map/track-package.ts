@@ -1,0 +1,131 @@
+import { cloneCourse, type ColliderSpec, type CourseItem } from './course';
+
+export const TRACK_PACKAGE_VERSION = 1 as const;
+export const MAX_TRACK_OBJECTS = 500;
+export const MAX_TRACK_NAME_LENGTH = 80;
+
+export interface TrackPackage {
+  format: 'fpvsim-track';
+  version: typeof TRACK_PACKAGE_VERSION;
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  course: CourseItem[];
+}
+
+const ITEM_TYPES = new Set<CourseItem['type']>(['gate', 'flag', 'pylon', 'box', 'arch', 'wall', 'hurdle']);
+const finite = (value: unknown, limit = 2_000): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit;
+
+function validVector(value: unknown, length: number, positive = false): value is number[] {
+  return Array.isArray(value) && value.length === length
+    && value.every((entry) => finite(entry) && (!positive || entry > 0.005));
+}
+
+function validCollider(value: unknown): value is ColliderSpec {
+  if (!value || typeof value !== 'object') return false;
+  const collider = value as Partial<ColliderSpec>;
+  if (!validVector(collider.center, 3)) return false;
+  if (collider.kind === 'box') return validVector(collider.size, 3, true);
+  return collider.kind === 'cylinder' && finite(collider.radius, 100) && collider.radius > 0.005
+    && finite(collider.height, 200) && collider.height > 0.005;
+}
+
+export function validCourse(value: unknown): value is CourseItem[] {
+  if (!Array.isArray(value) || value.length > MAX_TRACK_OBJECTS) return false;
+  return value.every((raw) => {
+    if (!raw || typeof raw !== 'object') return false;
+    const item = raw as Partial<CourseItem>;
+    return ITEM_TYPES.has(item.type as CourseItem['type'])
+      && validVector(item.position, 3)
+      && finite(item.yaw, Math.PI * 200)
+      && finite(item.size, 200) && item.size > 0.05
+      && Array.isArray(item.colliders) && item.colliders.length > 0 && item.colliders.length <= 32
+      && item.colliders.every(validCollider);
+  });
+}
+
+function cleanName(value: unknown): string {
+  const name = typeof value === 'string' ? value.trim().slice(0, MAX_TRACK_NAME_LENGTH) : '';
+  return name || 'Untitled Track';
+}
+
+function validDate(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
+}
+
+export function parseTrackPackage(value: unknown): TrackPackage {
+  if (!value || typeof value !== 'object') throw new Error('track package must be an object');
+  const raw = value as Partial<TrackPackage> & { course?: unknown };
+
+  // Import the original editor's version-1 JSON shape as a deliberate legacy
+  // migration. New exports always include the format marker and metadata.
+  if (!raw.format && validCourse(raw.course)) {
+    return createTrackPackage(cleanName(raw.name), raw.course);
+  }
+  if (raw.format !== 'fpvsim-track' || raw.version !== TRACK_PACKAGE_VERSION) {
+    throw new Error('unsupported track format');
+  }
+  if (typeof raw.id !== 'string' || !/^[a-zA-Z0-9_-]{6,80}$/.test(raw.id)) throw new Error('invalid track id');
+  if (!validDate(raw.createdAt) || !validDate(raw.updatedAt)) throw new Error('invalid track timestamp');
+  if (!validCourse(raw.course)) throw new Error('invalid track geometry');
+  return {
+    format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION, id: raw.id,
+    name: cleanName(raw.name), createdAt: raw.createdAt, updatedAt: raw.updatedAt,
+    course: cloneCourse(raw.course),
+  };
+}
+
+export function createTrackPackage(name: string, course: readonly CourseItem[], previous?: TrackPackage): TrackPackage {
+  if (!validCourse(course)) throw new Error('invalid track geometry');
+  const now = new Date().toISOString();
+  return {
+    format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION,
+    id: previous?.id ?? crypto.randomUUID().replaceAll('-', ''), name: cleanName(name),
+    createdAt: previous?.createdAt ?? now, updatedAt: now, course: cloneCourse(course),
+  };
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+function base64UrlToBytes(value: string): Uint8Array {
+  if (!/^[a-zA-Z0-9_-]+$/.test(value) || value.length > 200_000) throw new Error('invalid share code');
+  const binary = atob(value.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - value.length % 4) % 4));
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+async function transform(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+  // Start draining before writing. Larger tracks can exceed the stream's
+  // internal high-water mark and deadlock if write() is awaited first.
+  const output = new Response(stream.readable).arrayBuffer();
+  const writer = stream.writable.getWriter();
+  // TS models a Uint8Array as potentially SharedArrayBuffer-backed, while the
+  // browser compression streams require an ordinary transferable buffer.
+  await writer.write(new Uint8Array(bytes));
+  await writer.close();
+  return new Uint8Array(await output);
+}
+
+/** A self-contained, serverless share code suitable for a URL fragment. */
+export async function encodeTrackShare(track: TrackPackage): Promise<string> {
+  const json = new TextEncoder().encode(JSON.stringify(parseTrackPackage(track)));
+  return bytesToBase64Url(await transform(json, new CompressionStream('gzip')));
+}
+
+export async function decodeTrackShare(code: string): Promise<TrackPackage> {
+  const compressed = base64UrlToBytes(code);
+  const json = await transform(compressed, new DecompressionStream('gzip'));
+  if (json.byteLength > 2_000_000) throw new Error('shared track is too large');
+  return parseTrackPackage(JSON.parse(new TextDecoder().decode(json)));
+}
+
+export function trackDownloadName(name: string): string {
+  return `${cleanName(name).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'track'}.fpvtrack.json`;
+}

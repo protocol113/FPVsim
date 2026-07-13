@@ -15,8 +15,11 @@ import {
 } from './course';
 import { TrackEditHistory, snap } from './editor-state';
 import { TrackEditorViewport, type EditorTransformMode } from './editor-viewport';
-
-const STORAGE_KEY = 'fpvsim-track-v1';
+import { loadTrackLibrary, removeTrack, storeTrack } from './track-library';
+import {
+  createTrackPackage, decodeTrackShare, encodeTrackShare, parseTrackPackage, trackDownloadName,
+  type TrackPackage,
+} from './track-package';
 
 function resized(item: CourseItem, size: number): CourseItem {
   const [x, , z] = item.position;
@@ -32,17 +35,6 @@ function resized(item: CourseItem, size: number): CourseItem {
   }
 }
 
-function validCourse(value: unknown): value is CourseItem[] {
-  if (!Array.isArray(value) || value.length > 500) return false;
-  const types = new Set(['gate', 'flag', 'pylon', 'box', 'arch', 'wall', 'hurdle']);
-  return value.every((item) => {
-    const v = item as CourseItem;
-    return types.has(v?.type) && Array.isArray(v.position) && v.position.length === 3
-      && v.position.every(Number.isFinite) && Number.isFinite(v.yaw) && Number.isFinite(v.size)
-      && v.size > 0.05 && Array.isArray(v.colliders) && v.colliders.length > 0;
-  });
-}
-
 export class TrackEditor {
   private root: HTMLDivElement;
   private canvas: HTMLCanvasElement;
@@ -56,6 +48,7 @@ export class TrackEditor {
   private placing = false;
   private asset: CourseAssetId = 'gate-5ft';
   private name = 'Custom Track';
+  private currentTrack: TrackPackage | null = null;
 
   constructor(private readonly onApply: (course: CourseItem[], name: string) => void) {
     this.root = document.createElement('div');
@@ -75,8 +68,10 @@ export class TrackEditor {
           <div><button id="te-duplicate">duplicate</button><button id="te-delete">delete</button><button id="te-copy">copy</button><button id="te-paste">paste</button></div>
         </div>
         <h3>track</h3><div><button id="te-default">default</button><button id="te-blank">blank</button><button id="te-fit">fit view</button></div>
-        <div style="margin-top:6px"><button id="te-save">save browser</button><button id="te-load">load browser</button></div>
-        <div style="margin-top:6px"><button id="te-export">export JSON</button><label style="display:inline-block"><span style="display:inline-block;padding:5px 8px;background:#24394a;border:1px solid #557086">import JSON</span><input id="te-import" type="file" accept="application/json" style="display:none"></label></div>
+        <div style="margin-top:6px"><button id="te-save">save to library</button><button id="te-share">copy share link</button></div>
+        <div id="te-share-result" style="display:none;margin-top:6px"><input id="te-share-url" readonly aria-label="share link" style="width:100%"><a id="te-share-open" target="_blank" rel="noopener" style="color:#8fc8ef">open shared copy</a></div>
+        <div style="margin-top:6px"><select id="te-library" style="max-width:170px"><option value="">saved tracks…</option></select><button id="te-load">load</button><button id="te-remove">delete</button></div>
+        <div style="margin-top:6px"><button id="te-export">export track</button><label style="display:inline-block"><span style="display:inline-block;padding:5px 8px;background:#24394a;border:1px solid #557086">import track</span><input id="te-import" type="file" accept="application/json,.fpvtrack.json" style="display:none"></label></div>
         <button id="te-fly" style="width:100%;margin-top:18px;background:#245f3a">FLY THIS TRACK</button><button id="te-close" style="width:100%;margin-top:6px">close</button>
         <p id="te-status" style="color:#8fbf9f"></p>
       </aside></div>`;
@@ -88,6 +83,9 @@ export class TrackEditor {
       transform: (index, x, z, yaw, size) => this.transform3D(index, x, z, yaw, size),
     });
     this.bind();
+    this.refreshLibrary();
+    void this.loadSharedTrackFromLocation();
+    window.addEventListener('hashchange', () => void this.loadSharedTrackFromLocation());
   }
 
   open(): void { this.root.style.display = 'block'; this.viewport.setActive(true); this.fit(); this.draw(); }
@@ -122,13 +120,15 @@ export class TrackEditor {
     q('te-copy').onclick = () => { this.clipboard = cloneCourse([...this.selectedSet].map((i) => this.course[i]).filter(Boolean)); };
     q('te-paste').onclick = () => this.pasteClipboard();
     q('te-duplicate').onclick = () => { this.clipboard = cloneCourse([...this.selectedSet].map((i) => this.course[i]).filter(Boolean)); this.pasteClipboard(); };
-    q('te-default').onclick = () => { this.history.capture(this.course, this.selectedSet); this.course = cloneCourse(COURSE); this.clearSelection(); this.fit(); this.syncFields(); this.draw(); };
-    q('te-blank').onclick = () => { this.history.capture(this.course, this.selectedSet); this.course = []; this.clearSelection(); this.syncFields(); this.fit(); };
+    q('te-default').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.course = cloneCourse(COURSE); this.clearSelection(); this.fit(); this.syncFields(); this.draw(); };
+    q('te-blank').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.course = []; this.clearSelection(); this.syncFields(); this.fit(); };
     q('te-fit').onclick = () => this.fit();
-    q('te-save').onclick = () => { localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: this.name, course: this.course })); q('te-status').textContent = `saved ${this.course.length} objects`; };
-    q('te-load').onclick = () => { try { const d = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'); if (!validCourse(d?.course)) throw new Error(); this.course = cloneCourse(d.course); this.name = d.name ?? 'Custom Track'; q<HTMLInputElement>('te-name').value = this.name; this.fit(); this.draw(); q('te-status').textContent = 'loaded'; } catch { q('te-status').textContent = 'no valid saved track'; } };
-    q('te-export').onclick = () => { const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, name: this.name, course: this.course }, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = `${this.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'track'}.json`; a.click(); URL.revokeObjectURL(url); };
-    q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { const d = JSON.parse(await file.text()); if (!validCourse(d?.course)) throw new Error(); this.course = cloneCourse(d.course); this.name = d.name ?? file.name; q<HTMLInputElement>('te-name').value = this.name; this.fit(); this.draw(); q('te-status').textContent = 'imported'; } catch { q('te-status').textContent = 'invalid track JSON'; } };
+    q('te-save').onclick = () => this.saveToLibrary();
+    q('te-load').onclick = () => { const id = q<HTMLSelectElement>('te-library').value; const track = loadTrackLibrary().find((entry) => entry.id === id); if (track) this.loadTrack(track, 'loaded from library'); else q('te-status').textContent = 'choose a saved track'; };
+    q('te-remove').onclick = () => { const id = q<HTMLSelectElement>('te-library').value; if (!id) return; removeTrack(id); if (this.currentTrack?.id === id) this.currentTrack = null; this.refreshLibrary(); q('te-status').textContent = 'removed from this browser'; };
+    q('te-share').onclick = () => void this.copyShareLink();
+    q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
+    q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { this.loadTrack(parseTrackPackage(JSON.parse(await file.text())), 'imported — save to keep it in this browser'); } catch { q('te-status').textContent = 'invalid or unsupported track file'; } finally { (e.currentTarget as HTMLInputElement).value = ''; } };
     q('te-fly').onclick = () => { this.onApply(cloneCourse(this.course), this.name); this.close(); };
     q('te-close').onclick = () => this.close();
     window.addEventListener('keydown', (e) => {
@@ -213,5 +213,84 @@ export class TrackEditor {
     this.course.push(...pasted);
     this.selectedSet = new Set(pasted.map((_, i) => start + i));
     this.selected = this.course.length - 1; this.syncFields(); this.draw();
+  }
+
+  private loadTrack(track: TrackPackage, status: string): void {
+    this.history.capture(this.course, this.selectedSet);
+    this.currentTrack = track;
+    this.course = cloneCourse(track.course);
+    this.name = track.name;
+    (this.root.querySelector('#te-name') as HTMLInputElement).value = this.name;
+    this.clearSelection(); this.syncFields(); this.fit(); this.draw();
+    this.root.querySelector('#te-status')!.textContent = status;
+  }
+
+  private saveToLibrary(): void {
+    try {
+      this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined);
+      storeTrack(this.currentTrack); this.refreshLibrary(this.currentTrack.id);
+      this.root.querySelector('#te-status')!.textContent = `saved “${this.currentTrack.name}” · ${this.course.length} objects`;
+    } catch {
+      this.root.querySelector('#te-status')!.textContent = 'track could not be saved';
+    }
+  }
+
+  private refreshLibrary(selectedId = this.currentTrack?.id ?? ''): void {
+    const select = this.root.querySelector('#te-library') as HTMLSelectElement;
+    const tracks = loadTrackLibrary();
+    select.replaceChildren(new Option(tracks.length ? 'saved tracks…' : 'no saved tracks', ''));
+    for (const track of tracks) select.add(new Option(`${track.name} · ${track.course.length}`, track.id));
+    select.value = selectedId;
+  }
+
+  private async copyShareLink(): Promise<void> {
+    const status = this.root.querySelector('#te-status')!;
+    try {
+      status.textContent = 'building share link…';
+      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined);
+      const code = await encodeTrackShare(track);
+      const url = `${location.origin}${location.pathname}#track=${code}`;
+      const result = this.root.querySelector('#te-share-result') as HTMLDivElement;
+      const field = this.root.querySelector('#te-share-url') as HTMLInputElement;
+      const open = this.root.querySelector('#te-share-open') as HTMLAnchorElement;
+      field.value = url; open.href = url; result.style.display = '';
+      await this.copyText(url);
+      status.textContent = `share link copied · ${(url.length / 1_000).toFixed(1)} kB · track data stays in the link`;
+    } catch {
+      status.textContent = 'could not copy share link';
+    }
+  }
+
+  private async loadSharedTrackFromLocation(): Promise<void> {
+    const match = /^#track=([a-zA-Z0-9_-]+)$/.exec(location.hash);
+    if (!match) return;
+    try {
+      this.loadTrack(await decodeTrackShare(match[1]), 'shared track opened — inspect it, then save or fly');
+      this.open();
+    } catch {
+      this.root.querySelector('#te-status')!.textContent = 'this share link is invalid or unsupported';
+      this.open();
+    }
+  }
+
+  private async copyText(value: string): Promise<void> {
+    if (navigator.clipboard?.writeText) {
+      try {
+        let timer = 0;
+        await Promise.race([
+          navigator.clipboard.writeText(value),
+          new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new Error('clipboard timeout')), 700); }),
+        ]);
+        clearTimeout(timer);
+        return;
+      } catch { /* permission-denied and embedded previews use the fallback */ }
+    }
+    const field = document.createElement('textarea');
+    field.value = value; field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(field); field.select();
+    const copied = document.execCommand('copy');
+    field.remove();
+    if (!copied) throw new Error('clipboard unavailable');
   }
 }

@@ -85,8 +85,11 @@ Press **TRACK** in the lower-right corner. The 3D editor supports orbit/pan/zoom
 ground-plane placement, raycast selection, Shift multi-selection, W/E/S
 translate/rotate/scale gizmos, configurable snapping, undo/redo, copy/paste,
 exact X/Z/yaw/size fields, duplicate/delete, default or blank tracks, browser
-save/load, JSON import/export, and **Fly this track**. Editor previews are built
-directly from each object's collider primitives. Applying a track then rebuilds
+library save/load, portable `.fpvtrack.json` import/export, compressed
+self-contained share links, and **Fly this track**. A shared link opens directly
+in a friend's editor without an account or server; its versioned, size-bounded
+data is deeply validated first. Editor previews are built directly from each
+object's collider primitives. Applying a track then rebuilds
 the optimized merged race assets and Rapier colliders from the same serialized
 item array, so visible geometry remains collision geometry. The palette includes
 standard and 4 m gates, flags, pylons, crates, start/finish arches, sponsor
