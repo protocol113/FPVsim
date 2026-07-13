@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { rotateVector } from '../course-transform';
+import { definitionFromAuthoredRace } from '../../race/tracker';
 import { parseTrackPackage } from '../track-package';
+import { VELOCIDRONE_MESHES } from '../velocidrone-meshes';
 import {
   convertPosition, convertRotation, importVelocidroneTrack, isVelocidroneTrack,
   type VelocidroneSkip, type VelocidroneTrack,
@@ -123,6 +125,43 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     expect(skips.every((skip) => skip.reason.length > 0)).toBe(true);
     expect(skips.filter((skip) => skip.reason === 'spline barrier')).toHaveLength(11);
     expect(skips.some((skip) => skip.type === 'Trees')).toBe(true);
+  });
+
+  it('uses the real VelociDrone gate assets with measured apertures', () => {
+    const byId = new Map(track.course.map((item) => [item.id, item]));
+    const checkpoints = track.race!.checkpointIds.map((id) => byId.get(id)!);
+    // 150 -> MultiGP square (visible), 170 -> MGP 4m flag (visible),
+    // 88/2231 -> invisible triggers rendered as primitive gates.
+    const squares = checkpoints.filter((item) => item.mesh === 'DefaultMultiGPSquare');
+    const flags = checkpoints.filter((item) => item.mesh === 'DefaultMGP4MFlag');
+    expect(squares).toHaveLength(13);
+    expect(flags).toHaveLength(5);
+    expect(checkpoints.filter((item) => !item.mesh)).toHaveLength(8);
+    // measured 5 ft aperture: floor-to-1.52 m opening, exactly 1.524 m wide
+    expect(squares[0].aperture).toEqual({ width: 1.524, height: 1.52, center: [0, 0.76, 0] });
+    expect(squares[0].size).toBeCloseTo(1.524, 6);
+    // flag checkpoint: crossing zone offset beside the pole, pole collider only
+    expect(flags[0].aperture?.center).toEqual([-2, 2.5, 0]);
+    expect(flags[0].colliders).toEqual(VELOCIDRONE_MESHES.DefaultMGP4MFlag.colliders);
+  });
+
+  it('places race checkpoints at the authored aperture, not the item origin', () => {
+    const definition = definitionFromAuthoredRace(track.course, track.race!);
+    expect(definition).not.toBeNull();
+    const byId = new Map(track.course.map((item) => [item.id, item]));
+    const flagIndex = track.race!.checkpointIds.findIndex((id) => byId.get(id)!.mesh === 'DefaultMGP4MFlag');
+    const item = byId.get(track.race!.checkpointIds[flagIndex])!;
+    const checkpoint = definition!.checkpoints[flagIndex];
+    // world position = item pose applied to the local aperture centre
+    const q = item.rotation ?? [0, Math.sin(item.yaw / 2), 0, Math.cos(item.yaw / 2)];
+    const offset = rotateVector(q, [-2, 2.5, 0]);
+    expect(checkpoint.position[0]).toBeCloseTo(item.position[0] + offset[0], 6);
+    expect(checkpoint.position[1]).toBeCloseTo(item.position[1] + offset[1], 6);
+    expect(checkpoint.position[2]).toBeCloseTo(item.position[2] + offset[2], 6);
+    expect(checkpoint.width).toBe(4);
+    // the start arch keeps its measured square-gate aperture
+    expect(definition!.checkpoints[0].width).toBeCloseTo(1.524, 6);
+    expect(definition!.checkpoints[0].height).toBeCloseTo(1.52, 6);
   });
 
   it('scales Block barriers into their authored wall dimensions', () => {

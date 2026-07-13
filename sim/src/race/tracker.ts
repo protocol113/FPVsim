@@ -51,6 +51,20 @@ function checkpointAxes(checkpoint: RaceCheckpoint): {
 
 function checkpointFromItem(item: CourseItem, index: number): RaceCheckpoint | null {
   if (item.type !== 'gate' && item.type !== 'arch') return null;
+  // Explicit authored aperture (e.g. imported flag gates whose crossing zone
+  // sits beside the pole) overrides every collider-derived heuristic below.
+  if (item.aperture) {
+    const axes = itemAxes(item);
+    return {
+      id: item.id ?? `item-${index}`,
+      label: item.type === 'arch' ? 'start / finish' : `gate ${index}`,
+      position: localToWorld(item, item.aperture.center),
+      yaw: Math.atan2(-axes.forward[0], -axes.forward[2]),
+      ...axes,
+      width: item.aperture.width,
+      height: item.aperture.height,
+    };
+  }
   let centerY: number;
   let height: number;
   if (item.type === 'gate') {

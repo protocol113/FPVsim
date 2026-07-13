@@ -291,6 +291,17 @@ practice frame, three-panel chicane, five-rib tunnel, and split-S tower.
 Compound multi-opening practice structures remain ordinary obstacles rather
 than ambiguous one-checkpoint race gates.
 
+**Authentic gate assets.** Imported VelociDrone tracks render the real
+VelociDrone gate meshes (`sim/public/velo/*.glb`) where available — currently
+the MultiGP 5 ft square gate and the MGP 4 m flag. The GLB is the visual;
+physics uses primitive colliders measured from the same mesh (fabric columns,
+header band, pole), and the race checkpoint uses the measured aperture — the
+5 ft square's floor-to-1.52 m opening, and the flag's 4 m crossing zone beside
+the pole. Prefabs without a bundled asset keep the procedural primitives.
+These assets were provided by the VelociDrone creator for this project; they
+are NOT covered by this repository's code license and must not be
+redistributed separately.
+
 **VelociDrone import.** The same *import track* button also accepts a
 VelociDrone track in its plaintext JSON form (the `{"gates":[...],"barriers":[...]}`
 document VelociDrone stores for unprotected/user tracks — on macOS in

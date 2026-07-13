@@ -33,6 +33,7 @@
 import { gate, arch, type CourseItem } from './course';
 import { rotateVector } from './course-transform';
 import { createTrackPackage, newCourseObjectId, type TrackPackage } from './track-package';
+import { VELOCIDRONE_MESHES } from './velocidrone-meshes';
 import { VELOCIDRONE_PREFABS } from './velocidrone-prefabs';
 
 interface VelocidroneTransform {
@@ -166,6 +167,23 @@ function apertureFor(name: string, entry: VelocidroneObject, modal: number): num
 
 function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: number): CourseItem {
   const prefab = VELOCIDRONE_PREFABS.get(entry.prefab);
+  // Authentic asset available: real mesh with measured colliders/aperture.
+  // Scaled instances fall back to the primitive path — the GLB and its
+  // measured colliders are only exact at 1x.
+  const meshSpec = prefab ? VELOCIDRONE_MESHES[prefab.name] : undefined;
+  if (meshSpec && Math.abs(relativeScale(entry, modal) - 1) < 0.05) {
+    return poseItem({
+      type: isStart ? 'arch' : 'gate',
+      position: [0, 0, 0],
+      yaw: 0,
+      size: meshSpec.aperture.width,
+      mesh: prefab!.name,
+      aperture: { ...meshSpec.aperture, center: [...meshSpec.aperture.center] },
+      colliders: meshSpec.colliders.map((c) => c.kind === 'box'
+        ? { ...c, center: [...c.center], size: [...c.size] }
+        : { ...c, center: [...c.center] }),
+    }, entry);
+  }
   const aperture = apertureFor(prefab?.name ?? '', entry, modal);
   if (isStart) {
     // AuthoredRace requires an 'arch' at checkpointIds[0]. Keep the towers

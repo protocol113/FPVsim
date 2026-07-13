@@ -52,6 +52,18 @@ export interface CourseItem {
   colliders: ColliderSpec[];
   /** Editor factory identity; optional for legacy/directly-authored items. */
   assetId?: CourseAssetId;
+  /**
+   * Real asset mesh reference (velocidrone-meshes.ts). When present and the
+   * manifest knows it, the renderer draws the GLB instead of collider-derived
+   * primitives; colliders still define physics exactly.
+   */
+  mesh?: string;
+  /**
+   * Explicit race aperture in item-local space for gates whose crossing zone
+   * is not centred on the item (e.g. flag gates). Overrides the collider
+   * heuristics in race/tracker.ts.
+   */
+  aperture?: { width: number; height: number; center: [number, number, number] };
 }
 
 const d2r = (d: number): number => (d * Math.PI) / 180;
@@ -244,6 +256,7 @@ export function cloneCourse(course: readonly CourseItem[]): CourseItem[] {
     ...item,
     position: [...item.position],
     rotation: item.rotation ? [...item.rotation] : undefined,
+    aperture: item.aperture ? { ...item.aperture, center: [...item.aperture.center] } : undefined,
     colliders: item.colliders.map((c) => c.kind === 'box'
       ? { ...c, center: [...c.center], size: [...c.size] }
       : { ...c, center: [...c.center] }),
