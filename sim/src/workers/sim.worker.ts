@@ -18,8 +18,11 @@ import {
   isAircraftProfileId,
   resolveAircraftParams,
 } from '../physics/aircraft';
-import { COURSE } from '../map/course';
-import { validAuthoredRace, validCourse, type RaceStartGrid } from '../map/track-package';
+import { COURSE, cloneCourse, type CourseItem } from '../map/course';
+import { validAuthoredRace, validCourse, type AuthoredRace, type RaceStartGrid } from '../map/track-package';
+import {
+  conformCourseToTerrain, DEFAULT_TERRAIN, sanitizeTerrainSettings, TerrainField, type TerrainSettings,
+} from '../map/terrain';
 import {
   checkpointProgressNed, definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses,
   RaceTracker, type RaceDefinition, type RaceEvent,
@@ -45,6 +48,12 @@ let pendingParams: PhysicsParams | null = null;
 let pendingAircraftReset = false;
 let crashEnabled = true;
 let damagePolicy: DamagePolicy = { ...DAMAGE_PRESETS.realistic };
+let terrainSettings: TerrainSettings = { ...DEFAULT_TERRAIN };
+let terrainField = new TerrainField(terrainSettings);
+let sourceCourse: CourseItem[] = cloneCourse(COURSE);
+let sourceAuthoredRace: AuthoredRace | null = null;
+let sourceTrackName = 'Default GP';
+let worldGeneration = 0;
 let raceEnabled = false;
 let raceDefinition: RaceDefinition | null = deriveRaceDefinition(COURSE, 'Default GP');
 let raceStartGrid: RaceStartGrid = { slots: 1, spacingM: 1.5, setbackM: 4 };
@@ -321,6 +330,33 @@ function activeDefinitionForMode(): RaceDefinition | null {
   };
 }
 
+function postRaceConfig(): void {
+  post({
+    type: 'race-config', enabled: Boolean(raceDefinition), authored: Boolean(sourceAuthoredRace),
+    trackId: raceTrackId, name: raceDefinition?.name, laps: raceDefinition?.laps,
+    checkpoints: raceDefinition?.checkpoints.length ?? 0, startSlots: raceStartGrid.slots,
+  });
+}
+
+async function rebuildTerrainAndCourse(): Promise<boolean> {
+  if (!loop) return false;
+  const generation = ++worldGeneration;
+  const adjusted = conformCourseToTerrain(sourceCourse, terrainField);
+  const { initCollision } = await import('../physics/collision');
+  const collision = await initCollision(adjusted);
+  if (generation !== worldGeneration || !loop) return false;
+  loop.quad.setTerrain(terrainField);
+  loop.quad.setCollisionWorld(collision);
+  raceDefinition = sourceAuthoredRace
+    ? definitionFromAuthoredRace(adjusted, sourceAuthoredRace, sourceTrackName)
+    : deriveRaceDefinition(adjusted, sourceTrackName);
+  raceTracker.setDefinition(activeDefinitionForMode());
+  countdown = null; qualifyingEndUs = 0; raceSessionRunning = false;
+  if (!raceDefinition) raceEnabled = false;
+  postRaceConfig();
+  return true;
+}
+
 function cancelStandingStart(text: string, falseStart = false): void {
   countdown = null;
   raceSessionRunning = false;
@@ -556,7 +592,8 @@ function tick(): void {
         t[TELEM_F32.MOTOR_0 + i] = loop!.bf.motors[i];
       }
       t[TELEM_F32.SPEED] = speed;
-      t[TELEM_F32.ALTITUDE] = -q.position[2];
+      t[TELEM_F32.ALTITUDE] = -q.position[2]
+        - terrainField.heightAtWorld(q.position[1], -q.position[0]);
       t[TELEM_F32.ARMING_FLAGS] = loop!.bf.armingDisableFlags;
     });
   }
@@ -599,11 +636,12 @@ self.onmessage = async (e: MessageEvent) => {
       loop = new SimLoop(bf, params);
       loop.quad.crashEnabled = crashEnabled;
       loop.quad.setDamagePolicy(damagePolicy);
+      loop.quad.setTerrain(terrainField);
       // Course-object collision (Rapier). Failure must not brick the sim:
       // catch, report, and fly with ground-plane-only physics.
       try {
         const { initCollision } = await import('../physics/collision');
-        loop.quad.setCollisionWorld(await initCollision());
+        loop.quad.setCollisionWorld(await initCollision(conformCourseToTerrain(sourceCourse, terrainField)));
       } catch (err) {
         post({
           type: 'status',
@@ -616,7 +654,7 @@ self.onmessage = async (e: MessageEvent) => {
       lastWall = performance.now();
       timer = setInterval(tick, 4);
       post({ type: 'sim-ready' });
-      post({ type: 'race-config', enabled: Boolean(raceDefinition), authored: false, trackId: raceTrackId, name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0, startSlots: 1 });
+      postRaceConfig();
     } catch (err) {
       post({ type: 'sim-error', error: String(err) });
       console.error(err);
@@ -676,6 +714,14 @@ self.onmessage = async (e: MessageEvent) => {
     damagePolicy = sanitizeDamagePolicy(msg.policy);
     loop?.quad.setDamagePolicy(damagePolicy);
     post({ type: 'damage-policy-applied', policy: damagePolicy });
+  } else if (msg?.type === 'terrain-settings' && loop) {
+    terrainSettings = sanitizeTerrainSettings(msg.settings);
+    terrainField = new TerrainField(terrainSettings);
+    if (await rebuildTerrainAndCourse()) {
+      loop.quad.reset(0.05);
+      resetSessionStats();
+      post({ type: 'terrain-applied', settings: terrainSettings });
+    }
   } else if (msg?.type === 'race-enabled' && typeof msg.enabled === 'boolean') {
     if (['practice', 'qualifying', 'time-trial', 'race'].includes(msg.mode)) raceMode = msg.mode as RaceMode;
     if (!msg.enabled && raceSessionRunning) {
@@ -798,20 +844,16 @@ self.onmessage = async (e: MessageEvent) => {
     if (!validCourse(msg.course) || (msg.race != null && !validAuthoredRace(msg.race, msg.course))) {
       post({ type: 'status', text: 'track rejected — invalid or over 500 items' });
     } else {
-      const { initCollision } = await import('../physics/collision');
-      loop.quad.setCollisionWorld(await initCollision(msg.course));
       const authored = msg.race != null && validAuthoredRace(msg.race, msg.course) ? msg.race : null;
-      raceDefinition = authored
-        ? definitionFromAuthoredRace(msg.course, authored, typeof msg.name === 'string' ? msg.name : 'Custom Race')
-        : deriveRaceDefinition(msg.course, typeof msg.name === 'string' ? msg.name : 'Custom Race');
+      sourceCourse = cloneCourse(msg.course);
+      sourceAuthoredRace = authored;
+      sourceTrackName = typeof msg.name === 'string' ? msg.name : 'Custom Race';
       raceStartGrid = authored?.startGrid ?? { slots: 1, spacingM: 1.5, setbackM: 4 };
       raceTrackId = typeof msg.trackId === 'string' && /^[a-zA-Z0-9_-]{6,80}$/.test(msg.trackId)
         ? msg.trackId : 'local-track';
-      raceTracker.setDefinition(activeDefinitionForMode());
-      countdown = null; qualifyingEndUs = 0; raceSessionRunning = false;
-      if (!raceDefinition) raceEnabled = false;
-      post({ type: 'race-config', enabled: Boolean(raceDefinition), authored: Boolean(authored), trackId: raceTrackId, name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0, startSlots: raceStartGrid.slots });
-      post({ type: 'status', text: `track applied — ${msg.course.length} objects, visuals/colliders synced` });
+      if (await rebuildTerrainAndCourse()) {
+        post({ type: 'status', text: `track applied — ${msg.course.length} objects, visuals/colliders/terrain synced` });
+      }
     }
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
     const output = runCliText(msg.text);

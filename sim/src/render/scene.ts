@@ -9,8 +9,11 @@
  */
 import * as THREE from 'three';
 import { buildCourseAssets, type CourseAssets } from '../map/assets';
-import type { CourseItem } from '../map/course';
+import { COURSE, type CourseItem } from '../map/course';
 import { tallGrassGlsl } from '../map/grass';
+import {
+  conformCourseToTerrain, DEFAULT_TERRAIN, TerrainField, type TerrainSettings,
+} from '../map/terrain';
 import { LENS_PROFILES, type LensProfileId } from './lensProfiles';
 
 export interface RenderSettings {
@@ -46,6 +49,8 @@ export class SimRenderer {
   private postScene = new THREE.Scene();
   private postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private courseAssets!: CourseAssets;
+  private sourceCourse: CourseItem[] = COURSE;
+  private terrain = new TerrainField(DEFAULT_TERRAIN);
   private nedMatrix = new THREE.Matrix4();
   private threeMatrix = new THREE.Matrix4();
   /** Solid world-anchored wrapping grass fills the near field at launch height. */
@@ -228,15 +233,33 @@ export class SimRenderer {
   private buildMap(): void {
     const scene = this.scene;
     scene.add(new THREE.HemisphereLight(0xd8ecff, 0x3e4d33, 1.25));
-    this.courseAssets = buildCourseAssets(this.renderer.capabilities.getMaxAnisotropy());
+    this.courseAssets = buildCourseAssets(
+      this.renderer.capabilities.getMaxAnisotropy(),
+      conformCourseToTerrain(this.sourceCourse, this.terrain), this.terrain,
+    );
     scene.add(...this.courseAssets.objects);
   }
 
   /** Atomically replace visual course geometry after an editor Apply action. */
   setCourse(course: readonly CourseItem[]): void {
+    this.sourceCourse = course.map((item) => ({ ...item })) as CourseItem[];
+    this.rebuildCourseAssets();
+  }
+
+  setTerrain(settings: TerrainSettings): void {
+    this.terrain = new TerrainField(settings);
+    const desert = this.terrain.settings.theme === 'sand';
+    const alpine = this.terrain.settings.profile === 'alpine';
+    this.scene.background = new THREE.Color(desert ? 0xaec8d2 : alpine ? 0x91b8d5 : 0x87b5d8);
+    this.scene.fog = new THREE.Fog(desert ? 0xb7b29b : alpine ? 0x9eb9ca : 0x9fc3dd, 200, 900);
+    this.rebuildCourseAssets();
+  }
+
+  private rebuildCourseAssets(): void {
     for (const object of this.courseAssets.objects) this.scene.remove(object);
     this.courseAssets.dispose();
-    this.courseAssets = buildCourseAssets(this.renderer.capabilities.getMaxAnisotropy(), course);
+    const conformed = conformCourseToTerrain(this.sourceCourse, this.terrain);
+    this.courseAssets = buildCourseAssets(this.renderer.capabilities.getMaxAnisotropy(), conformed, this.terrain);
     this.scene.add(...this.courseAssets.objects);
   }
 
@@ -368,8 +391,11 @@ export class SimRenderer {
     this.camera.position.copy(this.cameraPos);
     this.camera.quaternion.copy(this.quadQuat).multiply(this.tiltQuat);
     this.nearGrassCamera.value.set(this.cameraPos.x, this.cameraPos.z);
-    this.nearGrassAltitude.value = this.cameraPos.y;
-    this.nearGrass.visible = this.cameraPos.y < 100;
+    const terrainHeight = this.terrain.heightAtWorld(this.cameraPos.x, this.cameraPos.z);
+    this.nearGrassAltitude.value = this.cameraPos.y - terrainHeight;
+    this.nearGrass.visible = this.terrain.settings.profile === 'flat'
+      && (this.terrain.settings.theme === 'grass' || this.terrain.settings.theme === 'dry-grass')
+      && this.cameraPos.y - terrainHeight < 100;
   }
 
   render(): void {

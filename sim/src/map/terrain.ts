@@ -1,0 +1,135 @@
+import { cloneCourse, WORLD_SIZE, type CourseItem } from './course';
+
+export type TerrainProfileId = 'flat' | 'rolling' | 'alpine' | 'dunes';
+export type TerrainThemeId = 'grass' | 'dry-grass' | 'rock' | 'sand';
+
+export interface TerrainSettings {
+  profile: TerrainProfileId;
+  theme: TerrainThemeId;
+  seed: number;
+  amplitudeScale: number;
+}
+
+export const TERRAIN_PROFILES: ReadonlyArray<{ id: TerrainProfileId; label: string; amplitudeM: number }> = [
+  { id: 'flat', label: 'Flat racing field', amplitudeM: 0 },
+  { id: 'rolling', label: 'Rolling meadow', amplitudeM: 9 },
+  { id: 'alpine', label: 'Alpine landscape', amplitudeM: 38 },
+  { id: 'dunes', label: 'Desert dunes', amplitudeM: 14 },
+];
+
+export const TERRAIN_THEMES: ReadonlyArray<{ id: TerrainThemeId; label: string }> = [
+  { id: 'grass', label: 'Mowed grass' },
+  { id: 'dry-grass', label: 'Dry field' },
+  { id: 'rock', label: 'Rock and scrub' },
+  { id: 'sand', label: 'Sand' },
+];
+
+export const DEFAULT_TERRAIN: TerrainSettings = {
+  profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1,
+};
+
+export function sanitizeTerrainSettings(value: unknown): TerrainSettings {
+  const raw = value && typeof value === 'object' ? value as Partial<TerrainSettings> : {};
+  const profiles = new Set(TERRAIN_PROFILES.map((profile) => profile.id));
+  const themes = new Set(TERRAIN_THEMES.map((theme) => theme.id));
+  return {
+    profile: profiles.has(raw.profile as TerrainProfileId) ? raw.profile as TerrainProfileId : 'flat',
+    theme: themes.has(raw.theme as TerrainThemeId) ? raw.theme as TerrainThemeId : 'grass',
+    seed: typeof raw.seed === 'number' && Number.isFinite(raw.seed) ? Math.round(raw.seed) | 0 : DEFAULT_TERRAIN.seed,
+    amplitudeScale: typeof raw.amplitudeScale === 'number' && Number.isFinite(raw.amplitudeScale)
+      ? Math.max(0.25, Math.min(2, raw.amplitudeScale)) : 1,
+  };
+}
+
+function hash2(x: number, z: number, seed: number): number {
+  let h = (Math.imul(x | 0, 0x1f123bb5) ^ Math.imul(z | 0, 0x5f356495) ^ seed) >>> 0;
+  h ^= h >>> 16; h = Math.imul(h, 0x7feb352d) >>> 0;
+  h ^= h >>> 15; h = Math.imul(h, 0x846ca68b) >>> 0; h ^= h >>> 16;
+  return (h >>> 0) / 2147483648 - 1;
+}
+
+function noise(x: number, z: number, seed: number): number {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+  const a = hash2(ix, iz, seed), b = hash2(ix + 1, iz, seed);
+  const c = hash2(ix, iz + 1, seed), d = hash2(ix + 1, iz + 1, seed);
+  return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sz;
+}
+
+function fbm(x: number, z: number, seed: number): number {
+  let sum = 0, weight = 0.58, norm = 0;
+  for (let octave = 0; octave < 4; octave++) {
+    sum += noise(x, z, seed + octave * 977) * weight;
+    norm += weight; weight *= 0.5; x *= 2.03; z *= 2.03;
+  }
+  return sum / norm;
+}
+
+export class TerrainField {
+  readonly settings: TerrainSettings;
+  readonly resolution: number;
+  readonly size: number;
+  readonly heights: Float32Array;
+  readonly spacing: number;
+  readonly isFlat: boolean;
+
+  constructor(settings: TerrainSettings, resolution = 129, size = WORLD_SIZE) {
+    this.settings = sanitizeTerrainSettings(settings);
+    this.isFlat = this.settings.profile === 'flat';
+    this.resolution = Math.max(17, Math.min(257, Math.round(resolution)));
+    this.size = size;
+    this.spacing = size / (this.resolution - 1);
+    this.heights = new Float32Array(this.resolution * this.resolution);
+    const amplitude = (TERRAIN_PROFILES.find((profile) => profile.id === this.settings.profile)?.amplitudeM ?? 0)
+      * this.settings.amplitudeScale;
+    for (let iz = 0; iz < this.resolution; iz++) {
+      const z = -size / 2 + iz * this.spacing;
+      for (let ix = 0; ix < this.resolution; ix++) {
+        const x = -size / 2 + ix * this.spacing;
+        let h = 0;
+        if (this.settings.profile === 'rolling') {
+          h = amplitude * (0.78 * fbm(x / 190, z / 190, this.settings.seed)
+            + 0.22 * fbm(x / 70, z / 70, this.settings.seed ^ 0x35a1));
+        } else if (this.settings.profile === 'alpine') {
+          const broad = fbm(x / 260, z / 260, this.settings.seed);
+          const ridge = 1 - Math.abs(fbm(x / 150, z / 150, this.settings.seed ^ 0x71c3));
+          h = amplitude * (0.58 * broad + 0.42 * (ridge * ridge - 0.45));
+        } else if (this.settings.profile === 'dunes') {
+          const warped = fbm(x / 210, z / 210, this.settings.seed) * 42;
+          h = amplitude * (0.55 * Math.sin((x * 0.72 + z * 0.34 + warped) / 42)
+            + 0.45 * fbm(x / 155, z / 155, this.settings.seed ^ 0x29d7));
+        }
+        this.heights[iz * this.resolution + ix] = h;
+      }
+    }
+  }
+
+  heightAtWorld(x: number, z: number): number {
+    if (this.isFlat) return 0;
+    const gx = Math.max(0, Math.min(this.resolution - 1, (x + this.size / 2) / this.spacing));
+    const gz = Math.max(0, Math.min(this.resolution - 1, (z + this.size / 2) / this.spacing));
+    const x0 = Math.min(Math.floor(gx), this.resolution - 2);
+    const z0 = Math.min(Math.floor(gz), this.resolution - 2);
+    const tx = gx - x0, tz = gz - z0;
+    const i = z0 * this.resolution + x0;
+    const a = this.heights[i], b = this.heights[i + 1];
+    const c = this.heights[i + this.resolution], d = this.heights[i + this.resolution + 1];
+    return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * tz;
+  }
+
+  gradientAtWorld(x: number, z: number): [number, number] {
+    if (this.isFlat) return [0, 0];
+    const d = this.spacing;
+    return [
+      (this.heightAtWorld(x + d, z) - this.heightAtWorld(x - d, z)) / (2 * d),
+      (this.heightAtWorld(x, z + d) - this.heightAtWorld(x, z - d)) / (2 * d),
+    ];
+  }
+}
+
+export function conformCourseToTerrain(course: readonly CourseItem[], terrain: TerrainField): CourseItem[] {
+  const conformed = cloneCourse(course);
+  for (const item of conformed) item.position[1] += terrain.heightAtWorld(item.position[0], item.position[2]);
+  return conformed;
+}

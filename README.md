@@ -35,6 +35,14 @@ Damage is independently configurable from bounce/crash behavior. Choose **Off**
 threshold/severity/camera sliders for a custom policy. It persists and uses the
 same validated policy message that multiplayer lobbies can later lock.
 
+Terrain defaults to the original **Flat racing field**, but CONFIG can switch to
+deterministic **Rolling meadow**, **Alpine landscape**, or **Desert dunes**
+heightmaps, independently choose mowed-grass/dry-field/rock/sand generated
+surface textures, scale relief from 25–200%, and change the seed. This is not a
+render-only backdrop: the same bilinear heightfield drives the mesh, slope
+normals, ground contact and sliding, ground effect, grass clearance, gate and
+Rapier placement, timing apertures, race-grid elevation, and AGL telemetry.
+
 Your FC config persists in the browser (IndexedDB). First boot applies a sane
 default: ARM on AUX1, ACTUAL rates 20/54/67, `dshot_bidir = ON`,
 `blackbox_device = VIRTUAL`.
@@ -75,7 +83,7 @@ CLI-diff-changes-flight.
 ## Architecture (short version)
 
 - `sim/` — TypeScript app (MIT-able, no Betaflight code): physics
-  (2 kHz semi-implicit Euler, torque-balance motors, 1-RC battery),
+  (8 kHz semi-implicit Euler, torque-balance motors, 1-RC battery),
   render (Three.js FPV), input, SAB seqlock protocol, sim worker.
 - `betaflight-sitl-wasm/` — **GPLv3** — Emscripten build of Betaflight SITL
   with a ~120-line upstream patch (lockstep scheduler, PG registry for

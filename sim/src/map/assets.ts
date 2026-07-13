@@ -16,7 +16,8 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { COURSE, WORLD_SIZE, BoxSpec, CylinderSpec, CourseItem } from './course';
+import { COURSE, BoxSpec, CylinderSpec, CourseItem } from './course';
+import { DEFAULT_TERRAIN, TerrainField, type TerrainThemeId } from './terrain';
 
 export interface CourseAssets {
   /** add all of these to the scene */
@@ -346,6 +347,52 @@ function drawGrass(ctx: CanvasRenderingContext2D): void {
   speckle(ctx, mulberry32(9001), 0, 0, 512, 512, 2600, ['#7da45c', '#2f5527', '#68924b'], 0.12, 2, 3);
 }
 
+function drawTerrainSurface(ctx: CanvasRenderingContext2D, theme: TerrainThemeId): void {
+  if (theme === 'grass') { drawGrass(ctx); return; }
+  const palette = theme === 'dry-grass'
+    ? ['#8d804a', '#766d3e', '#a09355', '#5f6138']
+    : theme === 'rock'
+      ? ['#676a61', '#555b54', '#77786d', '#444b47']
+      : ['#c9a66b', '#b68e55', '#dbbd7c', '#9f7845'];
+  const rand = mulberry32(theme === 'rock' ? 8128 : theme === 'sand' ? 31337 : 6161);
+  ctx.fillStyle = palette[0]; ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 110; i++) {
+    ctx.globalAlpha = 0.035 + rand() * 0.08;
+    ctx.fillStyle = palette[1 + ((rand() * (palette.length - 1)) | 0)];
+    ctx.beginPath();
+    ctx.ellipse(rand() * 512, rand() * 512, 8 + rand() * 55, 4 + rand() * 28, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  speckle(ctx, rand, 0, 0, 512, 512, theme === 'rock' ? 1800 : 900, palette, 0.14, 2, 3);
+}
+
+function terrainGeometry(terrain: TerrainField): THREE.BufferGeometry {
+  const n = terrain.resolution;
+  const positions = new Float32Array(n * n * 3);
+  const uvs = new Float32Array(n * n * 2);
+  const indices = new Uint32Array((n - 1) * (n - 1) * 6);
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
+    const vertex = z * n + x;
+    positions[vertex * 3] = -terrain.size / 2 + x * terrain.spacing;
+    positions[vertex * 3 + 1] = terrain.heights[vertex];
+    positions[vertex * 3 + 2] = -terrain.size / 2 + z * terrain.spacing;
+    uvs[vertex * 2] = x / (n - 1) * (terrain.size / GRASS_TILE_M);
+    uvs[vertex * 2 + 1] = z / (n - 1) * (terrain.size / GRASS_TILE_M);
+  }
+  let at = 0;
+  for (let z = 0; z < n - 1; z++) for (let x = 0; x < n - 1; x++) {
+    const a = z * n + x, b = a + 1, c = a + n, d = c + 1;
+    indices.set([a, c, b, b, c, d], at); at += 6;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 function drawFlagCloth(ctx: CanvasRenderingContext2D): void {
   // 256×160 checkered race flag
   const sq = 32;
@@ -430,12 +477,16 @@ function pushBox(list: THREE.BufferGeometry[], spec: BoxSpec, m: THREE.Matrix4, 
   list.push(g);
 }
 
-export function buildCourseAssets(maxAnisotropy: number, course: readonly CourseItem[] = COURSE): CourseAssets {
+export function buildCourseAssets(
+  maxAnisotropy: number,
+  course: readonly CourseItem[] = COURSE,
+  terrain = new TerrainField(DEFAULT_TERRAIN),
+): CourseAssets {
   const aniso = Math.max(1, Math.min(8, maxAnisotropy));
 
   const atlasTex = makeTexture(ATLAS, ATLAS, drawAtlas, aniso);
-  const grassTex = makeTexture(512, 512, drawGrass, aniso, true);
-  grassTex.repeat.set(WORLD_SIZE / GRASS_TILE_M, WORLD_SIZE / GRASS_TILE_M);
+  const grassTex = makeTexture(512, 512, (ctx) => drawTerrainSurface(ctx, terrain.settings.theme), aniso, true);
+  grassTex.repeat.set(1, 1);
   const flagTex = makeTexture(256, 160, drawFlagCloth, Math.min(4, aniso));
 
   const staticGeos: THREE.BufferGeometry[] = [];
@@ -549,7 +600,7 @@ export function buildCourseAssets(maxAnisotropy: number, course: readonly Course
   // launch pad mat (flat paint, no collider needed)
   const padGeo = mapUVs(new THREE.PlaneGeometry(3, 3), CELLS.pad);
   padGeo.rotateX(-Math.PI / 2);
-  padGeo.translate(0, 0.03, 0);
+  padGeo.translate(0, terrain.heightAtWorld(0, 0) + 0.03, 0);
   staticGeos.push(padGeo);
 
   // ---- merge: ONE static mesh, ONE animated flag mesh, ONE ground plane ----
@@ -596,10 +647,9 @@ export function buildCourseAssets(maxAnisotropy: number, course: readonly Course
   }
 
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 1, 1),
+    terrainGeometry(terrain),
     new THREE.MeshLambertMaterial({ map: grassTex }),
   );
-  ground.rotation.x = -Math.PI / 2;
 
   const objects: THREE.Object3D[] = flagsMesh ? [ground, staticMesh, flagsMesh] : [ground, staticMesh];
   return {

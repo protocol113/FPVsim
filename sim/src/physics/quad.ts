@@ -17,6 +17,7 @@
 import { PhysicsParams } from './params';
 import type { CollisionWorld } from './collision';
 import { tallGrassHeightAtThree } from '../map/grass';
+import { DEFAULT_TERRAIN, TerrainField, type TerrainSettings } from '../map/terrain';
 import { DAMAGE_PRESETS, sanitizeDamagePolicy, type DamagePolicy } from './damage-policy';
 import {
   Vec3,
@@ -182,6 +183,7 @@ export class QuadDynamics {
   private impactDamageSequence = 0;
   private cameraDamageCooldownRemaining = 0;
   private damagePolicy: DamagePolicy = { ...DAMAGE_PRESETS.realistic };
+  private terrain = new TerrainField(DEFAULT_TERRAIN);
 
   setDamagePolicy(policy: DamagePolicy): void {
     this.damagePolicy = sanitizeDamagePolicy(policy);
@@ -193,6 +195,10 @@ export class QuadDynamics {
     s.propBend.fill(0); s.propCrumple.fill(0); s.propBladesMissing.fill(0);
     s.propChunkLoss.fill(0); s.armDelamination.fill(0); s.propBound.fill(false);
     s.lensCrackSeverity = 0; s.cameraDefocus = 0;
+  }
+
+  setTerrain(settings: TerrainSettings | TerrainField): void {
+    this.terrain = settings instanceof TerrainField ? settings : new TerrainField(settings);
   }
 
   /** A glancing arm/prop contact sheds RPM from the nearest rotor without
@@ -436,7 +442,8 @@ export class QuadDynamics {
   }
 
   reset(heightAboveGround = 0.1): void {
-    vSet(this.s.position, 0, 0, -Math.max(heightAboveGround, this.p.groundHalfExtents[2]));
+    const groundHeight = this.terrain.heightAtWorld(0, 0);
+    vSet(this.s.position, 0, 0, -groundHeight - Math.max(heightAboveGround, this.p.groundHalfExtents[2]));
     vZero(this.s.velocity);
     qSet(this.s.quat, 1, 0, 0, 0);
     vZero(this.s.omega);
@@ -514,7 +521,8 @@ export class QuadDynamics {
     // ground effect multiplier (single knob applied to all rotors)
     let geMult = 1.0;
     if (p.groundEffectEnabled) {
-      const z = Math.max(-s.position[2], 0.3 * p.propRadius); // height, clamped
+      const groundHeight = this.terrain.heightAtWorld(s.position[1], -s.position[0]);
+      const z = Math.max(-s.position[2] - groundHeight, 0.3 * p.propRadius); // AGL, clamped
       if (z < 4 * p.propRadius) {
         const r = p.propRadius / (4 * z);
         geMult = Math.min(1 / Math.max(1 - r * r, 1e-3), p.groundEffectMaxRatio);
@@ -526,8 +534,10 @@ export class QuadDynamics {
       this.motorWorld[i][0] += s.position[0];
       this.motorWorld[i][1] += s.position[1];
       this.motorWorld[i][2] += s.position[2];
-      const grassHeight = tallGrassHeightAtThree(this.motorWorld[i][1], -this.motorWorld[i][0]);
-      const inTallGrass = grassHeight > 0.18 && -this.motorWorld[i][2] < grassHeight;
+      const worldX = this.motorWorld[i][1], worldZ = -this.motorWorld[i][0];
+      const terrainHeight = this.terrain.heightAtWorld(worldX, worldZ);
+      const grassHeight = tallGrassHeightAtThree(worldX, worldZ);
+      const inTallGrass = grassHeight > 0.18 && -this.motorWorld[i][2] - terrainHeight < grassHeight;
       if (!inTallGrass) this.grassCleared[i] = false;
 
       const alive = s.motorAlive[i];
@@ -812,13 +822,18 @@ export class QuadDynamics {
     const r22 = 1 - 2 * (qx * qx + qy * qy);
     const gh = p.groundHalfExtents;
     const groundSupport = Math.abs(r20) * gh[0] + Math.abs(r21) * gh[1] + Math.abs(r22) * gh[2];
-    const penetratingGround = s.position[2] > -groundSupport;
+    const terrainWorldX = s.position[1], terrainWorldZ = -s.position[0];
+    const terrainHeight = this.terrain.heightAtWorld(terrainWorldX, terrainWorldZ);
+    const [terrainDx, terrainDz] = this.terrain.gradientAtWorld(terrainWorldX, terrainWorldZ);
+    vSet(this.groundNormalWorld, terrainDz, -terrainDx, -1);
+    vScale(this.groundNormalWorld, this.groundNormalWorld, 1 / Math.hypot(terrainDx, terrainDz, 1));
+    const penetratingGround = s.position[2] > -terrainHeight - groundSupport;
     const newGroundContact = penetratingGround && !this.groundContactActive;
     this.groundContactActive = penetratingGround;
     if (!penetratingGround) this.groundSkimTravel = 0;
     if (penetratingGround) {
       this.out.contact = true;
-      s.position[2] = -groundSupport;
+      s.position[2] = -terrainHeight - groundSupport;
       const destructiveGroundSpeed = newGroundContact ? Math.max(s.velocity[2], 0) : 0;
       const destructiveGroundImpulse = newGroundContact
         ? (1 + p.restitution) * destructiveGroundSpeed * p.mass

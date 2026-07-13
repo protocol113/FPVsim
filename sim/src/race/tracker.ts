@@ -78,7 +78,7 @@ export function deriveStartGridPoses(definition: RaceDefinition, grid: AuthoredR
     return {
       position: [
         start.position[0] + cos * lateral + sin * grid.setbackM,
-        0.05,
+        start.position[1] - start.height / 2 + 0.05,
         start.position[2] - sin * lateral + cos * grid.setbackM,
       ],
       yaw: start.yaw,

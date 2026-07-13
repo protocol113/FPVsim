@@ -21,6 +21,10 @@ import {
 import {
   DAMAGE_PRESETS, damagePresetFor, sanitizeDamagePolicy, type DamagePolicy, type DamagePresetId,
 } from './physics/damage-policy';
+import {
+  DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
+  type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
+} from './map/terrain';
 
 function fatal(message: string): never {
   const el = document.getElementById('fatal')!;
@@ -132,7 +136,19 @@ function applyDamagePolicy(policy: DamagePolicy): void {
   localStorage.setItem(DAMAGE_KEY, JSON.stringify(damagePolicy));
   worker.postMessage({ type: 'damage-policy', policy: damagePolicy });
 }
+const TERRAIN_KEY = 'fpvsim-terrain-v1';
+let terrainSettings: TerrainSettings = (() => {
+  try { return sanitizeTerrainSettings(JSON.parse(localStorage.getItem(TERRAIN_KEY) ?? 'null')); }
+  catch { return { ...DEFAULT_TERRAIN }; }
+})();
+function applyTerrainSettings(next: TerrainSettings): void {
+  terrainSettings = sanitizeTerrainSettings(next);
+  localStorage.setItem(TERRAIN_KEY, JSON.stringify(terrainSettings));
+  renderer.setTerrain(terrainSettings);
+  worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
+}
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
+renderer.setTerrain(terrainSettings);
 const trackEditor = new TrackEditor((course, name, race, trackId) => {
   renderer.setCourse(course);
   worker.postMessage({ type: 'course-update', course, name, race, trackId });
@@ -243,6 +259,11 @@ function buildPanel(): void {
     <label>damage threshold <input id="p-damage-threshold" type="range" min="100" max="400" step="5" value="${Math.round(damagePolicy.thresholdScale * 100)}"><span id="p-damage-threshold-v">${Math.round(damagePolicy.thresholdScale * 100)}%</span></label>
     <label>damage severity <input id="p-damage-severity" type="range" min="0" max="100" value="${Math.round(damagePolicy.severityScale * 100)}"><span id="p-damage-severity-v">${Math.round(damagePolicy.severityScale * 100)}%</span></label>
     <label>camera damage <input id="p-damage-optical" type="range" min="0" max="100" value="${Math.round(damagePolicy.opticalScale * 100)}"><span id="p-damage-optical-v">${Math.round(damagePolicy.opticalScale * 100)}%</span></label>
+    <h3>terrain</h3>
+    <label>landscape <select id="p-terrain-profile" style="width:145px">${TERRAIN_PROFILES.map((profile) => `<option value="${profile.id}" ${profile.id === terrainSettings.profile ? 'selected' : ''}>${profile.label}</option>`).join('')}</select></label>
+    <label>surface <select id="p-terrain-theme" style="width:145px">${TERRAIN_THEMES.map((theme) => `<option value="${theme.id}" ${theme.id === terrainSettings.theme ? 'selected' : ''}>${theme.label}</option>`).join('')}</select></label>
+    <label>relief <input id="p-terrain-amplitude" type="range" min="25" max="200" step="5" value="${Math.round(terrainSettings.amplitudeScale * 100)}"><span id="p-terrain-amplitude-v">${Math.round(terrainSettings.amplitudeScale * 100)}%</span></label>
+    <label>terrain seed <input id="p-terrain-seed" type="number" step="1" value="${terrainSettings.seed}" style="width:90px"></label>
     <h3>aircraft</h3>
     <label>model <select id="p-aircraft">${AIRCRAFT_PROFILE_LIST.map(
       (p) => `<option value="${p.id}" ${p.id === activeAircraftId ? 'selected' : ''}>${p.label}</option>`,
@@ -349,6 +370,24 @@ function buildPanel(): void {
   damageThreshold.addEventListener('input', customDamage);
   damageSeverity.addEventListener('input', customDamage);
   damageOptical.addEventListener('input', customDamage);
+
+  const terrainProfile = document.getElementById('p-terrain-profile') as HTMLSelectElement;
+  const terrainTheme = document.getElementById('p-terrain-theme') as HTMLSelectElement;
+  const terrainAmplitude = document.getElementById('p-terrain-amplitude') as HTMLInputElement;
+  const terrainSeed = document.getElementById('p-terrain-seed') as HTMLInputElement;
+  const updateTerrain = (): void => applyTerrainSettings({
+    profile: terrainProfile.value as TerrainProfileId,
+    theme: terrainTheme.value as TerrainThemeId,
+    amplitudeScale: Number(terrainAmplitude.value) / 100,
+    seed: Number(terrainSeed.value),
+  });
+  terrainProfile.addEventListener('change', updateTerrain);
+  terrainTheme.addEventListener('change', updateTerrain);
+  terrainAmplitude.addEventListener('input', () => {
+    document.getElementById('p-terrain-amplitude-v')!.textContent = `${terrainAmplitude.value}%`;
+  });
+  terrainAmplitude.addEventListener('change', updateTerrain);
+  terrainSeed.addEventListener('change', updateTerrain);
 
   const crashEnabled = document.getElementById('p-crash-enabled') as HTMLInputElement;
   crashEnabled.addEventListener('change', () => {
@@ -598,6 +637,7 @@ worker.onmessage = (e) => {
   if (msg?.type === 'sim-ready') {
     toast('sim ready — Enter to arm, W for throttle', 4000);
     worker.postMessage({ type: 'aircraft-profile', id: activeAircraftId, applyFc: false });
+    worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
     void loadInitialParams();
   } else if (msg?.type === 'sim-error') {
     fatal(`sim worker failed:\n${msg.error}`);
@@ -677,6 +717,8 @@ worker.onmessage = (e) => {
     }
   } else if (msg?.type === 'params-applied') {
     toast(`params applied: ${msg.changed.join(', ') || '(defaults)'}`);
+  } else if (msg?.type === 'terrain-applied') {
+    toast(`${msg.settings.profile} terrain · ${msg.settings.theme} surface`);
   } else if (msg?.type === 'aircraft-profile-applied') {
     renderer.setCameraOffsetBody(AIRCRAFT_PROFILES[msg.id as AircraftProfileId].params.cameraOffsetBody);
     const active = document.getElementById('p-aircraft-active');
