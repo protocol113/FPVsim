@@ -169,6 +169,8 @@ Three.js, one static map (flat ground + a grid of simple gates/boxes, merged geo
 
 **2026-07-13 post-MVP correction:** “Drag-and-drop track editor” means an asset can be dragged from the palette onto the rendered terrain, not only selected and placed with a second click. The drag hover must raycast the exact shared heightfield, apply configured X/Z snapping, and preview the asset from its serialized collider primitives. Drop and click placement share one constructor and one undo transaction; authored Y remains local ground clearance. Keep click placement as the touch/keyboard fallback.
 
+**2026-07-13 post-MVP correction:** Shift multi-selection is a real group transform, not merely a selection highlight. Attach selected object roots to a shared 3D centroid pivot for translate/rotate/uniform-scale preview, then commit all world transforms as one history transaction. Convert world Y back to clearance above each object's new local terrain height, preserve IDs/quaternions, and regenerate every collider from the new size. Apply snapping to the pivot; independently snapping children after rotation breaks rigid spacing.
+
 ## Input
 
 Gamepad API on main thread, rAF-cadence polling, axes mapped AETR with a mapping/calibration UI (min/center/max per axis, invert). Write normalized [-1,1]·1000+1500 style RC channels into SAB; FC worker converts to SITL RC input (SITL RC via fdm-adjacent RC packet or MSP RX — research the cleanest path; SITL supports RC via UDP 9004 in stock form, replace with the same in-memory mechanism).

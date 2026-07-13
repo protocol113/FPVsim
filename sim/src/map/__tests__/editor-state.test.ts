@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { gate, flag } from '../course';
-import { createSnappedCourseItem, snap, TrackEditHistory, translatedSelection } from '../editor-state';
+import {
+  applyCourseTransformUpdates, createSnappedCourseItem, snap, TrackEditHistory, translatedSelection,
+} from '../editor-state';
 
 describe('track editor state', () => {
   it('undoes and redoes immutable collider-complete snapshots', () => {
@@ -29,5 +31,20 @@ describe('track editor state', () => {
     expect(item.position).toEqual([1, 4, -2.5]);
     expect(item.rotation).toBeDefined();
     expect(item.colliders).toHaveLength(6);
+  });
+
+  it('applies a multi-object gizmo gesture atomically without losing IDs or colliders', () => {
+    const course = [gate(0, 0, 0, 1.52), flag(2, 3, 0, 3)];
+    course[0].id = 'gate-id'; course[1].id = 'flag-id';
+    const half = Math.SQRT1_2;
+    const transformed = applyCourseTransformUpdates(course, [
+      { index: 0, position: [1.24, 0.3, -2.26], rotation: [0, half, 0, half], size: 3 },
+      { index: 1, position: [3.24, 0.8, 0.74], rotation: [0, half, 0, half], size: 4 },
+    ], 0.5);
+    expect(transformed.map((item) => item.id)).toEqual(['gate-id', 'flag-id']);
+    expect(transformed.map((item) => item.position)).toEqual([[1, 0.5, -2.5], [3, 1, 0.5]]);
+    expect(transformed.map((item) => item.size)).toEqual([3, 4]);
+    expect(transformed.every((item) => item.colliders.length > 0)).toBe(true);
+    expect(course.map((item) => item.position)).toEqual([[0, 0, 0], [2, 0, 3]]);
   });
 });

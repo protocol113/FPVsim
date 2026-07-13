@@ -161,8 +161,9 @@ timing/results, and real-WebSocket multiplayer authority.
 Press **TRACK** in the lower-right corner. Drag any asset card directly onto the
 3D terrain; a cyan ghost shows its exact snapped collider footprint before the
 drop. Clicking a card and then terrain remains the keyboard/touch-friendly
-fallback. The editor also supports orbit/pan/zoom, raycast selection, Shift multi-selection, W/E/S
-translate/rotate/scale gizmos, configurable snapping, undo/redo, copy/paste,
+fallback. The editor also supports orbit/pan/zoom, raycast selection, Shift multi-selection with a
+real shared 3D pivot, W/E/S translate/rotate/uniform-scale gizmos, configurable pivot snapping,
+atomic group undo/redo, copy/paste,
 exact X/Y/Z plus pitch/yaw/roll/size fields, duplicate/delete, default or blank tracks, browser
 library save/load, portable `.fpvtrack.json` import/export, compressed
 self-contained share links, and **Fly this track**. A shared link opens directly

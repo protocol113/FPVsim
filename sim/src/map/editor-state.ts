@@ -1,4 +1,16 @@
-import { cloneCourse, createCourseItem, type CourseAssetId, type CourseItem } from './course';
+import * as THREE from 'three';
+import {
+  arch, box, cloneCourse, createCourseItem, flag, gate, hurdle, pylon, wall,
+  type CourseAssetId, type CourseItem,
+} from './course';
+import type { CourseQuaternion } from './course-transform';
+
+export interface EditorTransformUpdate {
+  index: number;
+  position: [number, number, number];
+  rotation: CourseQuaternion;
+  size: number;
+}
 
 export interface TrackEditSnapshot {
   course: CourseItem[];
@@ -52,6 +64,41 @@ export function createSnappedCourseItem(
   const item = createCourseItem(asset, snap(x, increment), snap(z, increment));
   item.id = id;
   return item;
+}
+
+function resized(item: CourseItem, size: number): CourseItem {
+  const [x, , z] = item.position;
+  const yaw = item.yaw * 180 / Math.PI;
+  const result = (() => { switch (item.type) {
+    case 'gate': return gate(x, z, yaw, size);
+    case 'flag': return flag(x, z, yaw, size);
+    case 'pylon': return pylon(x, z, size);
+    case 'box': return box(x, z, size, yaw);
+    case 'arch': return arch(x, z, yaw, size);
+    case 'wall': return wall(x, z, yaw, size);
+    case 'hurdle': return hurdle(x, z, yaw, size);
+  } })();
+  result.id = item.id;
+  result.position[1] = item.position[1];
+  result.rotation = item.rotation ? [...item.rotation] : undefined;
+  return result;
+}
+
+/** Apply a whole gizmo gesture as one immutable, collider-complete state update. */
+export function applyCourseTransformUpdates(
+  course: readonly CourseItem[], updates: readonly EditorTransformUpdate[], increment: number,
+): CourseItem[] {
+  const nextCourse = cloneCourse(course);
+  for (const update of updates) {
+    const old = nextCourse[update.index];
+    if (!old) continue;
+    const next = resized(old, Math.max(0.1, update.size));
+    next.position = update.position.map((value) => snap(value, increment)) as [number, number, number];
+    next.rotation = [...update.rotation];
+    next.yaw = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...update.rotation), 'YXZ').y;
+    nextCourse[update.index] = next;
+  }
+  return nextCourse;
 }
 
 export function translatedSelection(

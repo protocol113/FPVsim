@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { CourseItem } from './course';
-import { itemQuaternion, type CourseQuaternion } from './course-transform';
+import { itemQuaternion } from './course-transform';
+import type { EditorTransformUpdate } from './editor-state';
 import { DEFAULT_TERRAIN, terrainConformedY, TerrainField, type TerrainSettings } from './terrain';
 
 export type EditorTransformMode = 'translate' | 'rotate' | 'scale';
@@ -10,7 +11,7 @@ export type EditorTransformMode = 'translate' | 'rotate' | 'scale';
 export interface EditorViewportCallbacks {
   select(index: number, additive: boolean): void;
   place(x: number, z: number): void;
-  transform(index: number, position: [number, number, number], rotation: CourseQuaternion, scale: number): void;
+  transform(updates: readonly EditorTransformUpdate[]): void;
 }
 
 /** Three.js authoring viewport. Preview geometry is built from collider specs. */
@@ -22,6 +23,7 @@ export class TrackEditorViewport {
   private readonly transform: TransformControls;
   private readonly content = new THREE.Group();
   private readonly dropPreview = new THREE.Group();
+  private readonly selectionPivot = new THREE.Group();
   private dropPreviewShapeKey = '';
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -30,8 +32,9 @@ export class TrackEditorViewport {
   private terrain = new TerrainField(DEFAULT_TERRAIN);
   private readonly itemGroups: THREE.Group[] = [];
   private placing = false;
-  private activeIndex = -1;
-  private transformStartSize = 1;
+  private transformMode: EditorTransformMode = 'translate';
+  private activeIndices: number[] = [];
+  private readonly transformStartSizes = new Map<number, number>();
   private gizmoDragging = false;
   private frame = 0;
   private active = false;
@@ -70,6 +73,11 @@ export class TrackEditorViewport {
       this.orbit.enabled = !this.gizmoDragging;
     });
     this.transform.addEventListener('mouseUp', () => this.commitTransform());
+    this.transform.addEventListener('objectChange', () => {
+      if (this.transformMode !== 'scale' || !this.transform.object) return;
+      const scale = this.transform.object.scale;
+      scale.setScalar(Math.max(0.05, (scale.x + scale.y + scale.z) / 3));
+    });
     this.scene.add(this.transform.getHelper());
     canvas.addEventListener('pointerdown', (event) => this.pointerDown(event));
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -88,7 +96,7 @@ export class TrackEditorViewport {
     this.transform.enabled = !value;
     if (value) this.transform.detach();
   }
-  setMode(mode: EditorTransformMode): void { this.transform.setMode(mode); }
+  setMode(mode: EditorTransformMode): void { this.transformMode = mode; this.transform.setMode(mode); }
   setTerrain(settings: TerrainSettings): void {
     this.terrain = new TerrainField(settings);
     this.terrainMesh.geometry?.dispose();
@@ -185,6 +193,10 @@ export class TrackEditorViewport {
       });
       this.content.remove(child);
     }
+    this.selectionPivot.clear();
+    this.selectionPivot.position.set(0, 0, 0);
+    this.selectionPivot.quaternion.identity();
+    this.selectionPivot.scale.set(1, 1, 1);
     this.itemGroups.length = 0;
     course.forEach((item, index) => {
       const group = new THREE.Group();
@@ -226,9 +238,21 @@ export class TrackEditorViewport {
       this.content.add(group);
       this.itemGroups[index] = group;
     });
-    this.activeIndex = primary;
-    if (primary >= 0 && this.itemGroups[primary]) {
-      this.transformStartSize = course[primary].size;
+    this.activeIndices = [...selected].filter((index) => Boolean(this.itemGroups[index]));
+    this.transformStartSizes.clear();
+    for (const index of this.activeIndices) this.transformStartSizes.set(index, course[index].size);
+    if (this.activeIndices.length > 1) {
+      const center = new THREE.Vector3();
+      for (const index of this.activeIndices) center.add(this.itemGroups[index].position);
+      center.multiplyScalar(1 / this.activeIndices.length);
+      this.selectionPivot.position.copy(center);
+      this.content.add(this.selectionPivot);
+      this.content.updateMatrixWorld(true);
+      for (const index of this.activeIndices) this.selectionPivot.attach(this.itemGroups[index]);
+      this.transform.attach(this.selectionPivot);
+    } else if (primary >= 0 && this.itemGroups[primary]) {
+      this.activeIndices = [primary];
+      this.transformStartSizes.set(primary, course[primary].size);
       this.transform.attach(this.itemGroups[primary]);
     }
   }
@@ -309,20 +333,28 @@ export class TrackEditorViewport {
   }
 
   private commitTransform(): void {
-    if (this.activeIndex < 0) return;
-    const group = this.itemGroups[this.activeIndex];
-    if (!group) return;
-    const uniformScale = Math.max(0.05, (group.scale.x + group.scale.y + group.scale.z) / 3);
-    this.callbacks.transform(
-      this.activeIndex,
-      [
-        group.position.x,
-        group.position.y - this.terrain.heightAtWorld(group.position.x, group.position.z),
-        group.position.z,
-      ],
-      [group.quaternion.x, group.quaternion.y, group.quaternion.z, group.quaternion.w],
-      this.transformStartSize * uniformScale,
-    );
+    if (this.activeIndices.length === 0) return;
+    const updates: EditorTransformUpdate[] = [];
+    for (const index of this.activeIndices) {
+      const group = this.itemGroups[index];
+      const startSize = this.transformStartSizes.get(index);
+      if (!group || startSize === undefined) continue;
+      const position = group.getWorldPosition(new THREE.Vector3());
+      const rotation = group.getWorldQuaternion(new THREE.Quaternion()).normalize();
+      const scale = group.getWorldScale(new THREE.Vector3());
+      const uniformScale = Math.max(0.05, (scale.x + scale.y + scale.z) / 3);
+      updates.push({
+        index,
+        position: [
+          position.x,
+          position.y - this.terrain.heightAtWorld(position.x, position.z),
+          position.z,
+        ],
+        rotation: [rotation.x, rotation.y, rotation.z, rotation.w],
+        size: startSize * uniformScale,
+      });
+    }
+    if (updates.length > 0) this.callbacks.transform(updates);
   }
 
   private resize(): void {

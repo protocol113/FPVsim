@@ -1,46 +1,21 @@
 import * as THREE from 'three';
+import { COURSE, COURSE_ASSET_CATALOG, cloneCourse, type CourseAssetId, type CourseItem } from './course';
 import {
-  COURSE,
-  COURSE_ASSET_CATALOG,
-  cloneCourse,
-  gate,
-  flag,
-  pylon,
-  box,
-  arch,
-  wall,
-  hurdle,
-  type CourseAssetId,
-  type CourseItem,
-} from './course';
-import { createSnappedCourseItem, TrackEditHistory, snap } from './editor-state';
-import { TrackEditorViewport, type EditorTransformMode } from './editor-viewport';
+  applyCourseTransformUpdates, createSnappedCourseItem, TrackEditHistory, snap,
+  type EditorTransformUpdate,
+} from './editor-state';
+import {
+  TrackEditorViewport, type EditorTransformMode,
+} from './editor-viewport';
 import { loadTrackLibrary, removeTrack, storeTrack } from './track-library';
 import {
   createTrackPackage, decodeTrackShare, encodeTrackShare, parseTrackPackage, trackDownloadName,
   identifyCourse, inferRaceCheckpointIds, newCourseObjectId, type AuthoredRace, type TrackPackage,
 } from './track-package';
-import { itemQuaternion, type CourseQuaternion } from './course-transform';
+import { itemQuaternion } from './course-transform';
 import {
   DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES, type TerrainSettings,
 } from './terrain';
-
-function resized(item: CourseItem, size: number): CourseItem {
-  const [x, , z] = item.position;
-  const yaw = item.yaw * 180 / Math.PI;
-  const result = (() => { switch (item.type) {
-    case 'gate': return gate(x, z, yaw, size);
-    case 'flag': return flag(x, z, yaw, size);
-    case 'pylon': return pylon(x, z, size);
-    case 'box': return box(x, z, size, yaw);
-    case 'arch': return arch(x, z, yaw, size);
-    case 'wall': return wall(x, z, yaw, size);
-    case 'hurdle': return hurdle(x, z, yaw, size);
-  } })();
-  result.position[1] = item.position[1];
-  result.rotation = item.rotation ? [...item.rotation] : undefined;
-  return result;
-}
 
 export class TrackEditor {
   private root: HTMLDivElement;
@@ -107,7 +82,7 @@ export class TrackEditor {
     this.viewport = new TrackEditorViewport(this.canvas, {
       select: (index, additive) => this.select3D(index, additive),
       place: (x, z) => this.place3D(x, z),
-      transform: (index, position, rotation, size) => this.transform3D(index, position, rotation, size),
+      transform: (updates) => this.transform3D(updates),
     }, this.terrain);
     this.bind();
     this.syncTerrainFields();
@@ -192,21 +167,22 @@ export class TrackEditor {
     q<HTMLInputElement>('te-terrain-relief').addEventListener('input', terrainChanged);
     const update = (): void => {
       if (this.selected < 0) return;
-      const old = this.course[this.selected];
-      const next = resized(old, Math.max(0.1, Number(q<HTMLInputElement>('te-size').value)));
-      next.id = old.id;
-      next.position[0] = Number(q<HTMLInputElement>('te-x').value);
-      next.position[1] = Number(q<HTMLInputElement>('te-y').value);
-      next.position[2] = Number(q<HTMLInputElement>('te-z').value);
       const euler = new THREE.Euler(
         THREE.MathUtils.degToRad(Number(q<HTMLInputElement>('te-pitch').value)),
         THREE.MathUtils.degToRad(Number(q<HTMLInputElement>('te-yaw').value)),
         THREE.MathUtils.degToRad(Number(q<HTMLInputElement>('te-roll').value)), 'YXZ',
       );
       const rotation = new THREE.Quaternion().setFromEuler(euler);
-      next.rotation = [rotation.x, rotation.y, rotation.z, rotation.w];
-      next.yaw = euler.y;
-      this.course[this.selected] = next;
+      this.course = applyCourseTransformUpdates(this.course, [{
+        index: this.selected,
+        position: [
+          Number(q<HTMLInputElement>('te-x').value),
+          Number(q<HTMLInputElement>('te-y').value),
+          Number(q<HTMLInputElement>('te-z').value),
+        ],
+        rotation: [rotation.x, rotation.y, rotation.z, rotation.w],
+        size: Number(q<HTMLInputElement>('te-size').value),
+      }], 0);
       this.draw();
     };
     for (const id of ['te-x', 'te-y', 'te-z', 'te-pitch', 'te-yaw', 'te-roll', 'te-size']) {
@@ -325,15 +301,13 @@ export class TrackEditor {
     this.viewport?.clearDropPreview();
   }
 
-  private transform3D(index: number, position: [number, number, number], rotation: CourseQuaternion, size: number): void {
-    const old = this.course[index]; if (!old) return;
+  private transform3D(updates: readonly EditorTransformUpdate[]): void {
+    if (!updates.some((update) => Boolean(this.course[update.index]))) return;
     this.history.capture(this.course, this.selectedSet);
-    const next = resized(old, Math.max(0.1, size));
-    next.id = old.id;
-    next.position = position.map((value) => snap(value, this.snapIncrement)) as [number, number, number];
-    next.rotation = rotation;
-    next.yaw = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...rotation), 'YXZ').y;
-    this.course[index] = next; this.syncFields(); this.draw();
+    // TransformControls already snaps the shared pivot. Re-snapping every
+    // child independently here would deform a rotated multi-object selection.
+    this.course = applyCourseTransformUpdates(this.course, updates, 0);
+    this.syncFields(); this.draw();
   }
 
   private snapshot() { return { course: this.course, selected: [...this.selectedSet] }; }
