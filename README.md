@@ -90,6 +90,17 @@ Your FC config persists in the browser (IndexedDB). First boot applies a sane
 default: ARM on AUX1, ACTUAL rates 20/54/67, `dshot_bidir = ON`,
 `blackbox_device = VIRTUAL`.
 
+### Controller calibration across dev servers
+
+Stick calibration is saved per browser origin, and every dev-server port is a
+different origin — so the dev server also keeps a machine-wide copy at
+`~/.fpvsim-work/gamepad-profiles.json` (`FPVSIM_GAMEPAD_PATH` to relocate).
+On load the sim adopts that store (newest per-device calibration wins,
+preset guesses never beat a real calibration) and every calibration save,
+preset, or device selection pushes back to it. Calibrate once on any port;
+every other dev server on the machine inherits it. Static builds have no
+endpoint and keep plain per-origin behavior.
+
 ### Tuning by feel (the agent bridge)
 
 With the dev server running, edit **`tuning/params.json`** — changes apply

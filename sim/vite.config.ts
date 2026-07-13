@@ -6,6 +6,7 @@ import { attachMultiplayerRelay } from './multiplayer-relay';
 import { CommunityTrackCatalog, parseDifficultyFilter } from './community-catalog';
 import { parseConfigurationHash, VerifiedLeaderboard } from './verified-leaderboard';
 import { findVelocidroneDatabases, getVelocidroneTrack, listVelocidroneTracks } from './velocidrone-library';
+import { gamepadStorePath, loadGamepadStore, saveGamepadStore } from './gamepad-store';
 
 const leaderboardPath = process.env.FPVSIM_LEADERBOARD_PATH
   ?? path.join(os.homedir(), '.fpvsim-work', 'verified-leaderboard.json');
@@ -235,8 +236,49 @@ function velocidroneLibrary(): Plugin {
   };
 }
 
+/**
+ * Machine-wide controller calibration (dev server only): localStorage is
+ * per-origin, so each dev-server port would demand a fresh stick
+ * calibration. This endpoint shares one file-backed store across them all.
+ */
+function gamepadSync(): Plugin {
+  return {
+    name: 'fpvsim-gamepad-sync',
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (url.pathname !== '/__gamepad/profiles') { next(); return; }
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method === 'GET') {
+          res.end(JSON.stringify(loadGamepadStore()));
+          return;
+        }
+        if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'GET or POST' })); return; }
+        let body = '', bytes = 0, rejected = false;
+        req.on('data', (chunk) => {
+          bytes += chunk.length;
+          if (bytes > 300_000) { rejected = true; return; }
+          body += chunk;
+        });
+        req.on('end', () => {
+          try {
+            if (rejected) throw new Error('calibration payload too large');
+            const stored = saveGamepadStore(JSON.parse(body));
+            if (!stored) throw new Error('invalid calibration store');
+            res.end(JSON.stringify(stored));
+          } catch (error) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'invalid calibration store' }));
+          }
+        });
+      });
+      server.config.logger.info(`[gamepad] shared calibration store at ${gamepadStorePath()}`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog(), velocidroneLibrary()],
+  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog(), velocidroneLibrary(), gamepadSync()],
   server: { headers: coiHeaders },
   preview: { headers: coiHeaders },
   build: { target: 'es2022' },

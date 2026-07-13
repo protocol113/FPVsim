@@ -13,6 +13,7 @@
  */
 import { SeqlockWriter } from '../sab/seqlock';
 import { RC_CHANNELS } from '../sab/layout';
+import { mergeProfileStores, pullGamepadProfiles, pushGamepadProfiles } from './profile-sync';
 
 export interface ChannelCal {
   axis: number;
@@ -174,6 +175,44 @@ export class InputManager {
 
   // ---- profile management ----
 
+  /**
+   * Adopt the dev server's machine-wide calibration store (per-origin
+   * localStorage would otherwise force a recalibration on every dev-server
+   * port). Newer per-device calibration wins on either side; the merged
+   * result is written back wherever it differs. No endpoint (static build)
+   * means no change at all.
+   */
+  async syncWithDevServer(): Promise<void> {
+    const remote = await pullGamepadProfiles();
+    if (!remote) return;
+    this.syncAvailable = true;
+    const { merged, changedLocal, changedRemote } = mergeProfileStores(
+      { profiles: this.profiles, selected: this.selectedDeviceId },
+      remote,
+      localStorage.getItem(SELECTED_KEY) !== null,
+    );
+    if (changedLocal) {
+      this.profiles = merged.profiles;
+      this.selectedDeviceId = merged.selected;
+      localStorage.setItem(PROFILES_KEY, JSON.stringify(this.profiles));
+      localStorage.setItem(SELECTED_KEY, this.selectedDeviceId);
+      const calibrated = Object.values(this.profiles).filter((profile) => profile.calibratedAt).length;
+      if (calibrated) this.onStatus?.(`controller calibration synced from this machine (${calibrated} device${calibrated === 1 ? '' : 's'})`);
+    }
+    if (changedRemote) this.pushToDevServer();
+  }
+
+  private syncAvailable = false;
+  private pushDebounce: ReturnType<typeof setTimeout> | null = null;
+
+  private pushToDevServer(): void {
+    if (!this.syncAvailable) return;
+    if (this.pushDebounce) clearTimeout(this.pushDebounce);
+    this.pushDebounce = setTimeout(() => {
+      pushGamepadProfiles({ profiles: this.profiles, selected: this.selectedDeviceId });
+    }, 300);
+  }
+
   profileFor(id: string): DeviceProfile {
     return (
       this.profiles[id] ??
@@ -189,11 +228,13 @@ export class InputManager {
     this.profiles[profile.id] = profile;
     localStorage.setItem(PROFILES_KEY, JSON.stringify(this.profiles));
     this.onStatus?.(`calibration saved for ${profile.id.slice(0, 40)}`);
+    this.pushToDevServer();
   }
 
   clearProfile(id: string): void {
     delete this.profiles[id];
     localStorage.setItem(PROFILES_KEY, JSON.stringify(this.profiles));
+    this.pushToDevServer();
   }
 
   applyPreset(id: string, preset: 'radio' | 'xbox'): void {
@@ -203,6 +244,7 @@ export class InputManager {
   selectDevice(idOrAuto: string): void {
     this.selectedDeviceId = idOrAuto;
     localStorage.setItem(SELECTED_KEY, idOrAuto);
+    this.pushToDevServer();
   }
 
   // ---- arming ----
