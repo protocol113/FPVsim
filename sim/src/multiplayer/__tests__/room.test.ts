@@ -36,6 +36,60 @@ describe('authoritative multiplayer rooms', () => {
       .toMatchObject({ code: 'CONFIG_MISMATCH' });
   });
 
+  it('broadcasts bounded pilot and spectator chat with server-owned identity', () => {
+    let now = 1_000;
+    const rooms = new MultiplayerRooms(() => now, () => 0);
+    rooms.handle('host', { type: 'create', version: 9, pilotName: 'Host', rules });
+    rooms.handle('viewer', { type: 'join', version: 9, pilotName: 'Viewer', roomCode: 'AAAAAA', spectator: true });
+    const delivery = rooms.handle('viewer', { type: 'chat', text: 'Nice line!' });
+    expect(delivery).toEqual([{
+      recipients: 'room',
+      message: { type: 'chat', message: {
+        id: 1, pilotId: 'viewer', pilotName: 'Viewer', text: 'Nice line!', serverTimeMs: 1_000,
+      } },
+    }]);
+
+    for (let i = 0; i < 4; i++) {
+      now += 1;
+      expect(rooms.handle('viewer', { type: 'chat', text: `message ${i}` })[0].message).toMatchObject({ type: 'chat' });
+    }
+    expect(rooms.handle('viewer', { type: 'chat', text: 'too fast' })[0].message)
+      .toMatchObject({ type: 'error', code: 'CHAT_RATE' });
+
+    now += 10_001;
+    rooms.handle('viewer', { type: 'chat', text: 'back again' });
+    const lateJoin = rooms.handle('guest', {
+      type: 'join', version: 9, pilotName: 'Guest', roomCode: 'AAAAAA', spectator: false,
+    })[0].message;
+    expect(lateJoin).toMatchObject({
+      type: 'welcome', chat: [
+        { id: 1, pilotName: 'Viewer', text: 'Nice line!' },
+        { id: 2, text: 'message 0' },
+        { id: 3, text: 'message 1' },
+        { id: 4, text: 'message 2' },
+        { id: 5, text: 'message 3' },
+        { id: 6, text: 'back again' },
+      ],
+    });
+  });
+
+  it('retains only the newest fifty chat messages', () => {
+    let now = 0;
+    const rooms = new MultiplayerRooms(() => now, () => 0);
+    rooms.handle('host', { type: 'create', version: 9, pilotName: 'Host', rules });
+    for (let i = 0; i < 55; i++) {
+      rooms.handle('host', { type: 'chat', text: `line ${i}` });
+      now += 10_001;
+    }
+    const welcome = rooms.handle('guest', {
+      type: 'join', version: 9, pilotName: 'Guest', roomCode: 'AAAAAA', spectator: false,
+    })[0].message;
+    if (welcome.type !== 'welcome') throw new Error('expected welcome');
+    expect(welcome.chat).toHaveLength(50);
+    expect(welcome.chat[0].text).toBe('line 5');
+    expect(welcome.chat.at(-1)?.text).toBe('line 54');
+  });
+
   it('drops reordered and excessively frequent snapshots', () => {
     let now = 1_000;
     const rooms = new MultiplayerRooms(() => now, () => 0);

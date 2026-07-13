@@ -1,6 +1,6 @@
 import {
-  encodeMessage, MULTIPLAYER_PROTOCOL_VERSION, type ClientMessage, type LobbyRules,
-  type PilotSnapshot, type PilotStanding, type RoomPilot, type ServerMessage,
+  encodeMessage, MAX_CHAT_HISTORY, MULTIPLAYER_PROTOCOL_VERSION, type ClientMessage, type LobbyRules,
+  type PilotSnapshot, type PilotStanding, type RoomChatMessage, type RoomPilot, type ServerMessage,
 } from './protocol';
 
 export interface MultiplayerState {
@@ -16,6 +16,7 @@ export interface MultiplayerState {
   clockOffsetMs: number;
   roundTripMs: number;
   standings: PilotStanding[];
+  chat: RoomChatMessage[];
 }
 
 type StateListener = (state: Readonly<MultiplayerState>) => void;
@@ -35,7 +36,7 @@ export class MultiplayerClient {
   private readonly intentionalSockets = new WeakSet<WebSocket>();
   readonly state: MultiplayerState = {
     status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false, raceActive: false, pilots: [], rules: null,
-    error: '', clockOffsetMs: 0, roundTripMs: 0, standings: [],
+    error: '', clockOffsetMs: 0, roundTripMs: 0, standings: [], chat: [],
   };
 
   constructor(private readonly url: string) {}
@@ -69,13 +70,14 @@ export class MultiplayerClient {
   start(serverTimeMs = this.serverTimeMs() + 5_000): void { this.send({ type: 'start', serverTimeMs }); }
   sendSnapshot(snapshot: PilotSnapshot): void { this.send({ type: 'snapshot', snapshot }); }
   sendStandings(standings: PilotStanding[]): void { this.send({ type: 'standings', standings }); }
+  sendChat(text: string): void { this.send({ type: 'chat', text }); }
   serverTimeMs(): number { return performance.now() + this.state.clockOffsetMs; }
 
   leave(): void {
     if (this.socket?.readyState === WebSocket.OPEN) this.send({ type: 'leave' });
     this.closeSocket();
     Object.assign(this.state, {
-      status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false, raceActive: false, pilots: [], rules: null, error: '', standings: [],
+      status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false, raceActive: false, pilots: [], rules: null, error: '', standings: [], chat: [],
     });
     this.reconnectToken = '';
     this.reconnectAttempts = 0;
@@ -131,7 +133,7 @@ export class MultiplayerClient {
         Object.assign(this.state, {
           status: 'lobby', pilotId: message.pilotId, roomCode: message.roomCode,
           host: message.host, spectator: message.spectator, raceActive: message.raceActive,
-          pilots: message.pilots, rules: message.rules, standings: message.standings, error: '',
+          pilots: message.pilots, rules: message.rules, standings: message.standings, chat: message.chat, error: '',
         });
         this.reconnectToken = message.reconnectToken;
         this.reconnectAttempts = 0;
@@ -153,6 +155,9 @@ export class MultiplayerClient {
         if (message.standings.length > 0
           && message.standings.every((standing) => standing.finished || standing.dnf)) this.state.raceActive = false;
         break;
+      case 'chat':
+        this.state.chat = [...this.state.chat, message.message].slice(-MAX_CHAT_HISTORY);
+        break;
       case 'pong': this.acceptPong(message); break;
       case 'error':
         this.state.error = message.message;
@@ -163,6 +168,7 @@ export class MultiplayerClient {
           this.state.raceActive = false;
           this.state.pilots = [];
           this.state.standings = [];
+          this.state.chat = [];
         }
         break;
       case 'start':

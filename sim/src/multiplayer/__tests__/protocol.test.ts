@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MULTIPLAYER_PROTOCOL_VERSION,
+  cleanChatText,
   cleanPilotName,
   isPilotSnapshot,
   normalizeRoomCode,
@@ -30,6 +31,14 @@ describe('multiplayer protocol boundary', () => {
   it('normalizes human room input and pilot display names', () => {
     expect(normalizeRoomCode(' ab-10iz ')).toBe('ABIZ');
     expect(cleanPilotName('  Justin\n   FPV  ')).toBe('Justin FPV');
+  });
+
+  it('keeps room chat plain, readable, and bounded', () => {
+    expect(cleanChatText('  meet\n at   gate 4 \u202eabc  ')).toBe('meet at gate 4 abc');
+    expect(parseClientMessage(JSON.stringify({ type: 'chat', text: '  Good luck!  ' })))
+      .toEqual({ type: 'chat', text: 'Good luck!' });
+    expect(parseClientMessage(JSON.stringify({ type: 'chat', text: '\n\t' }))).toBeNull();
+    expect(cleanChatText('x'.repeat(300))).toHaveLength(240);
   });
 
   it('accepts only authenticated protocol-current room resumes', () => {

@@ -557,6 +557,9 @@ const multiRoster = document.getElementById('multi-roster')!;
 const multiError = document.getElementById('multi-error')!;
 const multiReady = document.getElementById('multi-ready') as HTMLButtonElement;
 const multiStart = document.getElementById('multi-start') as HTMLButtonElement;
+const multiChatLog = document.getElementById('multi-chat-log')!;
+const multiChatForm = document.getElementById('multi-chat-form') as HTMLFormElement;
+const multiChatInput = document.getElementById('multi-chat-input') as HTMLInputElement;
 const PILOT_NAME_KEY = 'fpvsim-pilot-name-v1';
 multiName.value = localStorage.getItem(PILOT_NAME_KEY) ?? '';
 let localReady = false;
@@ -742,6 +745,13 @@ document.getElementById('multi-copy')!.addEventListener('click', () => {
   url.searchParams.set('room', multiplayer.state.roomCode);
   void navigator.clipboard.writeText(url.toString()).then(() => toast('multiplayer invite copied'));
 });
+multiChatForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = multiChatInput.value.trim();
+  if (!text) return;
+  multiplayer.sendChat(text);
+  multiChatInput.value = '';
+});
 
 function renderMultiplayerRaceHud(state: Readonly<MultiplayerState>): void {
   const show = state.status === 'lobby' && (state.raceActive || state.standings.length > 0);
@@ -842,6 +852,17 @@ multiplayer.onState((state) => {
     }
     return row;
   }));
+  const pinnedToBottom = multiChatLog.scrollHeight - multiChatLog.scrollTop - multiChatLog.clientHeight < 24;
+  multiChatLog.replaceChildren(...state.chat.map((message) => {
+    const line = document.createElement('div');
+    line.className = 'multi-chat-line';
+    const name = document.createElement('span');
+    name.className = 'multi-chat-name';
+    name.textContent = `${message.pilotName}: `;
+    line.append(name, document.createTextNode(message.text));
+    return line;
+  }));
+  if (pinnedToBottom) multiChatLog.scrollTop = multiChatLog.scrollHeight;
   localReady = state.pilots.find((pilot) => pilot.id === state.pilotId)?.ready ?? false;
   multiReady.textContent = state.spectator ? 'Watching' : localReady ? 'Not ready' : 'Ready';
   multiReady.disabled = state.spectator || state.host || !lobbyConfigurationReady();

@@ -145,6 +145,11 @@ default; click any connected pilot in the room roster to switch FPV feeds.
 Spectators receive presentation snapshots and standings, but the relay rejects
 their readiness, pose, rule, and timing authority.
 
+The room card includes ephemeral plain-text chat for pilots and spectators.
+Messages use server-owned pilot names, are sanitized and rate-limited at the
+relay, and only the newest 50 are retained for reconnecting or late-arriving
+members. Chat never enters flight controls, Betaflight, physics, or replay data.
+
 During a heat, a compact head-to-head board stays visible without reopening the
 room: fixed-lap modes show live lap/gate order, finish times, winner-relative
 gaps, and DNFs; Practice shows best lap; Qualifying ranks best consecutive

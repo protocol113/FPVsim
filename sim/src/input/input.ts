@@ -154,7 +154,10 @@ export class InputManager {
     this.channels[0] = this.channels[1] = this.channels[3] = 1500;
 
     window.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.repeat || this.wizardActive) return;
+      const target = e.target;
+      const typing = target instanceof HTMLElement
+        && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+      if (e.repeat || this.wizardActive || typing) return;
       this.keys.add(e.code);
       if (e.code === 'KeyR') this.onReset?.();
       if (e.code === 'Enter') this.toggleArm();

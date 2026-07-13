@@ -1,9 +1,11 @@
 import {
+  MAX_CHAT_HISTORY,
   MAX_ROOM_PILOTS,
   type ClientMessage,
   type LobbyRules,
   type PilotStanding,
   type RoomPilot,
+  type RoomChatMessage,
   type ServerMessage,
 } from './protocol';
 
@@ -19,6 +21,7 @@ interface Member extends RoomPilot {
   reconnectToken: string;
   lastSnapshotSequence: number;
   lastSnapshotAtMs: number;
+  chatTimesMs: number[];
 }
 
 interface Room {
@@ -28,6 +31,8 @@ interface Room {
   members: Map<string, Member>;
   started: boolean;
   standings: PilotStanding[];
+  chat: RoomChatMessage[];
+  nextChatId: number;
 }
 
 export interface ExpiredPilotDeliveries { roomCode: string; deliveries: RoomDelivery[] }
@@ -108,6 +113,22 @@ export class MultiplayerRooms {
         room.standings = message.standings.map((standing) => ({ ...standing }));
         return [{ recipients: 'room', message: { type: 'standings', standings: message.standings } }];
       }
+      case 'chat': {
+        const room = this.rooms.get(member!.roomCode)!;
+        const now = this.now();
+        member!.chatTimesMs = member!.chatTimesMs.filter((sentAt) => now - sentAt < 10_000);
+        if (member!.chatTimesMs.length >= 5) {
+          return [this.error(id, 'CHAT_RATE', 'Please wait a moment before sending another message.')];
+        }
+        member!.chatTimesMs.push(now);
+        const chat: RoomChatMessage = {
+          id: room.nextChatId++, pilotId: member!.id, pilotName: member!.name,
+          text: message.text, serverTimeMs: now,
+        };
+        room.chat.push(chat);
+        if (room.chat.length > MAX_CHAT_HISTORY) room.chat.splice(0, room.chat.length - MAX_CHAT_HISTORY);
+        return [{ recipients: 'room', message: { type: 'chat', message: chat } }];
+      }
       case 'ping': return [{
         recipients: [id],
         message: { type: 'pong', nonce: message.nonce, clientTimeMs: message.clientTimeMs, serverTimeMs: this.now() },
@@ -158,7 +179,7 @@ export class MultiplayerRooms {
     if (this.connections.has(id)) return [this.error(id, 'ALREADY_IN_ROOM', 'Leave the current room first.')];
     let code = '';
     do { code = this.newCode(); } while (this.rooms.has(code));
-    const room: Room = { code, rules, members: new Map(), started: false, standings: [] };
+    const room: Room = { code, rules, members: new Map(), started: false, standings: [], chat: [], nextChatId: 1 };
     this.rooms.set(code, room);
     const member = this.addMember(room, id, name, true, false);
     member.ready = true;
@@ -243,6 +264,7 @@ export class MultiplayerRooms {
     const member: Member = {
       id: connectionId, name, host, ready: false, connected: true, spectator, roomCode: room.code,
       connectionId, reconnectToken: this.token(), lastSnapshotSequence: -1, lastSnapshotAtMs: -Infinity,
+      chatTimesMs: [],
     };
     room.members.set(member.id, member);
     this.connections.set(connectionId, member);
@@ -255,6 +277,7 @@ export class MultiplayerRooms {
       roomCode: room.code, host: member.host, spectator: member.spectator, raceActive: room.started,
       rules: room.rules, pilots: this.publicRoster(room),
       standings: room.standings.map((standing) => ({ ...standing })),
+      chat: room.chat.map((message) => ({ ...message })),
     };
   }
 

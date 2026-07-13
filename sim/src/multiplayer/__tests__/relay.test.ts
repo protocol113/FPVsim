@@ -82,6 +82,32 @@ describe('WebSocket multiplayer relay', () => {
     expect(await readyForGuest).toMatchObject({ type: 'roster' });
   });
 
+  it('broadcasts sanitized room chat over real WebSockets', async () => {
+    const host = await openClient();
+    const hostWelcomeMessage = nextMessage(host);
+    host.send(JSON.stringify({ type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules }));
+    const hostWelcome = await hostWelcomeMessage;
+    if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
+
+    const viewer = await openClient();
+    const viewerWelcome = nextMessage(viewer);
+    const hostRoster = nextMessage(host);
+    viewer.send(JSON.stringify({
+      type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Viewer',
+      roomCode: hostWelcome.roomCode, spectator: true,
+    }));
+    await viewerWelcome;
+    await hostRoster;
+
+    const hostChat = nextMessage(host);
+    const viewerChat = nextMessage(viewer);
+    viewer.send(JSON.stringify({ type: 'chat', text: '  send it\n clean  ' }));
+    expect(await hostChat).toMatchObject({
+      type: 'chat', message: { pilotId: expect.any(String), pilotName: 'Viewer', text: 'send it clean' },
+    });
+    expect(await viewerChat).toMatchObject({ type: 'chat', message: { text: 'send it clean' } });
+  });
+
   it('returns structured errors for malformed traffic', async () => {
     const client = await openClient();
     const response = nextMessage(client);

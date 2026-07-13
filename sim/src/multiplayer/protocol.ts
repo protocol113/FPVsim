@@ -1,9 +1,11 @@
 import { isTerrainSettings, type TerrainSettings } from '../map/terrain';
 
-export const MULTIPLAYER_PROTOCOL_VERSION = 8;
+export const MULTIPLAYER_PROTOCOL_VERSION = 9;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
+export const MAX_CHAT_MESSAGE_LENGTH = 240;
+export const MAX_CHAT_HISTORY = 50;
 
 export type Vec3Tuple = readonly [number, number, number];
 export type QuatTuple = readonly [number, number, number, number];
@@ -62,6 +64,14 @@ export interface PilotStanding {
   bestThreeMs: number | null;
 }
 
+export interface RoomChatMessage {
+  id: number;
+  pilotId: string;
+  pilotName: string;
+  text: string;
+  serverTimeMs: number;
+}
+
 export type ClientMessage =
   | { type: 'create'; version: number; pilotName: string; rules: LobbyRules }
   | { type: 'join'; version: number; roomCode: string; pilotName: string; spectator: boolean }
@@ -70,6 +80,7 @@ export type ClientMessage =
   | { type: 'rules'; rules: LobbyRules }
   | { type: 'snapshot'; snapshot: PilotSnapshot }
   | { type: 'standings'; standings: PilotStanding[] }
+  | { type: 'chat'; text: string }
   | { type: 'start'; serverTimeMs: number }
   | { type: 'leave' }
   | { type: 'ping'; nonce: number; clientTimeMs: number };
@@ -84,11 +95,12 @@ export interface RoomPilot {
 }
 
 export type ServerMessage =
-  | { type: 'welcome'; pilotId: string; reconnectToken: string; roomCode: string; host: boolean; spectator: boolean; raceActive: boolean; rules: LobbyRules; pilots: RoomPilot[]; standings: PilotStanding[] }
+  | { type: 'welcome'; pilotId: string; reconnectToken: string; roomCode: string; host: boolean; spectator: boolean; raceActive: boolean; rules: LobbyRules; pilots: RoomPilot[]; standings: PilotStanding[]; chat: RoomChatMessage[] }
   | { type: 'roster'; pilots: RoomPilot[] }
   | { type: 'rules'; rules: LobbyRules }
   | { type: 'snapshot'; pilotId: string; snapshot: PilotSnapshot }
   | { type: 'standings'; standings: PilotStanding[] }
+  | { type: 'chat'; message: RoomChatMessage }
   | { type: 'start'; serverTimeMs: number }
   | { type: 'race-aborted'; reason: string }
   | { type: 'pilot-left'; pilotId: string }
@@ -121,6 +133,15 @@ function tuple(value: unknown, length: 3 | 4, magnitude: number): value is numbe
 
 export function cleanPilotName(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+}
+
+/** Plain-text room chat: remove controls/bidi overrides, collapse spacing, and bound storage/broadcast cost. */
+export function cleanChatText(value: string): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_CHAT_MESSAGE_LENGTH);
 }
 
 export function normalizeRoomCode(value: string): string {
@@ -218,6 +239,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'snapshot': return isPilotSnapshot(v.snapshot) ? { type: 'snapshot', snapshot: v.snapshot } : null;
     case 'standings': return Array.isArray(v.standings) && v.standings.length <= MAX_ROOM_PILOTS
       && v.standings.every(isStanding) ? { type: 'standings', standings: v.standings } : null;
+    case 'chat': {
+      const chat = typeof v.text === 'string' ? cleanChatText(v.text) : '';
+      return chat ? { type: 'chat', text: chat } : null;
+    }
     case 'start': return finite(v.serverTimeMs, 0, 1e15) ? { type: 'start', serverTimeMs: v.serverTimeMs } : null;
     case 'leave': return { type: 'leave' };
     case 'ping': return integer(v.nonce, 0, 0x7fffffff) && finite(v.clientTimeMs, 0, 1e15)
