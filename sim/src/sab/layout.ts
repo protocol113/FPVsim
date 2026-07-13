@@ -12,6 +12,9 @@
  *   [192..448)   FC_OUT     — reserved (motor outputs live in TELEMETRY)
  *   [448..1216)  POSE       — seqlock + f64[15] pose snapshot (worker → main)
  *   [1216..2240) TELEMETRY  — seqlock + f32[32] (worker → main, ~20 Hz)
+ *   [2240..2752) OSD        — seqlock + u32 frame counter + u8[480] char grid
+ *                             (worker → main, on change only; 30×16 MAX7456
+ *                             layout drawn by the real Betaflight osd.c)
  *
  * Writer: Atomics.store(seq, odd) → write payload → Atomics.store(seq, even).
  * Readers retry on odd/changed seq. No Atomics.wait on the main thread.
@@ -43,7 +46,16 @@ export const REGION = {
   FC_OUT: { byteOffset: 192, byteLength: 256 },
   POSE: { byteOffset: 448, byteLength: 768 },
   TELEMETRY: { byteOffset: 1216, byteLength: 1024 },
+  OSD: { byteOffset: 2240, byteLength: 512 },
 } as const;
+
+// ---- OSD payload (after the 8-byte seqlock header) ----
+// u32[0] = FC frame counter (bumped by firmware on any grid change)
+// u32[1] = rows<<8 | cols
+// u8[8..8+480) = row-major character grid, MAX7456 char codes, 0x20 blank
+export const OSD_COLS = 30;
+export const OSD_ROWS_MAX = 16;
+export const OSD_GRID_BYTES = OSD_COLS * OSD_ROWS_MAX;
 
 export const RC_CHANNELS = 16;
 
