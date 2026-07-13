@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arch, gate } from '../../map/course';
-import { deriveRaceDefinition, RaceTracker, type RaceDefinition, type RaceEvent } from '../tracker';
+import { definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses, RaceTracker, type RaceDefinition, type RaceEvent } from '../tracker';
 
 const definition: RaceDefinition = {
   name: 'Test', laps: 2,
@@ -51,5 +51,18 @@ describe('deterministic race tracker', () => {
   it('derives the default circuit only up to the second start arch', () => {
     const course = [arch(0, 0, 0), gate(0, -10, 0), gate(0, -20, 0), arch(100, 0, 0), gate(100, -10, 0)];
     expect(deriveRaceDefinition(course)?.checkpoints).toHaveLength(3);
+  });
+
+  it('resolves stable authored checkpoint IDs and a centered multiplayer grid', () => {
+    const course = [arch(10, -5, 90), gate(30, -5, 90)];
+    course[0].id = 'start_arch'; course[1].id = 'race_gate';
+    const authored = { laps: 5, checkpointIds: ['start_arch', 'race_gate'], startGrid: { slots: 4, spacingM: 2, setbackM: 6 } };
+    const resolved = definitionFromAuthoredRace(course, authored, 'Authored')!;
+    expect(resolved.laps).toBe(5);
+    expect(resolved.checkpoints.map((checkpoint) => checkpoint.id)).toEqual(authored.checkpointIds);
+    const grid = deriveStartGridPoses(resolved, authored.startGrid);
+    expect(grid).toHaveLength(4);
+    expect(grid[0].position[0]).toBeCloseTo(16); // yaw 90°: setback along +X
+    expect((grid[0].position[2] + grid[3].position[2]) / 2).toBeCloseTo(-5);
   });
 });

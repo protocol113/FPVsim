@@ -1,8 +1,21 @@
 import { cloneCourse, type ColliderSpec, type CourseItem } from './course';
 
-export const TRACK_PACKAGE_VERSION = 1 as const;
+export const TRACK_PACKAGE_VERSION = 2 as const;
 export const MAX_TRACK_OBJECTS = 500;
 export const MAX_TRACK_NAME_LENGTH = 80;
+
+export interface RaceStartGrid {
+  slots: number;
+  spacingM: number;
+  setbackM: number;
+}
+
+export interface AuthoredRace {
+  laps: number;
+  /** First entry is the start/finish arch; the rest are ordered gates. */
+  checkpointIds: string[];
+  startGrid: RaceStartGrid;
+}
 
 export interface TrackPackage {
   format: 'fpvsim-track';
@@ -12,6 +25,36 @@ export interface TrackPackage {
   createdAt: string;
   updatedAt: string;
   course: CourseItem[];
+  race: AuthoredRace | null;
+}
+
+const OBJECT_ID = /^[a-zA-Z0-9_-]{6,80}$/;
+
+export function newCourseObjectId(): string {
+  return `obj_${crypto.randomUUID().replaceAll('-', '')}`;
+}
+
+/** Deep-clone a course and ensure identities are present and unique. */
+export function identifyCourse(course: readonly CourseItem[]): CourseItem[] {
+  const identified = cloneCourse(course);
+  const seen = new Set<string>();
+  for (const item of identified) {
+    if (!item.id || !OBJECT_ID.test(item.id) || seen.has(item.id)) item.id = newCourseObjectId();
+    seen.add(item.id);
+  }
+  return identified;
+}
+
+/** IDs for the conservative first-arch/first-circuit legacy route. */
+export function inferRaceCheckpointIds(course: readonly CourseItem[]): string[] {
+  const start = course.findIndex((item) => item.type === 'arch' && item.id);
+  if (start < 0) return [];
+  const ids = [course[start].id!];
+  for (let i = start + 1; i < course.length; i++) {
+    if (course[i].type === 'arch') break;
+    if (course[i].type === 'gate' && course[i].id) ids.push(course[i].id!);
+  }
+  return ids.length >= 2 ? ids : [];
 }
 
 const ITEM_TYPES = new Set<CourseItem['type']>(['gate', 'flag', 'pylon', 'box', 'arch', 'wall', 'hurdle']);
@@ -38,12 +81,37 @@ export function validCourse(value: unknown): value is CourseItem[] {
     if (!raw || typeof raw !== 'object') return false;
     const item = raw as Partial<CourseItem>;
     return ITEM_TYPES.has(item.type as CourseItem['type'])
+      && (item.id === undefined || (typeof item.id === 'string' && OBJECT_ID.test(item.id)))
       && validVector(item.position, 3)
       && finite(item.yaw, Math.PI * 200)
       && finite(item.size, 200) && item.size > 0.05
       && Array.isArray(item.colliders) && item.colliders.length > 0 && item.colliders.length <= 32
       && item.colliders.every(validCollider);
   });
+}
+
+export function validAuthoredRace(value: unknown, course: readonly CourseItem[]): value is AuthoredRace {
+  if (!value || typeof value !== 'object') return false;
+  const race = value as Partial<AuthoredRace>;
+  if (!Number.isInteger(race.laps) || race.laps! < 1 || race.laps! > 99) return false;
+  if (!race.startGrid || !Number.isInteger(race.startGrid.slots)
+    || race.startGrid.slots < 1 || race.startGrid.slots > 16
+    || !finite(race.startGrid.spacingM, 20) || race.startGrid.spacingM < 0.5
+    || !finite(race.startGrid.setbackM, 100) || race.startGrid.setbackM < 1) return false;
+  if (!Array.isArray(race.checkpointIds) || race.checkpointIds.length < 2 || race.checkpointIds.length > 200
+    || new Set(race.checkpointIds).size !== race.checkpointIds.length) return false;
+  const courseIds = course.map((item) => item.id);
+  if (courseIds.some((id) => typeof id !== 'string') || new Set(courseIds).size !== course.length) return false;
+  const byId = new Map(course.map((item) => [item.id, item]));
+  return race.checkpointIds.every((id, index) => {
+    if (typeof id !== 'string') return false;
+    const item = byId.get(id);
+    return index === 0 ? item?.type === 'arch' : item?.type === 'gate';
+  });
+}
+
+function cloneRace(race: AuthoredRace | null | undefined): AuthoredRace | null {
+  return race ? { ...race, checkpointIds: [...race.checkpointIds], startGrid: { ...race.startGrid } } : null;
 }
 
 function cleanName(value: unknown): string {
@@ -57,33 +125,47 @@ function validDate(value: unknown): value is string {
 
 export function parseTrackPackage(value: unknown): TrackPackage {
   if (!value || typeof value !== 'object') throw new Error('track package must be an object');
-  const raw = value as Partial<TrackPackage> & { course?: unknown };
+  const raw = value as {
+    format?: unknown; version?: unknown; id?: unknown; name?: unknown;
+    createdAt?: unknown; updatedAt?: unknown; course?: unknown; race?: unknown;
+  };
 
   // Import the original editor's version-1 JSON shape as a deliberate legacy
   // migration. New exports always include the format marker and metadata.
   if (!raw.format && validCourse(raw.course)) {
     return createTrackPackage(cleanName(raw.name), raw.course);
   }
-  if (raw.format !== 'fpvsim-track' || raw.version !== TRACK_PACKAGE_VERSION) {
+  if (raw.format !== 'fpvsim-track' || (raw.version !== 1 && raw.version !== TRACK_PACKAGE_VERSION)) {
     throw new Error('unsupported track format');
   }
-  if (typeof raw.id !== 'string' || !/^[a-zA-Z0-9_-]{6,80}$/.test(raw.id)) throw new Error('invalid track id');
+  if (typeof raw.id !== 'string' || !OBJECT_ID.test(raw.id)) throw new Error('invalid track id');
   if (!validDate(raw.createdAt) || !validDate(raw.updatedAt)) throw new Error('invalid track timestamp');
   if (!validCourse(raw.course)) throw new Error('invalid track geometry');
+  const course = identifyCourse(raw.course);
+  const race = raw.version === TRACK_PACKAGE_VERSION && raw.race !== null && raw.race !== undefined
+    ? (validAuthoredRace(raw.race, course) ? cloneRace(raw.race) : (() => { throw new Error('invalid race definition'); })())
+    : null;
   return {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION, id: raw.id,
     name: cleanName(raw.name), createdAt: raw.createdAt, updatedAt: raw.updatedAt,
-    course: cloneCourse(raw.course),
+    course, race,
   };
 }
 
-export function createTrackPackage(name: string, course: readonly CourseItem[], previous?: TrackPackage): TrackPackage {
+export function createTrackPackage(
+  name: string,
+  course: readonly CourseItem[],
+  previous?: TrackPackage,
+  race: AuthoredRace | null = previous?.race ?? null,
+): TrackPackage {
   if (!validCourse(course)) throw new Error('invalid track geometry');
+  const identified = identifyCourse(course);
+  if (race && !validAuthoredRace(race, identified)) throw new Error('invalid race definition');
   const now = new Date().toISOString();
   return {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION,
     id: previous?.id ?? crypto.randomUUID().replaceAll('-', ''), name: cleanName(name),
-    createdAt: previous?.createdAt ?? now, updatedAt: now, course: cloneCourse(course),
+    createdAt: previous?.createdAt ?? now, updatedAt: now, course: identified, race: cloneRace(race),
   };
 }
 

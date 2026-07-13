@@ -75,7 +75,11 @@ export class TrackEditorViewport {
     if (value) { this.resize(); this.animate(); }
     else { cancelAnimationFrame(this.frame); this.frame = 0; }
   }
-  setPlacing(value: boolean): void { this.placing = value; }
+  setPlacing(value: boolean): void {
+    this.placing = value;
+    this.transform.enabled = !value;
+    if (value) this.transform.detach();
+  }
   setMode(mode: EditorTransformMode): void { this.transform.setMode(mode); }
   setSnap(increment: number): void {
     this.transform.setTranslationSnap(increment || null);
@@ -83,14 +87,20 @@ export class TrackEditorViewport {
     this.transform.setScaleSnap(increment || null);
   }
 
-  sync(course: readonly CourseItem[], selected: ReadonlySet<number>, primary: number): void {
+  sync(
+    course: readonly CourseItem[], selected: ReadonlySet<number>, primary: number,
+    routeOrder: ReadonlyMap<string, number> = new Map(),
+  ): void {
     this.transform.detach();
     for (const child of [...this.content.children]) {
       child.traverse((node) => {
-        if (!(node instanceof THREE.Mesh)) return;
-        node.geometry.dispose();
+        if (!(node instanceof THREE.Mesh) && !(node instanceof THREE.Sprite) && !(node instanceof THREE.Line)) return;
+        if (node instanceof THREE.Mesh || node instanceof THREE.Line) node.geometry.dispose();
         const materials = Array.isArray(node.material) ? node.material : [node.material];
-        materials.forEach((material) => material.dispose());
+        materials.forEach((material) => {
+          if (material instanceof THREE.SpriteMaterial) material.map?.dispose();
+          material.dispose();
+        });
       });
       this.content.remove(child);
     }
@@ -100,7 +110,9 @@ export class TrackEditorViewport {
       group.position.set(item.position[0], item.position[1], item.position[2]);
       group.rotation.y = item.yaw;
       group.userData.index = index;
+      const routeIndex = item.id ? routeOrder.get(item.id) : undefined;
       const color = selected.has(index) ? 0xfff36b
+        : routeIndex === 0 ? 0x49e6ff : routeIndex !== undefined ? 0xff9f43
         : item.type === 'gate' ? 0xff7133 : item.type === 'flag' ? 0xf3f4f5
           : item.type === 'wall' ? 0x42a5d9 : item.type === 'hurdle' ? 0x9ed85d : 0xd8a85c;
       for (const spec of item.colliders) {
@@ -112,6 +124,24 @@ export class TrackEditorViewport {
         mesh.userData.index = index;
         group.add(mesh);
       }
+      // Editor-only hit target: pilots naturally click the opening, not an
+      // 11 cm frame tube. Transparent aperture geometry participates in
+      // raycasting but never renders or enters the shared collider document.
+      if (item.type === 'gate' || item.type === 'arch') {
+        const vertical = item.colliders
+          .filter((collider) => collider.kind === 'box' && collider.center[0] !== 0)
+          .sort((a, b) => (b.kind === 'box' ? b.size[1] : 0) - (a.kind === 'box' ? a.size[1] : 0))[0];
+        const height = item.type === 'gate' ? item.size : vertical?.kind === 'box' ? vertical.size[1] : item.size * 0.72;
+        const centerY = item.type === 'gate' && vertical ? vertical.center[1] : height / 2;
+        const pick = new THREE.Mesh(
+          new THREE.PlaneGeometry(item.size, height),
+          new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }),
+        );
+        pick.position.y = centerY;
+        pick.userData.index = index;
+        group.add(pick);
+      }
+      if (routeIndex !== undefined) group.add(this.routeMarker(routeIndex, item));
       this.content.add(group);
       this.itemGroups[index] = group;
     });
@@ -120,6 +150,35 @@ export class TrackEditorViewport {
       this.transformStartSize = course[primary].size;
       this.transform.attach(this.itemGroups[primary]);
     }
+  }
+
+  private routeMarker(order: number, item: CourseItem): THREE.Group {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 96;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = order === 0 ? '#168ba0' : '#b85a12';
+    ctx.beginPath(); ctx.arc(48, 48, 38, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = 5; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 44px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(order === 0 ? 'S' : String(order), 48, 50);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
+    const top = item.colliders.reduce((height, collider) => collider.kind === 'box'
+      ? Math.max(height, collider.center[1] + collider.size[1] / 2)
+      : Math.max(height, collider.center[1] + collider.height / 2), 1);
+    sprite.position.set(0, top + 0.8, 0);
+    sprite.scale.set(1.4, 1.4, 1.4);
+    sprite.renderOrder = 10;
+    const marker = new THREE.Group();
+    marker.add(sprite);
+    // Objects rotate with their authored yaw, so local -Z is the exact
+    // forward direction enforced by the worker checkpoint plane.
+    marker.add(new THREE.ArrowHelper(
+      new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0.22, 0.9),
+      Math.max(1.8, Math.min(item.size * 0.65, 4)), order === 0 ? 0x49e6ff : 0xff9f43, 0.55, 0.32,
+    ));
+    return marker;
   }
 
   fit(course: readonly CourseItem[]): void {

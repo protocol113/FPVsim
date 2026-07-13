@@ -1,4 +1,5 @@
 import type { CourseItem } from '../map/course';
+import type { AuthoredRace } from '../map/track-package';
 
 export interface RaceCheckpoint {
   id: string;
@@ -38,13 +39,49 @@ function checkpointFromItem(item: CourseItem, index: number): RaceCheckpoint | n
     centerY = height / 2;
   }
   return {
-    id: `item-${index}`,
+    id: item.id ?? `item-${index}`,
     label: item.type === 'arch' ? 'start / finish' : `gate ${index}`,
     position: [item.position[0], centerY, item.position[2]],
     yaw: item.yaw,
     width: item.size,
     height,
   };
+}
+
+export function definitionFromAuthoredRace(
+  course: readonly CourseItem[], race: AuthoredRace, name = 'Race',
+): RaceDefinition | null {
+  const byId = new Map(course.map((item, index) => [item.id, { item, index }]));
+  const checkpoints = race.checkpointIds.map((id) => {
+    const entry = byId.get(id);
+    return entry ? checkpointFromItem(entry.item, entry.index) : null;
+  });
+  return checkpoints.every((checkpoint): checkpoint is RaceCheckpoint => checkpoint !== null)
+    ? { name, laps: race.laps, checkpoints }
+    : null;
+}
+
+export interface RaceStartPose {
+  position: [number, number, number];
+  yaw: number;
+}
+
+/** World-space line-abreast starts, centered behind the start/finish plane. */
+export function deriveStartGridPoses(definition: RaceDefinition, grid: AuthoredRace['startGrid']): RaceStartPose[] {
+  const start = definition.checkpoints[0];
+  const sin = Math.sin(start.yaw);
+  const cos = Math.cos(start.yaw);
+  return Array.from({ length: grid.slots }, (_, index) => {
+    const lateral = (index - (grid.slots - 1) / 2) * grid.spacingM;
+    return {
+      position: [
+        start.position[0] + cos * lateral + sin * grid.setbackM,
+        0.05,
+        start.position[2] - sin * lateral + cos * grid.setbackM,
+      ],
+      yaw: start.yaw,
+    };
+  });
 }
 
 /**

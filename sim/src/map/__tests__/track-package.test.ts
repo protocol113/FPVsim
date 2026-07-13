@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gate, wall } from '../course';
+import { arch, gate, wall } from '../course';
 import {
   createTrackPackage, decodeTrackShare, encodeTrackShare, parseTrackPackage, trackDownloadName, validCourse,
 } from '../track-package';
@@ -10,6 +10,7 @@ describe('portable track packages', () => {
     const code = await encodeTrackShare(original);
     const decoded = await decodeTrackShare(code);
     expect(decoded).toEqual(original);
+    expect(decoded.course.every((item) => item.id)).toBe(true);
     expect(code.length).toBeLessThan(JSON.stringify(original).length);
   });
 
@@ -18,7 +19,21 @@ describe('portable track packages', () => {
     const migrated = parseTrackPackage({ version: 1, name: 'Old Track', course });
     expect(migrated.format).toBe('fpvsim-track');
     expect(migrated.name).toBe('Old Track');
-    expect(migrated.course).toEqual(course);
+    expect(migrated.course.map(({ id: _id, ...item }) => item)).toEqual(course);
+    expect(migrated.version).toBe(2);
+    expect(migrated.race).toBeNull();
+  });
+
+  it('round-trips an authored route and rejects dangling checkpoint identities', async () => {
+    const course = createTrackPackage('Route', [
+      arch(0, 0, 0),
+      gate(0, -20, 0),
+    ]).course;
+    const race = { laps: 5, checkpointIds: course.map((item) => item.id!), startGrid: { slots: 8, spacingM: 1.5, setbackM: 4 } };
+    const track = createTrackPackage('Route', course, undefined, race);
+    expect(parseTrackPackage(track).race).toEqual(race);
+    expect((await decodeTrackShare(await encodeTrackShare(track))).race).toEqual(race);
+    expect(() => createTrackPackage('Bad', course, undefined, { ...race, checkpointIds: ['missing', course[1].id!] })).toThrow('invalid race');
   });
 
   it('rejects malformed or pathological collider data', () => {

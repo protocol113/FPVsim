@@ -19,8 +19,10 @@ import {
   resolveAircraftParams,
 } from '../physics/aircraft';
 import { COURSE } from '../map/course';
-import { validCourse } from '../map/track-package';
-import { deriveRaceDefinition, RaceTracker, type RaceDefinition } from '../race/tracker';
+import { validAuthoredRace, validCourse, type RaceStartGrid } from '../map/track-package';
+import {
+  definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses, RaceTracker, type RaceDefinition,
+} from '../race/tracker';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
@@ -41,6 +43,7 @@ let pendingAircraftReset = false;
 let crashEnabled = true;
 let raceEnabled = false;
 let raceDefinition: RaceDefinition | null = deriveRaceDefinition(COURSE, 'Default GP');
+let raceStartGrid: RaceStartGrid = { slots: 1, spacingM: 1.5, setbackM: 4 };
 const raceTracker = new RaceTracker(raceDefinition, (event) => post({ type: 'race-event', event }));
 type FcTuneSnapshot = Record<string, string | number>;
 
@@ -270,6 +273,21 @@ function resetSessionStats(): void {
   session.maxCurrent = 0;
   session.crashes = 0;
   session.throttleSamplesNearHover = [];
+}
+
+function placeOnRaceGrid(slot = 0): void {
+  if (!loop || !raceDefinition) return;
+  const poses = deriveStartGridPoses(raceDefinition, raceStartGrid);
+  const pose = poses[Math.max(0, Math.min(poses.length - 1, slot))];
+  loop.quad.reset(0.05);
+  const q = loop.quad.s;
+  q.position[0] = -pose.position[2];
+  q.position[1] = pose.position[0];
+  q.position[2] = -pose.position[1];
+  const nedYaw = -pose.yaw;
+  q.quat[0] = Math.cos(nedYaw / 2);
+  q.quat[1] = q.quat[2] = 0;
+  q.quat[3] = Math.sin(nedYaw / 2);
 }
 
 function sessionSummary(): object {
@@ -512,7 +530,7 @@ self.onmessage = async (e: MessageEvent) => {
       lastWall = performance.now();
       timer = setInterval(tick, 4);
       post({ type: 'sim-ready' });
-      post({ type: 'race-config', enabled: Boolean(raceDefinition), name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0 });
+      post({ type: 'race-config', enabled: Boolean(raceDefinition), authored: false, name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0, startSlots: 1 });
     } catch (err) {
       post({ type: 'sim-error', error: String(err) });
       console.error(err);
@@ -571,6 +589,7 @@ self.onmessage = async (e: MessageEvent) => {
   } else if (msg?.type === 'race-enabled' && typeof msg.enabled === 'boolean') {
     raceEnabled = msg.enabled && Boolean(raceDefinition);
     raceTracker.reset();
+    if (raceEnabled) placeOnRaceGrid(0);
     post({
       type: 'race-status', enabled: raceEnabled,
       text: raceEnabled ? 'race ready — arm and cross start / finish' : 'race timing off',
@@ -668,15 +687,19 @@ self.onmessage = async (e: MessageEvent) => {
     loop.quad.s.cameraDefocus = msg.kind === 'defocus' ? 0.62 : loop.quad.s.cameraDefocus;
     post({ type: 'status', text: msg.kind === 'crack' ? 'debug: FPV lens cracked' : 'debug: FPV camera focus shifted' });
   } else if (msg?.type === 'course-update' && loop && Array.isArray(msg.course)) {
-    if (!validCourse(msg.course)) {
+    if (!validCourse(msg.course) || (msg.race != null && !validAuthoredRace(msg.race, msg.course))) {
       post({ type: 'status', text: 'track rejected — invalid or over 500 items' });
     } else {
       const { initCollision } = await import('../physics/collision');
       loop.quad.setCollisionWorld(await initCollision(msg.course));
-      raceDefinition = deriveRaceDefinition(msg.course, typeof msg.name === 'string' ? msg.name : 'Custom Race');
+      const authored = msg.race != null && validAuthoredRace(msg.race, msg.course) ? msg.race : null;
+      raceDefinition = authored
+        ? definitionFromAuthoredRace(msg.course, authored, typeof msg.name === 'string' ? msg.name : 'Custom Race')
+        : deriveRaceDefinition(msg.course, typeof msg.name === 'string' ? msg.name : 'Custom Race');
+      raceStartGrid = authored?.startGrid ?? { slots: 1, spacingM: 1.5, setbackM: 4 };
       raceTracker.setDefinition(raceDefinition);
       if (!raceDefinition) raceEnabled = false;
-      post({ type: 'race-config', enabled: Boolean(raceDefinition), name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0 });
+      post({ type: 'race-config', enabled: Boolean(raceDefinition), authored: Boolean(authored), name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0, startSlots: raceStartGrid.slots });
       post({ type: 'status', text: `track applied — ${msg.course.length} objects, visuals/colliders synced` });
     }
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {

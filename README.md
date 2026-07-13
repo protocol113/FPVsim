@@ -95,17 +95,26 @@ item array, so visible geometry remains collision geometry. The palette includes
 standard and 4 m gates, flags, pylons, crates, start/finish arches, sponsor
 walls, and low limbo hurdles.
 
+Race setup lives in the same 3D workspace. **Detect route** converts the first
+arch/circuit into an editable authored route, or **Author route** lets you click
+the start arch and then every gate in flown order. Cyan **S** and numbered orange
+markers show sequence, while arrows show the exact direction the timer enforces.
+Lap count and a 1–16 pilot line-abreast starting grid (spacing and setback) are
+stored inside the track. Gate/arch openings are editor click targets, so selecting
+an aperture is easy even though only the visible frame collides during flight.
+
 ## Race timing
 
-Press **RACE** to enable the worker-authoritative three-lap timer. Arm behind
+Press **RACE** to enable the worker-authoritative timer. The quad is placed in
+grid slot one, facing the authored start direction; arm behind
 the start arch and fly through it in the marked course direction. The HUD shows
 the current lap, required next gate, running time, last lap, best lap, and final
 result. Timing uses the 8 kHz physics trajectory rather than render frames: each
 gate is a directional aperture and crossings are swept/interpolated within the
 physics step, so fast passes cannot skip a checkpoint and backward or out-of-
-opening passes do not count. Tracks currently derive their route from the first
-start arch and the gates before the next arch; explicit route authoring is the
-next editor phase.
+opening passes do not count. Legacy tracks without authored race metadata still
+derive a conservative three-lap route from the first arch and gates before the
+next arch.
 
 ## Licensing
 

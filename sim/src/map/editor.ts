@@ -18,7 +18,7 @@ import { TrackEditorViewport, type EditorTransformMode } from './editor-viewport
 import { loadTrackLibrary, removeTrack, storeTrack } from './track-library';
 import {
   createTrackPackage, decodeTrackShare, encodeTrackShare, parseTrackPackage, trackDownloadName,
-  type TrackPackage,
+  identifyCourse, inferRaceCheckpointIds, newCourseObjectId, type AuthoredRace, type TrackPackage,
 } from './track-package';
 
 function resized(item: CourseItem, size: number): CourseItem {
@@ -39,7 +39,7 @@ export class TrackEditor {
   private root: HTMLDivElement;
   private canvas: HTMLCanvasElement;
   private viewport: TrackEditorViewport;
-  private course = cloneCourse(COURSE);
+  private course = identifyCourse(COURSE);
   private selected = -1;
   private selectedSet = new Set<number>();
   private readonly history = new TrackEditHistory();
@@ -49,8 +49,10 @@ export class TrackEditor {
   private asset: CourseAssetId = 'gate-5ft';
   private name = 'Custom Track';
   private currentTrack: TrackPackage | null = null;
+  private race: AuthoredRace | null = null;
+  private routeMode = false;
 
-  constructor(private readonly onApply: (course: CourseItem[], name: string) => void) {
+  constructor(private readonly onApply: (course: CourseItem[], name: string, race: AuthoredRace | null) => void) {
     this.root = document.createElement('div');
     this.root.style.cssText = 'display:none;position:fixed;inset:0;z-index:30;background:#071018ee;color:#d7e6ef;font:13px ui-monospace,monospace;';
     this.root.innerHTML = `<div style="height:100%;display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:10px;padding:10px;box-sizing:border-box">
@@ -67,6 +69,13 @@ export class TrackEditor {
           <label>yaw ° <input id="te-yaw" type="number" step="5"></label><label>size m <input id="te-size" type="number" min="0.1" step="0.1"></label>
           <div><button id="te-duplicate">duplicate</button><button id="te-delete">delete</button><button id="te-copy">copy</button><button id="te-paste">paste</button></div>
         </div>
+        <h3>race setup</h3>
+        <div id="te-route-summary" style="color:#8fc8ef">automatic route</div>
+        <div><button id="te-route-detect">detect route</button><button id="te-route-start">author route</button><button id="te-route-undo">undo gate</button><button id="te-route-finish">finish route</button><button id="te-route-auto">automatic timing</button></div>
+        <label>laps <input id="te-race-laps" type="number" min="1" max="99" value="3" style="width:58px"></label>
+        <label>start slots <input id="te-grid-slots" type="number" min="1" max="16" value="8" style="width:58px"></label>
+        <label>grid spacing m <input id="te-grid-spacing" type="number" min="0.5" max="20" step="0.1" value="1.5" style="width:58px"></label>
+        <label>setback m <input id="te-grid-setback" type="number" min="1" max="100" step="0.5" value="4" style="width:58px"></label>
         <h3>track</h3><div><button id="te-default">default</button><button id="te-blank">blank</button><button id="te-fit">fit view</button></div>
         <div style="margin-top:6px"><button id="te-save">save to library</button><button id="te-share">copy share link</button></div>
         <div id="te-share-result" style="display:none;margin-top:6px"><input id="te-share-url" readonly aria-label="share link" style="width:100%"><a id="te-share-open" target="_blank" rel="noopener" style="color:#8fc8ef">open shared copy</a></div>
@@ -83,6 +92,7 @@ export class TrackEditor {
       transform: (index, x, z, yaw, size) => this.transform3D(index, x, z, yaw, size),
     });
     this.bind();
+    this.syncRaceFields();
     this.refreshLibrary();
     void this.loadSharedTrackFromLocation();
     window.addEventListener('hashchange', () => void this.loadSharedTrackFromLocation());
@@ -105,6 +115,7 @@ export class TrackEditor {
       if (this.selected < 0) return;
       const old = this.course[this.selected];
       const next = resized(old, Math.max(0.1, Number(q<HTMLInputElement>('te-size').value)));
+      next.id = old.id;
       next.position[0] = Number(q<HTMLInputElement>('te-x').value);
       next.position[2] = Number(q<HTMLInputElement>('te-z').value);
       next.yaw = Number(q<HTMLInputElement>('te-yaw').value) * Math.PI / 180;
@@ -120,16 +131,24 @@ export class TrackEditor {
     q('te-copy').onclick = () => { this.clipboard = cloneCourse([...this.selectedSet].map((i) => this.course[i]).filter(Boolean)); };
     q('te-paste').onclick = () => this.pasteClipboard();
     q('te-duplicate').onclick = () => { this.clipboard = cloneCourse([...this.selectedSet].map((i) => this.course[i]).filter(Boolean)); this.pasteClipboard(); };
-    q('te-default').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.course = cloneCourse(COURSE); this.clearSelection(); this.fit(); this.syncFields(); this.draw(); };
-    q('te-blank').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.course = []; this.clearSelection(); this.syncFields(); this.fit(); };
+    q('te-route-detect').onclick = () => this.detectRoute();
+    q('te-route-start').onclick = () => this.startRouteAuthoring();
+    q('te-route-undo').onclick = () => { if (this.race?.checkpointIds.length) { this.race.checkpointIds.pop(); this.syncRaceFields(); this.draw(); } };
+    q('te-route-finish').onclick = () => this.finishRouteAuthoring();
+    q('te-route-auto').onclick = () => { this.race = null; this.routeMode = false; this.syncRaceFields(); this.draw(); q('te-status').textContent = 'automatic route restored'; };
+    for (const id of ['te-race-laps', 'te-grid-slots', 'te-grid-spacing', 'te-grid-setback']) {
+      q<HTMLInputElement>(id).oninput = () => this.updateRaceSettings();
+    }
+    q('te-default').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.race = null; this.routeMode = false; this.course = identifyCourse(COURSE); this.clearSelection(); this.fit(); this.syncFields(); this.syncRaceFields(); this.draw(); };
+    q('te-blank').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.race = null; this.routeMode = false; this.course = []; this.clearSelection(); this.syncFields(); this.syncRaceFields(); this.fit(); };
     q('te-fit').onclick = () => this.fit();
     q('te-save').onclick = () => this.saveToLibrary();
     q('te-load').onclick = () => { const id = q<HTMLSelectElement>('te-library').value; const track = loadTrackLibrary().find((entry) => entry.id === id); if (track) this.loadTrack(track, 'loaded from library'); else q('te-status').textContent = 'choose a saved track'; };
     q('te-remove').onclick = () => { const id = q<HTMLSelectElement>('te-library').value; if (!id) return; removeTrack(id); if (this.currentTrack?.id === id) this.currentTrack = null; this.refreshLibrary(); q('te-status').textContent = 'removed from this browser'; };
     q('te-share').onclick = () => void this.copyShareLink();
-    q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
+    q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
     q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { this.loadTrack(parseTrackPackage(JSON.parse(await file.text())), 'imported — save to keep it in this browser'); } catch { q('te-status').textContent = 'invalid or unsupported track file'; } finally { (e.currentTarget as HTMLInputElement).value = ''; } };
-    q('te-fly').onclick = () => { this.onApply(cloneCourse(this.course), this.name); this.close(); };
+    q('te-fly').onclick = () => { this.onApply(cloneCourse(this.course), this.name, this.cloneRace()); this.close(); };
     q('te-close').onclick = () => this.close();
     window.addEventListener('keydown', (e) => {
       if (this.root.style.display === 'none' || (e.target as HTMLElement)?.tagName === 'INPUT') return;
@@ -155,11 +174,13 @@ export class TrackEditor {
   }
 
   private draw(): void {
-    this.viewport.sync(this.course, this.selectedSet, this.selected);
-    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
+    const routeOrder = new Map((this.race?.checkpointIds ?? []).map((id, index) => [id, index]));
+    this.viewport.sync(this.course, this.selectedSet, this.selected, routeOrder);
+    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.routeMode ? 'ROUTE: CLICK START ARCH, THEN GATES IN FLOWN ORDER' : this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
   }
 
   private select3D(index: number, additive: boolean): void {
+    if (this.routeMode) { this.addRouteCheckpoint(index); return; }
     if (index < 0) this.clearSelection();
     else if (additive) {
       if (this.selectedSet.has(index)) this.selectedSet.delete(index); else this.selectedSet.add(index);
@@ -171,7 +192,9 @@ export class TrackEditor {
   private place3D(x: number, z: number): void {
     if (!this.placing) return;
     this.history.capture(this.course, this.selectedSet);
-    this.course.push(createCourseItem(this.asset, snap(x, this.snapIncrement), snap(z, this.snapIncrement)));
+    const item = createCourseItem(this.asset, snap(x, this.snapIncrement), snap(z, this.snapIncrement));
+    item.id = newCourseObjectId();
+    this.course.push(item);
     this.selected = this.course.length - 1; this.selectedSet = new Set([this.selected]);
     this.placing = false; this.viewport.setPlacing(false);
     this.root.querySelector('#te-status')!.textContent = 'asset placed'; this.syncFields(); this.draw();
@@ -181,6 +204,7 @@ export class TrackEditor {
     const old = this.course[index]; if (!old) return;
     this.history.capture(this.course, this.selectedSet);
     const next = resized(old, Math.max(0.1, size));
+    next.id = old.id;
     next.position[0] = snap(x, this.snapIncrement); next.position[2] = snap(z, this.snapIncrement); next.yaw = yaw;
     this.course[index] = next; this.syncFields(); this.draw();
   }
@@ -209,7 +233,7 @@ export class TrackEditor {
     this.history.capture(this.course, this.selectedSet);
     const start = this.course.length;
     const pasted = cloneCourse(this.clipboard);
-    for (const item of pasted) { item.position[0] += 3; item.position[2] += 3; }
+    for (const item of pasted) { item.id = newCourseObjectId(); item.position[0] += 3; item.position[2] += 3; }
     this.course.push(...pasted);
     this.selectedSet = new Set(pasted.map((_, i) => start + i));
     this.selected = this.course.length - 1; this.syncFields(); this.draw();
@@ -219,15 +243,19 @@ export class TrackEditor {
     this.history.capture(this.course, this.selectedSet);
     this.currentTrack = track;
     this.course = cloneCourse(track.course);
+    this.race = track.race ? { ...track.race, checkpointIds: [...track.race.checkpointIds], startGrid: { ...track.race.startGrid } } : null;
+    this.routeMode = false;
     this.name = track.name;
     (this.root.querySelector('#te-name') as HTMLInputElement).value = this.name;
-    this.clearSelection(); this.syncFields(); this.fit(); this.draw();
+    this.clearSelection(); this.syncFields(); this.syncRaceFields(); this.fit(); this.draw();
     this.root.querySelector('#te-status')!.textContent = status;
   }
 
   private saveToLibrary(): void {
     try {
-      this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined);
+      this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race);
+      this.course = cloneCourse(this.currentTrack.course);
+      this.race = this.currentTrack.race ? { ...this.currentTrack.race, checkpointIds: [...this.currentTrack.race.checkpointIds], startGrid: { ...this.currentTrack.race.startGrid } } : null;
       storeTrack(this.currentTrack); this.refreshLibrary(this.currentTrack.id);
       this.root.querySelector('#te-status')!.textContent = `saved “${this.currentTrack.name}” · ${this.course.length} objects`;
     } catch {
@@ -247,7 +275,7 @@ export class TrackEditor {
     const status = this.root.querySelector('#te-status')!;
     try {
       status.textContent = 'building share link…';
-      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined);
+      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race);
       const code = await encodeTrackShare(track);
       const url = `${location.origin}${location.pathname}#track=${code}`;
       const result = this.root.querySelector('#te-share-result') as HTMLDivElement;
@@ -292,5 +320,80 @@ export class TrackEditor {
     const copied = document.execCommand('copy');
     field.remove();
     if (!copied) throw new Error('clipboard unavailable');
+  }
+
+  private startRouteAuthoring(): void {
+    this.race ??= { laps: 3, checkpointIds: [], startGrid: { slots: 8, spacingM: 1.5, setbackM: 4 } };
+    this.updateRaceSettings();
+    this.race.checkpointIds = [];
+    this.routeMode = true;
+    this.clearSelection(); this.syncFields(); this.syncRaceFields(); this.draw();
+    this.root.querySelector('#te-status')!.textContent = 'click the start / finish arch first';
+  }
+
+  private detectRoute(): void {
+    const checkpointIds = inferRaceCheckpointIds(this.course);
+    if (checkpointIds.length < 2) {
+      this.root.querySelector('#te-status')!.textContent = 'could not detect a route — add a start arch followed by gates';
+      return;
+    }
+    this.race ??= { laps: 3, checkpointIds: [], startGrid: { slots: 8, spacingM: 1.5, setbackM: 4 } };
+    this.updateRaceSettings();
+    this.race.checkpointIds = checkpointIds;
+    this.routeMode = false; this.syncRaceFields(); this.draw();
+    this.root.querySelector('#te-status')!.textContent = `detected ${checkpointIds.length - 1} ordered gates — rotate objects to set arrow direction`;
+  }
+
+  private addRouteCheckpoint(index: number): void {
+    const item = this.course[index];
+    if (!item || !this.race) return;
+    const expected = this.race.checkpointIds.length === 0 ? 'arch' : 'gate';
+    if (item.type !== expected) {
+      this.root.querySelector('#te-status')!.textContent = expected === 'arch' ? 'the route must begin with a start / finish arch' : 'choose race gates after the start arch';
+      return;
+    }
+    if (!item.id) item.id = newCourseObjectId();
+    if (this.race.checkpointIds.includes(item.id)) {
+      this.root.querySelector('#te-status')!.textContent = 'that checkpoint is already in the route';
+      return;
+    }
+    this.race.checkpointIds.push(item.id);
+    this.syncRaceFields(); this.draw();
+    this.root.querySelector('#te-status')!.textContent = this.race.checkpointIds.length === 1 ? 'start set — click gates in flown order' : `gate ${this.race.checkpointIds.length - 1} added`;
+  }
+
+  private finishRouteAuthoring(): void {
+    if (!this.race || this.race.checkpointIds.length < 2) {
+      this.root.querySelector('#te-status')!.textContent = 'route needs a start arch and at least one gate';
+      return;
+    }
+    this.routeMode = false; this.syncRaceFields(); this.draw();
+    this.root.querySelector('#te-status')!.textContent = `race route ready · ${this.race.checkpointIds.length - 1} gates`;
+  }
+
+  private updateRaceSettings(): void {
+    if (!this.race) return;
+    const number = (id: string, fallback: number) => Number((this.root.querySelector(`#${id}`) as HTMLInputElement).value) || fallback;
+    this.race.laps = Math.max(1, Math.min(99, Math.round(number('te-race-laps', 3))));
+    this.race.startGrid.slots = Math.max(1, Math.min(16, Math.round(number('te-grid-slots', 8))));
+    this.race.startGrid.spacingM = Math.max(0.5, Math.min(20, number('te-grid-spacing', 1.5)));
+    this.race.startGrid.setbackM = Math.max(1, Math.min(100, number('te-grid-setback', 4)));
+    this.syncRaceFields();
+  }
+
+  private syncRaceFields(): void {
+    const race = this.race;
+    const set = (id: string, value: number) => { (this.root.querySelector(`#${id}`) as HTMLInputElement).value = String(value); };
+    set('te-race-laps', race?.laps ?? 3); set('te-grid-slots', race?.startGrid.slots ?? 8);
+    set('te-grid-spacing', race?.startGrid.spacingM ?? 1.5); set('te-grid-setback', race?.startGrid.setbackM ?? 4);
+    const summary = this.root.querySelector('#te-route-summary')!;
+    summary.textContent = race ? `${this.routeMode ? 'authoring · ' : ''}${Math.max(0, race.checkpointIds.length - 1)} gates · ${race.laps} laps · ${race.startGrid.slots} starts` : 'automatic route · 3 laps · 1 start';
+    for (const id of ['te-race-laps', 'te-grid-slots', 'te-grid-spacing', 'te-grid-setback']) {
+      (this.root.querySelector(`#${id}`) as HTMLInputElement).disabled = !race;
+    }
+  }
+
+  private cloneRace(): AuthoredRace | null {
+    return this.race ? { ...this.race, checkpointIds: [...this.race.checkpointIds], startGrid: { ...this.race.startGrid } } : null;
   }
 }

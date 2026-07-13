@@ -31,6 +31,8 @@ export interface CylinderSpec {
 export type ColliderSpec = BoxSpec | CylinderSpec;
 
 export interface CourseItem {
+  /** Stable editor/share identity. Legacy built-in items acquire one on load. */
+  id?: string;
   type: 'gate' | 'flag' | 'pylon' | 'box' | 'arch' | 'wall' | 'hurdle';
   /** ground-anchor position in three.js world space (y = 0 on the ground) */
   position: [number, number, number];

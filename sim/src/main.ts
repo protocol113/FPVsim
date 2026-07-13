@@ -108,9 +108,9 @@ function saveRenderSettings(): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
-const trackEditor = new TrackEditor((course, name) => {
+const trackEditor = new TrackEditor((course, name, race) => {
   renderer.setCourse(course);
-  worker.postMessage({ type: 'course-update', course, name });
+  worker.postMessage({ type: 'course-update', course, name, race });
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   toast(`track applied: ${name} · ${course.length} objects`);
 });
@@ -135,6 +135,7 @@ const formatRaceTime = (us: number): string => {
 
 raceToggle.addEventListener('click', () => {
   if (!raceAvailable) { toast('this track needs a start arch and at least one gate'); return; }
+  if (!raceTimingEnabled && Atomics.load(ctrl, CTRL_I32.ARMED) === 1) { toast('disarm before entering race mode'); return; }
   raceTimingEnabled = !raceTimingEnabled;
   raceStartUs = raceFinishedUs = 0; raceLap = raceNextCheckpoint = 0;
   raceToggle.textContent = raceTimingEnabled ? 'RACE ON' : 'RACE';
@@ -515,7 +516,9 @@ worker.onmessage = (e) => {
     raceLaps = Number(msg.laps) || 0;
     raceCheckpoints = Number(msg.checkpoints) || 0;
     raceToggle.disabled = !raceAvailable;
-    raceToggle.title = raceAvailable ? `${msg.name} · ${raceLaps} laps · ${raceCheckpoints - 1} gates` : 'add a start arch and gate to this track';
+    raceToggle.title = raceAvailable
+      ? `${msg.name} · ${raceLaps} laps · ${raceCheckpoints - 1} gates · ${Number(msg.startSlots) || 1} start slot${Number(msg.startSlots) === 1 ? '' : 's'}${msg.authored ? ' · authored route' : ' · automatic route'}`
+      : 'add a start arch and gate to this track';
     if (raceTimingEnabled) {
       raceStartUs = raceFinishedUs = raceLastLapUs = raceBestLapUs = 0;
       raceLap = raceNextCheckpoint = 0;
