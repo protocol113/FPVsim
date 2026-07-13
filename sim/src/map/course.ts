@@ -34,7 +34,7 @@ export interface CourseItem {
   /** Stable editor/share identity. Legacy built-in items acquire one on load. */
   id?: string;
   type: 'gate' | 'flag' | 'pylon' | 'box' | 'arch' | 'wall' | 'hurdle';
-  /** ground-anchor position in three.js world space (y = 0 on the ground) */
+  /** x/z world location; y is clearance above the local authored terrain */
   position: [number, number, number];
   /** yaw about world Y, radians */
   yaw: number;

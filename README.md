@@ -102,7 +102,8 @@ Betaflight's 8 kHz loop.
 Creating a room packages the exact collider-complete track plus its race route,
 terrain seed/theme/relief, aircraft, damage policy, mode, laps, and starting
 grid. Joining pilots verify and install that package before Ready is enabled;
-roster order assigns a distinct grid slot to every admitted pilot.
+the room is rejected if its landscape differs from the landscape embedded in
+the track. Roster order assigns a distinct grid slot to every admitted pilot.
 
 ## Tests
 
@@ -142,7 +143,11 @@ exact X/Y/Z plus pitch/yaw/roll/size fields, duplicate/delete, default or blank 
 library save/load, portable `.fpvtrack.json` import/export, compressed
 self-contained share links, and **Fly this track**. A shared link opens directly
 in a friend's editor without an account or server; its versioned, size-bounded
-data is deeply validated first. Editor previews are built directly from each
+data is deeply validated first. Track files also carry the exact landscape
+shape, surface, relief, and seed; v1–v3 tracks migrate to flat terrain. The
+editor renders that same deterministic heightfield, places assets by raycast
+onto its surface, and treats authored Y as clearance above local ground.
+Editor previews are built directly from each
 object's collider primitives. Applying a track then rebuilds
 the optimized merged race assets and Rapier colliders from the same serialized
 item array, so visible geometry remains collision geometry. The palette includes

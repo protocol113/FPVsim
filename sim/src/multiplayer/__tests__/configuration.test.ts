@@ -11,7 +11,7 @@ describe('multiplayer track transfer', () => {
     const track = createTrackPackage('Room course', COURSE);
     const transfer = await encodeLobbyTrack(track);
     expect(transfer.trackHash).toMatch(/^[a-f0-9]{64}$/);
-    expect(await decodeLobbyTrack(transfer)).toEqual(track);
+    expect(await decodeLobbyTrack({ ...transfer, terrain: track.terrain })).toEqual(track);
   });
 
   it('binds terrain, wind, video, damage, aircraft, mode, laps, and track into one readiness hash', async () => {
@@ -39,9 +39,12 @@ describe('multiplayer track transfer', () => {
     const index = Math.floor(transfer.trackShare.length / 2);
     const replacement = transfer.trackShare[index] === 'A' ? 'B' : 'A';
     const tampered = transfer.trackShare.slice(0, index) + replacement + transfer.trackShare.slice(index + 1);
-    await expect(decodeLobbyTrack({ ...transfer, trackShare: tampered }))
+    await expect(decodeLobbyTrack({ ...transfer, terrain: track.terrain, trackShare: tampered }))
       .rejects.toThrow('integrity');
-    await expect(decodeLobbyTrack({ ...transfer, trackId: 'different-track' }))
+    await expect(decodeLobbyTrack({ ...transfer, terrain: track.terrain, trackId: 'different-track' }))
       .rejects.toThrow('identity');
+    await expect(decodeLobbyTrack({
+      ...transfer, terrain: { ...track.terrain, seed: track.terrain.seed + 1 },
+    })).rejects.toThrow('landscape');
   });
 });

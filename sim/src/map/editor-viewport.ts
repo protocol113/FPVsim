@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { CourseItem } from './course';
 import { itemQuaternion, type CourseQuaternion } from './course-transform';
+import { DEFAULT_TERRAIN, terrainConformedY, TerrainField, type TerrainSettings } from './terrain';
 
 export type EditorTransformMode = 'translate' | 'rotate' | 'scale';
 
@@ -22,7 +23,9 @@ export class TrackEditorViewport {
   private readonly content = new THREE.Group();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
-  private readonly ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly grid: THREE.GridHelper;
+  private readonly terrainMesh: THREE.Mesh;
+  private terrain = new TerrainField(DEFAULT_TERRAIN);
   private readonly itemGroups: THREE.Group[] = [];
   private placing = false;
   private activeIndex = -1;
@@ -32,22 +35,23 @@ export class TrackEditorViewport {
   private active = false;
   private resizeObserver: ResizeObserver;
 
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly callbacks: EditorViewportCallbacks) {
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly callbacks: EditorViewportCallbacks,
+    terrainSettings: TerrainSettings = DEFAULT_TERRAIN,
+  ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.setClearColor(0x10251b, 1);
     this.scene.add(this.content);
     this.scene.add(new THREE.HemisphereLight(0xddeeff, 0x31452f, 2.2));
-    const grid = new THREE.GridHelper(1200, 120, 0x58796a, 0x294738);
-    grid.position.y = 0.002;
-    this.scene.add(grid);
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(1200, 1200),
-      new THREE.MeshBasicMaterial({ color: 0x173b25, side: THREE.DoubleSide }),
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.01;
-    this.scene.add(floor);
+    this.grid = new THREE.GridHelper(1200, 120, 0x58796a, 0x294738);
+    this.grid.position.y = 0.012;
+    this.scene.add(this.grid);
+    this.terrainMesh = new THREE.Mesh();
+    this.terrainMesh.receiveShadow = false;
+    this.scene.add(this.terrainMesh);
+    this.setTerrain(terrainSettings);
     this.camera.position.set(110, 125, 120);
     this.orbit = new OrbitControls(this.camera, canvas);
     this.orbit.enableDamping = true;
@@ -82,6 +86,26 @@ export class TrackEditorViewport {
     if (value) this.transform.detach();
   }
   setMode(mode: EditorTransformMode): void { this.transform.setMode(mode); }
+  setTerrain(settings: TerrainSettings): void {
+    this.terrain = new TerrainField(settings);
+    this.terrainMesh.geometry?.dispose();
+    const oldMaterials = this.terrainMesh.material
+      ? (Array.isArray(this.terrainMesh.material) ? this.terrainMesh.material : [this.terrainMesh.material]) : [];
+    oldMaterials.forEach((material) => material.dispose());
+    const segments = this.terrain.resolution - 1;
+    const geometry = new THREE.PlaneGeometry(this.terrain.size, this.terrain.size, segments, segments);
+    geometry.rotateX(-Math.PI / 2);
+    const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < position.count; i++) {
+      position.setY(i, this.terrain.heightAtWorld(position.getX(i), position.getZ(i)) - 0.01);
+    }
+    position.needsUpdate = true;
+    geometry.computeVertexNormals();
+    const color = { grass: 0x244c30, 'dry-grass': 0x665c32, rock: 0x41484c, sand: 0x776642 }[settings.theme];
+    this.terrainMesh.geometry = geometry;
+    this.terrainMesh.material = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
+    this.grid.visible = this.terrain.isFlat;
+  }
   setSnap(increment: number): void {
     this.transform.setTranslationSnap(increment || null);
     this.transform.setRotationSnap(increment ? THREE.MathUtils.degToRad(5) : null);
@@ -108,7 +132,7 @@ export class TrackEditorViewport {
     this.itemGroups.length = 0;
     course.forEach((item, index) => {
       const group = new THREE.Group();
-      group.position.set(item.position[0], item.position[1], item.position[2]);
+      group.position.set(item.position[0], terrainConformedY(item.position, this.terrain), item.position[2]);
       group.quaternion.set(...itemQuaternion(item));
       group.userData.index = index;
       const routeIndex = item.id ? routeOrder.get(item.id) : undefined;
@@ -193,8 +217,8 @@ export class TrackEditorViewport {
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const radius = Math.max(size.x, size.z, 20) * 0.62;
-    this.orbit.target.copy(center).setY(0);
-    this.camera.position.set(center.x + radius, radius * 0.9, center.z + radius);
+    this.orbit.target.copy(center);
+    this.camera.position.set(center.x + radius, center.y + radius * 0.9, center.z + radius);
     this.orbit.update();
   }
 
@@ -203,6 +227,9 @@ export class TrackEditorViewport {
     this.resizeObserver.disconnect();
     this.orbit.dispose();
     this.transform.dispose();
+    this.terrainMesh.geometry.dispose();
+    const materials = Array.isArray(this.terrainMesh.material) ? this.terrainMesh.material : [this.terrainMesh.material];
+    materials.forEach((material) => material.dispose());
     this.renderer.dispose();
   }
 
@@ -215,8 +242,8 @@ export class TrackEditorViewport {
     );
     this.raycaster.setFromCamera(this.pointer, this.camera);
     if (this.placing) {
-      const point = new THREE.Vector3();
-      if (this.raycaster.ray.intersectPlane(this.ground, point)) this.callbacks.place(point.x, point.z);
+      const hit = this.raycaster.intersectObject(this.terrainMesh, false)[0];
+      if (hit) this.callbacks.place(hit.point.x, hit.point.z);
       return;
     }
     const hits = this.raycaster.intersectObjects(this.content.children, true);
@@ -231,7 +258,11 @@ export class TrackEditorViewport {
     const uniformScale = Math.max(0.05, (group.scale.x + group.scale.y + group.scale.z) / 3);
     this.callbacks.transform(
       this.activeIndex,
-      [group.position.x, group.position.y, group.position.z],
+      [
+        group.position.x,
+        group.position.y - this.terrain.heightAtWorld(group.position.x, group.position.z),
+        group.position.z,
+      ],
       [group.quaternion.x, group.quaternion.y, group.quaternion.z, group.quaternion.w],
       this.transformStartSize * uniformScale,
     );

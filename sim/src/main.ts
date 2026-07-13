@@ -188,6 +188,7 @@ function applyTerrainSettings(next: TerrainSettings): void {
   renderer.setTerrain(terrainSettings);
   videoLinkModel.setTerrain(terrainSettings);
   worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
+  trackEditor?.setTerrain(terrainSettings);
 }
 const VIDEO_LINK_KEY = 'fpvsim-video-link-v1';
 let videoLinkSettings: VideoLinkSettings = (() => {
@@ -218,15 +219,16 @@ let currentAuthoredRace: AuthoredRace | null = null;
 const videoLinkModel = new VideoLinkModel(currentCourse, terrainSettings, videoLinkSettings);
 let videoLinkState: VideoLinkState = { quality: 1, distanceM: 0, obstacleHits: 0, terrainBlocked: false };
 let lastVideoLinkEvaluationMs = -Infinity;
-const trackEditor = new TrackEditor((course, name, race, trackId) => {
+const trackEditor = new TrackEditor((course, name, race, trackId, trackTerrain) => {
   currentCourse = cloneCourse(course);
   currentAuthoredRace = race ? { ...race, checkpointIds: [...race.checkpointIds], startGrid: { ...race.startGrid } } : null;
   videoLinkModel.setCourse(currentCourse);
   renderer.setCourse(course);
   worker.postMessage({ type: 'course-update', course, name, race, trackId });
+  applyTerrainSettings(trackTerrain);
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   toast(`track applied: ${name} · ${course.length} objects`);
-});
+}, terrainSettings);
 trackToggle.addEventListener('click', () => {
   if (multiplayer.state.status === 'lobby') { toast('leave the multiplayer room before editing the track'); return; }
   trackEditor.open();
@@ -470,10 +472,11 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
 async function lobbyRules(): Promise<LobbyRules> {
   const timestamp = new Date().toISOString();
   const previous: TrackPackage = {
-    format: 'fpvsim-track', version: 3, id: currentRaceTrackId, name: currentRaceTrackName,
+    format: 'fpvsim-track', version: 4, id: currentRaceTrackId, name: currentRaceTrackName,
     createdAt: timestamp, updatedAt: timestamp, course: cloneCourse(currentCourse), race: currentAuthoredRace,
+    terrain: { ...terrainSettings },
   };
-  let track = createTrackPackage(currentRaceTrackName, currentCourse, previous, currentAuthoredRace);
+  let track = createTrackPackage(currentRaceTrackName, currentCourse, previous, currentAuthoredRace, terrainSettings);
   const inferredIds = currentAuthoredRace ? [] : inferRaceCheckpointIds(track.course);
   if (!currentAuthoredRace && inferredIds.length < 2) {
     throw new Error('This track needs a start arch and at least one ordered gate.');
@@ -482,7 +485,7 @@ async function lobbyRules(): Promise<LobbyRules> {
   const raceForLobby: AuthoredRace = currentAuthoredRace
     ? { ...currentAuthoredRace, laps, checkpointIds: [...currentAuthoredRace.checkpointIds], startGrid: { ...currentAuthoredRace.startGrid } }
     : { laps, checkpointIds: inferredIds, startGrid: { slots: 12, spacingM: 1.5, setbackM: 4 } };
-  track = createTrackPackage(currentRaceTrackName, track.course, track, raceForLobby);
+  track = createTrackPackage(currentRaceTrackName, track.course, track, raceForLobby, terrainSettings);
   currentCourse = cloneCourse(track.course);
   currentAuthoredRace = raceForLobby;
   videoLinkModel.setCourse(currentCourse);

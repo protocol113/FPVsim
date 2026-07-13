@@ -20,10 +20,11 @@ describe('shared terrain heightfield', () => {
 
   it('lifts authored visuals/colliders together without mutating source tracks', () => {
     const source = [gate(100, -80, 0)];
+    source[0].position[1] = 2.5;
     const terrain = new TerrainField({ profile: 'alpine', theme: 'rock', seed: 9, amplitudeScale: 1 });
     const adjusted = conformCourseToTerrain(source, terrain);
-    expect(adjusted[0].position[1]).toBeCloseTo(terrain.heightAtWorld(100, -80));
-    expect(source[0].position[1]).toBe(0);
+    expect(adjusted[0].position[1]).toBeCloseTo(terrain.heightAtWorld(100, -80) + 2.5);
+    expect(source[0].position[1]).toBe(2.5);
   });
 
   it('builds Rapier geometry at the conformed height rather than world zero', async () => {

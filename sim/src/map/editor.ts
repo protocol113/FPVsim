@@ -22,6 +22,9 @@ import {
   identifyCourse, inferRaceCheckpointIds, newCourseObjectId, type AuthoredRace, type TrackPackage,
 } from './track-package';
 import { itemQuaternion, type CourseQuaternion } from './course-transform';
+import {
+  DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES, type TerrainSettings,
+} from './terrain';
 
 function resized(item: CourseItem, size: number): CourseItem {
   const [x, , z] = item.position;
@@ -56,10 +59,12 @@ export class TrackEditor {
   private currentTrack: TrackPackage | null = null;
   private race: AuthoredRace | null = null;
   private routeMode = false;
+  private terrain: TerrainSettings;
 
   constructor(private readonly onApply: (
-    course: CourseItem[], name: string, race: AuthoredRace | null, trackId: string,
-  ) => void) {
+    course: CourseItem[], name: string, race: AuthoredRace | null, trackId: string, terrain: TerrainSettings,
+  ) => void, initialTerrain: TerrainSettings = DEFAULT_TERRAIN) {
+    this.terrain = sanitizeTerrainSettings(initialTerrain);
     this.root = document.createElement('div');
     this.root.style.cssText = 'display:none;position:fixed;inset:0;z-index:30;background:#071018ee;color:#d7e6ef;font:13px ui-monospace,monospace;';
     this.root.innerHTML = `<div style="height:100%;display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:10px;padding:10px;box-sizing:border-box">
@@ -67,12 +72,17 @@ export class TrackEditor {
       <aside style="overflow:auto;background:#0c1720;padding:12px;border:1px solid #385267">
         <h2 style="margin-top:0">TRACK EDITOR</h2>
         <label>name <input id="te-name" value="Custom Track" style="width:100%"></label>
+        <h3>landscape</h3>
+        <label>shape <select id="te-terrain-profile" style="width:150px">${TERRAIN_PROFILES.map((p) => `<option value="${p.id}">${p.label}</option>`).join('')}</select></label>
+        <label>surface <select id="te-terrain-theme" style="width:150px">${TERRAIN_THEMES.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}</select></label>
+        <label>relief <input id="te-terrain-relief" type="range" min="25" max="200" step="5"><span id="te-terrain-relief-v"></span></label>
+        <label>seed <input id="te-terrain-seed" type="number" step="1" style="width:90px"></label>
         <h3>assets</h3><select id="te-asset" style="width:100%">${COURSE_ASSET_CATALOG.map((a) => `<option value="${a.id}">${a.label}</option>`).join('')}</select>
         <button id="te-place" style="width:100%;margin-top:6px">PLACE ASSET</button>
         <div style="margin-top:8px"><button id="te-move">move W</button><button id="te-rotate">rotate E</button><button id="te-scale">scale S</button></div>
         <div style="margin-top:8px"><button id="te-undo">undo</button><button id="te-redo">redo</button><label style="margin-left:8px">snap <select id="te-snap"><option value="0">off</option><option value="0.1" selected>0.1 m</option><option value="0.25">0.25 m</option><option value="0.5">0.5 m</option><option value="1">1 m</option></select></label></div>
         <h3>selected object(s)</h3><div id="te-none">select an object · shift-click adds</div><div id="te-fields" style="display:none">
-          <label>X m <input id="te-x" type="number" step="0.1"></label><label>Y m <input id="te-y" type="number" step="0.1"></label><label>Z m <input id="te-z" type="number" step="0.1"></label>
+          <label>X m <input id="te-x" type="number" step="0.1"></label><label>height above ground m <input id="te-y" type="number" step="0.1"></label><label>Z m <input id="te-z" type="number" step="0.1"></label>
           <label>pitch ° <input id="te-pitch" type="number" step="5"></label><label>yaw ° <input id="te-yaw" type="number" step="5"></label><label>roll ° <input id="te-roll" type="number" step="5"></label><label>size m <input id="te-size" type="number" min="0.1" step="0.1"></label>
           <div><button id="te-duplicate">duplicate</button><button id="te-delete">delete</button><button id="te-copy">copy</button><button id="te-paste">paste</button></div>
         </div>
@@ -97,8 +107,9 @@ export class TrackEditor {
       select: (index, additive) => this.select3D(index, additive),
       place: (x, z) => this.place3D(x, z),
       transform: (index, position, rotation, size) => this.transform3D(index, position, rotation, size),
-    });
+    }, this.terrain);
     this.bind();
+    this.syncTerrainFields();
     this.syncRaceFields();
     this.refreshLibrary();
     void this.loadSharedTrackFromLocation();
@@ -107,6 +118,12 @@ export class TrackEditor {
 
   open(): void { this.root.style.display = 'block'; this.viewport.setActive(true); this.fit(); this.draw(); }
   close(): void { this.root.style.display = 'none'; this.viewport.setActive(false); }
+  setTerrain(settings: TerrainSettings): void {
+    this.terrain = sanitizeTerrainSettings(settings);
+    this.viewport.setTerrain(this.terrain);
+    this.syncTerrainFields();
+    this.draw();
+  }
 
   private bind(): void {
     const q = <T extends HTMLElement>(id: string): T => this.root.querySelector(`#${id}`)! as T;
@@ -118,6 +135,17 @@ export class TrackEditor {
     q<HTMLSelectElement>('te-asset').onchange = (e) => { this.asset = (e.currentTarget as HTMLSelectElement).value as CourseAssetId; };
     q<HTMLButtonElement>('te-place').onclick = () => { this.placing = true; this.viewport.setPlacing(true); q('te-status').textContent = 'click the ground to place'; };
     q<HTMLInputElement>('te-name').oninput = (e) => { this.name = (e.currentTarget as HTMLInputElement).value; };
+    const terrainChanged = (): void => {
+      this.terrain = sanitizeTerrainSettings({
+        profile: q<HTMLSelectElement>('te-terrain-profile').value,
+        theme: q<HTMLSelectElement>('te-terrain-theme').value,
+        amplitudeScale: Number(q<HTMLInputElement>('te-terrain-relief').value) / 100,
+        seed: Number(q<HTMLInputElement>('te-terrain-seed').value),
+      });
+      this.viewport.setTerrain(this.terrain); this.syncTerrainFields(); this.draw();
+    };
+    for (const id of ['te-terrain-profile', 'te-terrain-theme', 'te-terrain-seed']) q(id).addEventListener('change', terrainChanged);
+    q<HTMLInputElement>('te-terrain-relief').addEventListener('input', terrainChanged);
     const update = (): void => {
       if (this.selected < 0) return;
       const old = this.course[this.selected];
@@ -154,21 +182,21 @@ export class TrackEditor {
     for (const id of ['te-race-laps', 'te-grid-slots', 'te-grid-spacing', 'te-grid-setback']) {
       q<HTMLInputElement>(id).oninput = () => this.updateRaceSettings();
     }
-    q('te-default').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.race = null; this.routeMode = false; this.course = identifyCourse(COURSE); this.clearSelection(); this.fit(); this.syncFields(); this.syncRaceFields(); this.draw(); };
+    q('te-default').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.race = null; this.routeMode = false; this.course = identifyCourse(COURSE); this.setTerrain(DEFAULT_TERRAIN); this.clearSelection(); this.fit(); this.syncFields(); this.syncRaceFields(); this.draw(); };
     q('te-blank').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.race = null; this.routeMode = false; this.course = []; this.clearSelection(); this.syncFields(); this.syncRaceFields(); this.fit(); };
     q('te-fit').onclick = () => this.fit();
     q('te-save').onclick = () => this.saveToLibrary();
     q('te-load').onclick = () => { const id = q<HTMLSelectElement>('te-library').value; const track = loadTrackLibrary().find((entry) => entry.id === id); if (track) this.loadTrack(track, 'loaded from library'); else q('te-status').textContent = 'choose a saved track'; };
     q('te-remove').onclick = () => { const id = q<HTMLSelectElement>('te-library').value; if (!id) return; removeTrack(id); if (this.currentTrack?.id === id) this.currentTrack = null; this.refreshLibrary(); q('te-status').textContent = 'removed from this browser'; };
     q('te-share').onclick = () => void this.copyShareLink();
-    q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
+    q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
     q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { this.loadTrack(parseTrackPackage(JSON.parse(await file.text())), 'imported — save to keep it in this browser'); } catch { q('te-status').textContent = 'invalid or unsupported track file'; } finally { (e.currentTarget as HTMLInputElement).value = ''; } };
     q('te-fly').onclick = () => {
       try {
-        this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race);
+        this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain);
         this.course = cloneCourse(this.currentTrack.course);
         this.race = this.currentTrack.race ? this.cloneRace() : null;
-        this.onApply(cloneCourse(this.course), this.name, this.cloneRace(), this.currentTrack.id);
+        this.onApply(cloneCourse(this.course), this.name, this.cloneRace(), this.currentTrack.id, { ...this.terrain });
         this.close();
       } catch {
         q('te-status').textContent = 'finish or fix the race route before flying';
@@ -201,6 +229,15 @@ export class TrackEditor {
     q<HTMLInputElement>('te-yaw').value = THREE.MathUtils.radToDeg(euler.y).toFixed(0);
     q<HTMLInputElement>('te-roll').value = THREE.MathUtils.radToDeg(euler.z).toFixed(0);
     q<HTMLInputElement>('te-size').value = item.size.toFixed(2);
+  }
+
+  private syncTerrainFields(): void {
+    const field = <T extends HTMLInputElement | HTMLSelectElement>(id: string): T => this.root.querySelector(`#${id}`)! as T;
+    field<HTMLSelectElement>('te-terrain-profile').value = this.terrain.profile;
+    field<HTMLSelectElement>('te-terrain-theme').value = this.terrain.theme;
+    field<HTMLInputElement>('te-terrain-relief').value = String(Math.round(this.terrain.amplitudeScale * 100));
+    field<HTMLInputElement>('te-terrain-seed').value = String(this.terrain.seed);
+    this.root.querySelector('#te-terrain-relief-v')!.textContent = `${Math.round(this.terrain.amplitudeScale * 100)}%`;
   }
 
   private fit(): void {
@@ -280,16 +317,18 @@ export class TrackEditor {
     this.currentTrack = track;
     this.course = cloneCourse(track.course);
     this.race = track.race ? { ...track.race, checkpointIds: [...track.race.checkpointIds], startGrid: { ...track.race.startGrid } } : null;
+    this.terrain = { ...track.terrain };
+    this.viewport.setTerrain(this.terrain);
     this.routeMode = false;
     this.name = track.name;
     (this.root.querySelector('#te-name') as HTMLInputElement).value = this.name;
-    this.clearSelection(); this.syncFields(); this.syncRaceFields(); this.fit(); this.draw();
+    this.clearSelection(); this.syncFields(); this.syncTerrainFields(); this.syncRaceFields(); this.fit(); this.draw();
     this.root.querySelector('#te-status')!.textContent = status;
   }
 
   private saveToLibrary(): void {
     try {
-      this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race);
+      this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain);
       this.course = cloneCourse(this.currentTrack.course);
       this.race = this.currentTrack.race ? { ...this.currentTrack.race, checkpointIds: [...this.currentTrack.race.checkpointIds], startGrid: { ...this.currentTrack.race.startGrid } } : null;
       storeTrack(this.currentTrack); this.refreshLibrary(this.currentTrack.id);
@@ -311,7 +350,7 @@ export class TrackEditor {
     const status = this.root.querySelector('#te-status')!;
     try {
       status.textContent = 'building share link…';
-      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race);
+      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain);
       const code = await encodeTrackShare(track);
       const url = `${location.origin}${location.pathname}#track=${code}`;
       const result = this.root.querySelector('#te-share-result') as HTMLDivElement;

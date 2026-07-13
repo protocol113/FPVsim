@@ -28,6 +28,17 @@ export const DEFAULT_TERRAIN: TerrainSettings = {
   profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1,
 };
 
+export function isTerrainSettings(value: unknown): value is TerrainSettings {
+  if (!value || typeof value !== 'object') return false;
+  const raw = value as Partial<TerrainSettings>;
+  return TERRAIN_PROFILES.some((profile) => profile.id === raw.profile)
+    && TERRAIN_THEMES.some((theme) => theme.id === raw.theme)
+    && typeof raw.seed === 'number' && Number.isInteger(raw.seed)
+    && raw.seed >= -0x80000000 && raw.seed <= 0x7fffffff
+    && typeof raw.amplitudeScale === 'number' && Number.isFinite(raw.amplitudeScale)
+    && raw.amplitudeScale >= 0.25 && raw.amplitudeScale <= 2;
+}
+
 export function sanitizeTerrainSettings(value: unknown): TerrainSettings {
   const raw = value && typeof value === 'object' ? value as Partial<TerrainSettings> : {};
   const profiles = new Set(TERRAIN_PROFILES.map((profile) => profile.id));
@@ -130,6 +141,11 @@ export class TerrainField {
 
 export function conformCourseToTerrain(course: readonly CourseItem[], terrain: TerrainField): CourseItem[] {
   const conformed = cloneCourse(course);
-  for (const item of conformed) item.position[1] += terrain.heightAtWorld(item.position[0], item.position[2]);
+  for (const item of conformed) item.position[1] = terrainConformedY(item.position, terrain);
   return conformed;
+}
+
+/** Authored Y is clearance above local terrain, shared by editor/render/physics. */
+export function terrainConformedY(position: ArrayLike<number>, terrain: TerrainField): number {
+  return position[1] + terrain.heightAtWorld(position[0], position[2]);
 }

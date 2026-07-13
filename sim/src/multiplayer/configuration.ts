@@ -12,11 +12,14 @@ export async function encodeLobbyTrack(track: TrackPackage): Promise<Pick<LobbyR
 }
 
 export async function decodeLobbyTrack(
-  rules: Pick<LobbyRules, 'trackId' | 'trackHash' | 'trackShare'>,
+  rules: Pick<LobbyRules, 'trackId' | 'trackHash' | 'trackShare' | 'terrain'>,
 ): Promise<TrackPackage> {
   if (await sha256Hex(rules.trackShare) !== rules.trackHash) throw new Error('Host track failed integrity validation.');
   const track = await decodeTrackShare(rules.trackShare);
   if (track.id !== rules.trackId) throw new Error('Host track identity does not match the room.');
+  if (JSON.stringify(track.terrain) !== JSON.stringify(rules.terrain)) {
+    throw new Error('Host track landscape does not match the room.');
+  }
   return track;
 }
 
