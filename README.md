@@ -50,6 +50,13 @@ points downwind and scales its motion with speed. Multiplayer rooms transfer
 the exact wind settings, and best-lap ghosts are scoped to the matching
 terrain/wind/damage environment.
 
+Optional analog-video effects model the link back to the start/finish receiver.
+Signal quality responds to VTX power, distance, terrain blocking, exact authored
+box/cylinder obstructions, range scaling, and ambient interference. Degradation
+adds desaturation, scan-line tearing, sync bands, and snow inside the existing
+lens post-process—there is no extra scene render, and the default clean-link
+branch bypasses the effect.
+
 Your FC config persists in the browser (IndexedDB). First boot applies a sane
 default: ARM on AUX1, ACTUAL rates 20/54/67, `dshot_bidir = ON`,
 `blackbox_device = VIRTUAL`.

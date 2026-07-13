@@ -14,7 +14,7 @@ describe('multiplayer track transfer', () => {
     expect(await decodeLobbyTrack(transfer)).toEqual(track);
   });
 
-  it('binds terrain, wind, damage, aircraft, mode, laps, and track into one readiness hash', async () => {
+  it('binds terrain, wind, video, damage, aircraft, mode, laps, and track into one readiness hash', async () => {
     const track = createTrackPackage('Room course', COURSE);
     const transfer = await encodeLobbyTrack(track);
     const fields = {
@@ -22,11 +22,14 @@ describe('multiplayer track transfer', () => {
       terrain: { profile: 'rolling' as const, theme: 'grass' as const, seed: 9, amplitudeScale: 1 },
       damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
       wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0.25, seed: 4815 },
+      videoLink: { enabled: false, powerMw: 25 as const, rangeScale: 1, interference: 0 },
     };
     const rules: LobbyRules = { ...fields, configurationHash: await hashLobbyConfiguration(fields) };
     await expect(verifyLobbyConfiguration(rules)).resolves.toBeUndefined();
     await expect(verifyLobbyConfiguration({ ...rules, laps: 4 })).rejects.toThrow('configuration');
     await expect(verifyLobbyConfiguration({ ...rules, wind: { ...rules.wind, speedMs: 4 } }))
+      .rejects.toThrow('configuration');
+    await expect(verifyLobbyConfiguration({ ...rules, videoLink: { ...rules.videoLink, interference: 0.5 } }))
       .rejects.toThrow('configuration');
   });
 

@@ -1,4 +1,4 @@
-export const MULTIPLAYER_PROTOCOL_VERSION = 3;
+export const MULTIPLAYER_PROTOCOL_VERSION = 4;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
@@ -34,6 +34,12 @@ export interface LobbyRules {
     speedMs: number;
     gustStrength: number;
     seed: number;
+  };
+  videoLink: {
+    enabled: boolean;
+    powerMw: 25 | 100 | 400 | 1000;
+    rangeScale: number;
+    interference: number;
   };
 }
 
@@ -126,6 +132,7 @@ export function isLobbyRules(value: unknown): value is LobbyRules {
   const terrain = object(v.terrain);
   const damage = object(v.damage);
   const wind = object(v.wind);
+  const videoLink = object(v.videoLink);
   return text(v.trackId, 1, 64)
     && typeof v.trackHash === 'string' && /^[a-f0-9]{64}$/.test(v.trackHash)
     && typeof v.configurationHash === 'string' && /^[a-f0-9]{64}$/.test(v.configurationHash)
@@ -148,7 +155,11 @@ export function isLobbyRules(value: unknown): value is LobbyRules {
     && finite(wind!.directionDeg, 0, 360)
     && finite(wind!.speedMs, 0, 25)
     && finite(wind!.gustStrength, 0, 1)
-    && integer(wind!.seed, -0x80000000, 0x7fffffff);
+    && integer(wind!.seed, -0x80000000, 0x7fffffff)
+    && Boolean(videoLink) && typeof videoLink!.enabled === 'boolean'
+    && [25, 100, 400, 1000].includes(Number(videoLink!.powerMw))
+    && finite(videoLink!.rangeScale, 0.25, 2)
+    && finite(videoLink!.interference, 0, 1);
 }
 
 export function isPilotSnapshot(value: unknown): value is PilotSnapshot {

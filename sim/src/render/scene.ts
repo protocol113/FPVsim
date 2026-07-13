@@ -154,6 +154,8 @@ export class SimRenderer {
         uTexel: { value: new THREE.Vector2(1, 1) },
         uCrack: { value: 0 },
         uDefocus: { value: 0 },
+        uSignalQuality: { value: 1 },
+        uSignalTime: { value: 0 },
       },
       vertexShader: `varying vec2 vUv;
         void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}`,
@@ -161,7 +163,7 @@ export class SimRenderer {
         varying vec2 vUv;
         uniform sampler2D tScene;
         uniform vec4 uIntrinsics,uDistortion;
-        uniform float uStretch,uStrength,uTanHalfFov,uAspect,uCrack,uDefocus;
+        uniform float uStretch,uStrength,uTanHalfFov,uAspect,uCrack,uDefocus,uSignalQuality,uSignalTime;
         uniform vec2 uTexel;
         float seg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
         vec3 sceneSample(vec2 uv){
@@ -191,8 +193,24 @@ export class SimRenderer {
           uv=center+(uv-center)*(1.-.032*glass);
           uv+=facetDir*uTexel*facetMag*glass;
           uv=clamp(uv,uTexel,vec2(1.)-uTexel);
-          if((edge+glass)*uCrack>.01){vec2 ca=facetDir*uTexel*(1.5+5.*uCrack);vec3 c;c.r=sceneSample(uv+ca).r;c.g=sceneSample(uv).g;c.b=sceneSample(uv-ca).b;gl_FragColor=vec4(c,1.);}
-          else gl_FragColor=vec4(sceneSample(uv),1.);
+          vec3 finalColor;
+          if((edge+glass)*uCrack>.01){vec2 ca=facetDir*uTexel*(1.5+5.*uCrack);finalColor.r=sceneSample(uv+ca).r;finalColor.g=sceneSample(uv).g;finalColor.b=sceneSample(uv-ca).b;}
+          else finalColor=sceneSample(uv);
+          // Optional analog link damage stays in this existing full-screen
+          // pass. The uniform branch is exactly bypassed for a clean link.
+          if(uSignalQuality<.999){
+            float loss=1.-uSignalQuality;
+            float line=sin(vUv.y*620.+uSignalTime*31.)*.5+.5;
+            float burst=smoothstep(.76,.98,sin(vUv.y*43.-uSignalTime*8.)*.5+.5)*loss;
+            vec2 tearUv=clamp(uv+vec2((line-.5)*uTexel.x*38.*loss*loss,0.),uTexel,vec2(1.)-uTexel);
+            finalColor=mix(finalColor,sceneSample(tearUv),loss*.42+burst*.24);
+            float noise=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+uSignalTime*91.7)*43758.5453)-.5;
+            float gray=dot(finalColor,vec3(.299,.587,.114));
+            finalColor=mix(finalColor,vec3(gray),loss*.48);
+            finalColor+=noise*(.08*loss+.34*loss*loss);
+            finalColor*=1.-burst*(.12+.35*loss);
+          }
+          gl_FragColor=vec4(finalColor,1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -226,6 +244,11 @@ export class SimRenderer {
     this.lensOverlay.style.transform = `scale(${1 + 0.018 * crack})`;
     this.postMaterial.uniforms.uCrack.value = crack;
     this.postMaterial.uniforms.uDefocus.value = focus;
+  }
+
+  setVideoSignal(quality: number, timeS: number): void {
+    this.postMaterial.uniforms.uSignalQuality.value = Math.max(0, Math.min(1, quality));
+    this.postMaterial.uniforms.uSignalTime.value = timeS;
   }
 
   /** Configure FPV camera mount in body-NED coordinates [forward,right,down]. */

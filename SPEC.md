@@ -34,6 +34,10 @@ A browser-based FPV drone simulator that runs **real Betaflight firmware** (SITL
 > remain deterministic, default off, use relative air velocity in the existing
 > force/moment model (not a random world-force shortcut), be included in lobby
 > configuration identity, and preserve the 8 kHz/integrated-graphics gates.
+> Optional analog/RF video degradation is likewise authorized post-MVP, but it
+> must derive from distance plus shared terrain/collider geometry, remain a
+> single existing post-process pass, default disabled, and never perturb flight
+> physics or the FC loop.
 
 ## Architecture
 

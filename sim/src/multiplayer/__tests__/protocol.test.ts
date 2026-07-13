@@ -15,6 +15,7 @@ const rules: LobbyRules = {
   terrain: { profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1 },
   damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
   wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0.25, seed: 4815 },
+  videoLink: { enabled: false, powerMw: 25, rangeScale: 1, interference: 0 },
 };
 
 const snapshot: PilotSnapshot = {

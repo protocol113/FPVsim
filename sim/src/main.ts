@@ -7,6 +7,10 @@ import { SeqlockWriter, SeqlockReader } from './sab/seqlock';
 import { InputManager } from './input/input';
 import { startCalibration } from './input/wizard';
 import { SimRenderer, defaultRenderSettings } from './render/scene';
+import {
+  DEFAULT_VIDEO_LINK, sanitizeVideoLinkSettings, VideoLinkModel,
+  type VideoLinkSettings, type VideoLinkState,
+} from './render/video-link';
 import { LENS_PROFILES, type LensProfileId } from './render/lensProfiles';
 import { TrackEditor } from './map/editor';
 import { COURSE, cloneCourse, type CourseItem } from './map/course';
@@ -171,7 +175,18 @@ function applyTerrainSettings(next: TerrainSettings): void {
   terrainSettings = sanitizeTerrainSettings(next);
   localStorage.setItem(TERRAIN_KEY, JSON.stringify(terrainSettings));
   renderer.setTerrain(terrainSettings);
+  videoLinkModel.setTerrain(terrainSettings);
   worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
+}
+const VIDEO_LINK_KEY = 'fpvsim-video-link-v1';
+let videoLinkSettings: VideoLinkSettings = (() => {
+  try { return sanitizeVideoLinkSettings(JSON.parse(localStorage.getItem(VIDEO_LINK_KEY) ?? 'null')); }
+  catch { return { ...DEFAULT_VIDEO_LINK }; }
+})();
+function applyVideoLinkSettings(next: VideoLinkSettings): void {
+  videoLinkSettings = sanitizeVideoLinkSettings(next);
+  localStorage.setItem(VIDEO_LINK_KEY, JSON.stringify(videoLinkSettings));
+  videoLinkModel.setSettings(videoLinkSettings);
 }
 const WIND_KEY = 'fpvsim-wind-v1';
 let windSettings: WindSettings = (() => {
@@ -189,9 +204,13 @@ renderer.setTerrain(terrainSettings);
 renderer.setWind(windSettings);
 let currentCourse: CourseItem[] = cloneCourse(COURSE);
 let currentAuthoredRace: AuthoredRace | null = null;
+const videoLinkModel = new VideoLinkModel(currentCourse, terrainSettings, videoLinkSettings);
+let videoLinkState: VideoLinkState = { quality: 1, distanceM: 0, obstacleHits: 0, terrainBlocked: false };
+let lastVideoLinkEvaluationMs = -Infinity;
 const trackEditor = new TrackEditor((course, name, race, trackId) => {
   currentCourse = cloneCourse(course);
   currentAuthoredRace = race ? { ...race, checkpointIds: [...race.checkpointIds], startGrid: { ...race.startGrid } } : null;
+  videoLinkModel.setCourse(currentCourse);
   renderer.setCourse(course);
   worker.postMessage({ type: 'course-update', course, name, race, trackId });
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
@@ -281,7 +300,8 @@ function lobbyConfigurationReady(): boolean {
     && performance.now() >= aircraftArmReadyAtMs
     && JSON.stringify(terrainSettings) === JSON.stringify(rules!.terrain)
     && JSON.stringify(damagePolicy) === JSON.stringify(rules!.damage)
-    && JSON.stringify(windSettings) === JSON.stringify(rules!.wind)));
+    && JSON.stringify(windSettings) === JSON.stringify(rules!.wind)
+    && JSON.stringify(videoLinkSettings) === JSON.stringify(rules!.videoLink)));
 }
 
 function refreshLobbyReadyControl(): void {
@@ -303,6 +323,7 @@ function setLobbyConfigurationLocked(locked: boolean): void {
     'p-aircraft', 'p-damage-preset', 'p-damage-threshold', 'p-damage-severity', 'p-damage-optical',
     'p-terrain-profile', 'p-terrain-theme', 'p-terrain-amplitude', 'p-terrain-seed',
     'p-wind-enabled', 'p-wind-direction', 'p-wind-speed', 'p-wind-gust', 'p-wind-seed',
+    'p-video-enabled', 'p-video-power', 'p-video-range', 'p-video-interference',
   ]) {
     const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
     if (control) control.disabled = locked;
@@ -324,6 +345,7 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
       : null;
     currentRaceTrackId = track.id;
     currentRaceTrackName = track.name;
+    videoLinkModel.setCourse(currentCourse);
     renderer.setCourse(currentCourse);
     worker.postMessage({
       type: 'course-update', course: currentCourse, name: track.name, race: currentAuthoredRace, trackId: track.id,
@@ -331,6 +353,7 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
     applyTerrainSettings(rules.terrain);
     applyDamagePolicy(rules.damage);
     applyWindSettings(rules.wind);
+    applyVideoLinkSettings(rules.videoLink);
     raceMode = rules.raceMode === 'qualify' ? 'qualifying' : rules.raceMode;
     raceModeSelect.value = raceMode;
     raceLaps = rules.laps;
@@ -372,6 +395,7 @@ async function lobbyRules(): Promise<LobbyRules> {
   track = createTrackPackage(currentRaceTrackName, track.course, track, raceForLobby);
   currentCourse = cloneCourse(track.course);
   currentAuthoredRace = raceForLobby;
+  videoLinkModel.setCourse(currentCourse);
   worker.postMessage({
     type: 'course-update', course: currentCourse, name: track.name, race: raceForLobby, trackId: track.id,
   });
@@ -386,6 +410,7 @@ async function lobbyRules(): Promise<LobbyRules> {
     terrain: { ...terrainSettings },
     damage: { ...damagePolicy },
     wind: { ...windSettings },
+    videoLink: { ...videoLinkSettings },
   };
   return { ...fields, configurationHash: await hashLobbyConfiguration(fields) };
 }
@@ -438,7 +463,7 @@ multiplayer.onState((state) => {
   multiToggle.textContent = inRoom ? `ROOM ${state.roomCode}` : 'MULTI';
   if (!inRoom || !state.rules) return;
   multiRoomCode.textContent = state.roomCode;
-  multiRule.textContent = `${state.rules.raceMode.toUpperCase()} · ${state.rules.laps} laps · ${state.rules.aircraft} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.rules.wind.enabled ? `${state.rules.wind.speedMs.toFixed(1)} m/s wind` : 'calm'} · ${state.roundTripMs.toFixed(0)} ms`;
+  multiRule.textContent = `${state.rules.raceMode.toUpperCase()} · ${state.rules.laps} laps · ${state.rules.aircraft} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.rules.wind.enabled ? `${state.rules.wind.speedMs.toFixed(1)} m/s wind` : 'calm'} · ${state.rules.videoLink.enabled ? `${state.rules.videoLink.powerMw} mW video` : 'clean video'} · ${state.roundTripMs.toFixed(0)} ms`;
   multiRoster.replaceChildren(...state.pilots.map((pilot) => {
     const row = document.createElement('li');
     const label = document.createElement('span');
@@ -637,6 +662,11 @@ function buildPanel(): void {
     <label>speed <input id="p-wind-speed" type="range" min="0" max="20" step="0.5" value="${windSettings.speedMs}"><span id="p-wind-speed-v">${windSettings.speedMs.toFixed(1)} m/s</span></label>
     <label>gusts <input id="p-wind-gust" type="range" min="0" max="100" step="5" value="${Math.round(windSettings.gustStrength * 100)}"><span id="p-wind-gust-v">${Math.round(windSettings.gustStrength * 100)}%</span></label>
     <label>wind seed <input id="p-wind-seed" type="number" step="1" value="${windSettings.seed}" style="width:90px"></label>
+    <h3>analog video link</h3>
+    <label>signal effects <input id="p-video-enabled" type="checkbox" ${videoLinkSettings.enabled ? 'checked' : ''}></label>
+    <label>VTX power <select id="p-video-power"><option value="25">25 mW</option><option value="100">100 mW</option><option value="400">400 mW</option><option value="1000">1 W</option></select></label>
+    <label>range scale <input id="p-video-range" type="range" min="25" max="200" step="5" value="${Math.round(videoLinkSettings.rangeScale * 100)}"><span id="p-video-range-v">${Math.round(videoLinkSettings.rangeScale * 100)}%</span></label>
+    <label>interference <input id="p-video-interference" type="range" min="0" max="100" step="5" value="${Math.round(videoLinkSettings.interference * 100)}"><span id="p-video-interference-v">${Math.round(videoLinkSettings.interference * 100)}%</span></label>
     <h3>aircraft</h3>
     <label>model <select id="p-aircraft">${AIRCRAFT_PROFILE_LIST.map(
       (p) => `<option value="${p.id}" ${p.id === activeAircraftId ? 'selected' : ''}>${p.label}</option>`,
@@ -795,6 +825,28 @@ function buildPanel(): void {
   });
   windGust.addEventListener('change', updateWind);
   windSeed.addEventListener('change', updateWind);
+
+  const videoEnabled = document.getElementById('p-video-enabled') as HTMLInputElement;
+  const videoPower = document.getElementById('p-video-power') as HTMLSelectElement;
+  const videoRange = document.getElementById('p-video-range') as HTMLInputElement;
+  const videoInterference = document.getElementById('p-video-interference') as HTMLInputElement;
+  videoPower.value = String(videoLinkSettings.powerMw);
+  const updateVideoLink = (): void => applyVideoLinkSettings({
+    enabled: videoEnabled.checked,
+    powerMw: Number(videoPower.value) as VideoLinkSettings['powerMw'],
+    rangeScale: Number(videoRange.value) / 100,
+    interference: Number(videoInterference.value) / 100,
+  });
+  videoEnabled.addEventListener('change', updateVideoLink);
+  videoPower.addEventListener('change', updateVideoLink);
+  videoRange.addEventListener('input', () => {
+    document.getElementById('p-video-range-v')!.textContent = `${videoRange.value}%`;
+  });
+  videoRange.addEventListener('change', updateVideoLink);
+  videoInterference.addEventListener('input', () => {
+    document.getElementById('p-video-interference-v')!.textContent = `${videoInterference.value}%`;
+  });
+  videoInterference.addEventListener('change', updateVideoLink);
 
   const crashEnabled = document.getElementById('p-crash-enabled') as HTMLInputElement;
   crashEnabled.addEventListener('change', () => {
@@ -1357,6 +1409,12 @@ function frame(now = performance.now()): void {
 
   renderer.setPoseNED(renderPos, renderQuat);
   renderer.setCameraDamage(poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS]);
+  if (now - lastVideoLinkEvaluationMs >= 100) {
+    const cameraPosition = renderer.camera.position;
+    videoLinkState = videoLinkModel.evaluate([cameraPosition.x, cameraPosition.y, cameraPosition.z]);
+    lastVideoLinkEvaluationMs = now;
+  }
+  renderer.setVideoSignal(videoLinkState.quality, now / 1_000);
   const remoteAircraft = multiplayer.state.rules?.aircraft ?? 'justin-5';
   for (const [id, buffer] of remotePilots) {
     const pose = buffer.sample(multiplayer.serverTimeMs(), now);
@@ -1394,7 +1452,10 @@ function frame(now = performance.now()): void {
     `${telem[TELEM_F32.CURRENT].toFixed(0)} A  ${telem[TELEM_F32.MAH].toFixed(0)} mAh\n` +
     `rpm ${[0, 1, 2, 3].map((i) => (telem[TELEM_F32.RPM_0 + i] / 1000).toFixed(1)).join(' ')} k\n` +
     `${(telem[TELEM_F32.SPEED] * 3.6).toFixed(0)} km/h   alt ${telem[TELEM_F32.ALTITUDE].toFixed(1)} m` +
-    (windSettings.enabled ? `\nwind ${windSettings.speedMs.toFixed(1)} m/s → ${Math.round(windSettings.directionDeg)}°` : '');
+    (windSettings.enabled ? `\nwind ${windSettings.speedMs.toFixed(1)} m/s → ${Math.round(windSettings.directionDeg)}°` : '') +
+    (videoLinkSettings.enabled
+      ? `\nvideo ${(videoLinkState.quality * 100).toFixed(0)}% · ${videoLinkState.distanceM.toFixed(0)} m${videoLinkState.terrainBlocked ? ' · TERRAIN' : videoLinkState.obstacleHits ? ` · ${videoLinkState.obstacleHits} obstruction` : ''}`
+      : '');
 
   hudTR.textContent =
     (telem[TELEM_F32.ARMING_FLAGS]
