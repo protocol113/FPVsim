@@ -4,6 +4,7 @@ import type { PilotStanding, RoomPilot } from '../protocol';
 
 const pilots: RoomPilot[] = ['Alpha', 'Bravo', 'Charlie'].map((name, index) => ({
   id: String(index), name, host: index === 0, ready: true, connected: true, spectator: false,
+  retired: false,
 }));
 const standing = (pilotId: string, patch: Partial<PilotStanding> = {}): PilotStanding => ({
   pilotId, lap: 1, nextCheckpoint: 0, finished: false, dnf: false,

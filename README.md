@@ -151,8 +151,10 @@ Unexpected connection loss reserves that pilot's identity and grid slot for
 30 seconds and the client reconnects automatically with a private resume
 token. A disconnect during a live heat remains a DNF, even if the pilot
 reconnects; if the host drops, the heat is aborted and the next connected
-pilot becomes host for a clean restart. Choosing Leave always releases the
-slot immediately.
+pilot becomes host for a clean restart. A guest who chooses Leave mid-heat is
+shown as `LEFT · DNF` through the final board, but no longer consumes lobby
+capacity or blocks readiness; that retired result is discarded when the next
+grid starts or the host changes rules.
 
 Choose **Watch** instead of Join to spectate without consuming a starting-grid
 slot or blocking Ready. The camera follows the leading active pilot by

@@ -272,4 +272,58 @@ describe('authoritative multiplayer rooms', () => {
     });
     expect(messages.at(-1)).toMatchObject({ type: 'roster', pilots: [{ id: 'guest', host: true }] });
   });
+
+  it('preserves an explicit mid-heat guest departure as DNF without blocking the next grid', () => {
+    const rooms = new MultiplayerRooms(() => 10_000, () => 0);
+    rooms.handle('host', { type: 'create', version: 10, pilotName: 'H', rules });
+    rooms.handle('guest', { type: 'join', version: 10, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
+    rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
+    rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
+
+    const departure = rooms.handle('guest', { type: 'leave' });
+    expect(departure.map((delivery) => delivery.message)).toEqual([
+      { type: 'pilot-left', pilotId: 'guest' },
+      expect.objectContaining({
+        type: 'roster', pilots: expect.arrayContaining([
+          expect.objectContaining({ id: 'guest', connected: false, retired: true }),
+        ]),
+      }),
+    ]);
+    expect(rooms.publishStandings('AAAAAA', [
+      { pilotId: 'host', lap: 3, nextCheckpoint: 0, finished: true, dnf: false, raceTimeMs: 60_000, bestLapMs: 19_000, bestThreeMs: 60_000 },
+      { pilotId: 'guest', lap: 1, nextCheckpoint: 2, finished: false, dnf: true, raceTimeMs: null, bestLapMs: null, bestThreeMs: null },
+    ])[0].message).toMatchObject({
+      type: 'standings', standings: expect.arrayContaining([
+        expect.objectContaining({ pilotId: 'guest', dnf: true }),
+      ]),
+    });
+
+    rooms.handle('replacement', { type: 'join', version: 10, pilotName: 'R', roomCode: 'AAAAAA', spectator: false });
+    rooms.handle('replacement', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
+    const nextStart = rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
+    expect(nextStart.map((delivery) => delivery.message.type)).toEqual(['start', 'roster']);
+    expect(rooms.roomState('AAAAAA')?.pilots.map((pilot) => pilot.id)).toEqual(['host', 'replacement']);
+  });
+
+  it('retires a disconnected active racer only after reconnect grace expires', () => {
+    const rooms = new MultiplayerRooms(() => 10_000, () => 0, () => 'e'.repeat(32));
+    rooms.handle('host', { type: 'create', version: 10, pilotName: 'H', rules });
+    rooms.handle('guest', { type: 'join', version: 10, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
+    rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
+    rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
+
+    const disconnected = rooms.disconnect('guest')!;
+    expect(rooms.roomState('AAAAAA')?.pilots.find((pilot) => pilot.id === 'guest')).toMatchObject({
+      connected: false, retired: false,
+    });
+    const expired = rooms.expireDisconnected(disconnected.pilotId, disconnected.reconnectToken)!;
+    expect(expired.deliveries[0].message).toMatchObject({
+      type: 'roster', pilots: expect.arrayContaining([
+        expect.objectContaining({ id: 'guest', connected: false, retired: true }),
+      ]),
+    });
+    expect(rooms.handle('guest-new', {
+      type: 'resume', version: 10, roomCode: 'AAAAAA', pilotId: 'guest', reconnectToken: disconnected.reconnectToken,
+    })[0].message).toMatchObject({ type: 'error', code: 'RESUME_FAILED' });
+  });
 });

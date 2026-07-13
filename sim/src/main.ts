@@ -828,7 +828,9 @@ multiplayer.onState((state) => {
     label.textContent = `${pilot.host ? '★ ' : ''}${pilot.name}${pilot.spectator ? ' · watching' : ''}${pilot.id === state.pilotId ? ' (you)' : ''}`;
     const ready = document.createElement('span');
     const standing = state.standings.find((entry) => entry.pilotId === pilot.id);
-    ready.textContent = !pilot.connected
+    ready.textContent = pilot.retired
+      ? 'LEFT · DNF'
+      : !pilot.connected
       ? 'RECONNECTING'
       : pilot.spectator
       ? 'SPECTATOR'
@@ -873,11 +875,11 @@ multiplayer.onState((state) => {
   multiReady.textContent = state.spectator ? 'Watching' : localReady ? 'Not ready' : 'Ready';
   multiReady.disabled = state.spectator || state.host || !lobbyConfigurationReady();
   multiStart.style.display = state.host ? 'block' : 'none';
-  multiStart.disabled = state.pilots.some((pilot) => !pilot.spectator && (!pilot.connected || !pilot.ready));
+  multiStart.disabled = state.pilots.some((pilot) => !pilot.spectator && !pilot.retired && (!pilot.connected || !pilot.ready));
   const present = new Set(state.pilots.map((pilot) => pilot.id));
   if (state.spectator && !state.pilots.some((pilot) => pilot.id === spectatorTargetId && pilot.connected && !pilot.spectator)) {
     spectatorTargetId = state.standings.find((standing) => !standing.dnf)?.pilotId
-      ?? state.pilots.find((pilot) => pilot.connected && !pilot.spectator)?.id ?? '';
+      ?? state.pilots.find((pilot) => pilot.connected && !pilot.spectator && !pilot.retired)?.id ?? '';
   }
   if (state.spectator) {
     const target = state.pilots.find((pilot) => pilot.id === spectatorTargetId);
@@ -930,7 +932,7 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
   const sessionMode: RaceMode = multiplayer.state.rules?.raceMode === 'qualify'
     ? 'qualifying' : (multiplayer.state.rules?.raceMode ?? 'race');
   closeMultiplayer();
-  raceGridSlot = Math.max(0, multiplayer.state.pilots.filter((pilot) => !pilot.spectator)
+  raceGridSlot = Math.max(0, multiplayer.state.pilots.filter((pilot) => !pilot.spectator && !pilot.retired)
     .findIndex((pilot) => pilot.id === multiplayer.state.pilotId));
   raceModeSelect.value = sessionMode;
   raceMode = sessionMode;
@@ -1950,7 +1952,7 @@ function frame(now = performance.now()): void {
   const remoteAircraft = multiplayer.state.rules?.aircraft ?? 'justin-5';
   const leadPilotId = spectatorTargetId || (
     multiplayer.state.standings.find((standing) => !standing.dnf)?.pilotId
-    ?? multiplayer.state.pilots.find((pilot) => !pilot.spectator && pilot.connected)?.id
+    ?? multiplayer.state.pilots.find((pilot) => !pilot.spectator && !pilot.retired && pilot.connected)?.id
   );
   let spectatorPose: RemotePose | null = null;
   for (const [id, buffer] of remotePilots) {

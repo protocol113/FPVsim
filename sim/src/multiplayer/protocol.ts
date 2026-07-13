@@ -1,6 +1,6 @@
 import { isTerrainSettings, type TerrainSettings } from '../map/terrain';
 
-export const MULTIPLAYER_PROTOCOL_VERSION = 9;
+export const MULTIPLAYER_PROTOCOL_VERSION = 10;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
@@ -94,6 +94,8 @@ export interface RoomPilot {
   host: boolean;
   connected: boolean;
   spectator: boolean;
+  /** Preserved for final heat results after explicitly leaving or expiring. */
+  retired: boolean;
 }
 
 export type ServerMessage =

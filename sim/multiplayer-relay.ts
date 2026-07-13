@@ -110,7 +110,9 @@ export function attachMultiplayerRelay(
     const authority = raceAuthorities.get(roomCode);
     const state = rooms.roomState(roomCode);
     if (!authority || !state) return;
-    authority.retainPilots(state.pilots.filter((pilot) => pilot.connected && !pilot.spectator).map((pilot) => pilot.id));
+    authority.retainPilots(state.pilots
+      .filter((pilot) => pilot.connected && !pilot.spectator && !pilot.retired)
+      .map((pilot) => pilot.id));
     const standings = authority.standings();
     const terminalCount = standings.filter((standing) => standing.finished || standing.dnf).length;
     const terminalChanged = terminalCount > (terminalStandingCounts.get(roomCode) ?? 0);
@@ -163,7 +165,7 @@ export function attachMultiplayerRelay(
       if (state && config) {
         const mode: RaceMode = state.rules.raceMode === 'qualify' ? 'qualifying' : state.rules.raceMode;
         const authority = new HostRaceAuthority(config.definition, mode);
-        const pilotIds = state.pilots.filter((pilot) => !pilot.spectator).map((pilot) => pilot.id);
+        const pilotIds = state.pilots.filter((pilot) => !pilot.spectator && !pilot.retired).map((pilot) => pilot.id);
         const poses = deriveStartGridPoses(config.definition, config.grid).slice(0, pilotIds.length);
         authority.begin(pilotIds, start.serverTimeMs, poses.map((pose) => [
           -pose.position[2], pose.position[0], -pose.position[1],

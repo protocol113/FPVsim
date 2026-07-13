@@ -228,6 +228,52 @@ describe('WebSocket multiplayer relay', () => {
     });
   });
 
+  it('publishes a relay-owned DNF while retaining a guest who explicitly leaves mid-heat', async () => {
+    let now = 10_000;
+    const host = await openClient(undefined, { now: () => now });
+    const hostWelcomeMessage = nextMessage(host);
+    host.send(JSON.stringify({
+      type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules: oneLapRules,
+    }));
+    const hostWelcome = await hostWelcomeMessage;
+    if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
+
+    const guest = await openClient();
+    const guestWelcomeMessage = nextMessage(guest);
+    const joinedRoster = nextMessage(host);
+    guest.send(JSON.stringify({
+      type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Guest',
+      roomCode: hostWelcome.roomCode, spectator: false,
+    }));
+    const guestWelcome = await guestWelcomeMessage;
+    await joinedRoster;
+    if (guestWelcome.type !== 'welcome') throw new Error('Expected guest welcome');
+
+    const hostReady = nextMessage(host), guestReady = nextMessage(guest);
+    guest.send(JSON.stringify({ type: 'ready', ready: true, configurationHash: oneLapRules.configurationHash }));
+    await hostReady; await guestReady;
+    const hostStart = nextMessage(host), guestStart = nextMessage(guest);
+    host.send(JSON.stringify({ type: 'start', serverTimeMs: 11_500 }));
+    await hostStart; await guestStart;
+
+    const retiredRoster = waitForMessage(host, (message) => message.type === 'roster'
+      && message.pilots.some((pilot) => pilot.id === guestWelcome.pilotId && pilot.retired));
+    const retiredStanding = waitForMessage(host, (message) => message.type === 'standings'
+      && message.standings.some((standing) => standing.pilotId === guestWelcome.pilotId && standing.dnf));
+    guest.send(JSON.stringify({ type: 'leave' }));
+    expect(await retiredRoster).toMatchObject({
+      type: 'roster', pilots: expect.arrayContaining([
+        expect.objectContaining({ id: guestWelcome.pilotId, name: 'Guest', connected: false, retired: true }),
+      ]),
+    });
+    expect(await retiredStanding).toMatchObject({
+      type: 'standings', standings: expect.arrayContaining([
+        expect.objectContaining({ pilotId: guestWelcome.pilotId, finished: false, dnf: true }),
+      ]),
+    });
+    now += 100;
+  });
+
   it('reclaims a dropped pilot identity and roster slot with the welcome secret', async () => {
     const host = await openClient();
     const hostWelcomeMessage = nextMessage(host);
