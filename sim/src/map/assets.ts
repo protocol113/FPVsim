@@ -5,8 +5,9 @@
  * zero network fetches (the app is cross-origin-isolated). Visual geometry is
  * built directly FROM each item's collider specs so what the pilot sees is
  * exactly what the physics worker makes solid; the only non-colliding
- * decorations are the gate number tags (flush on the top bar), flag cloth
- * (course.ts explicitly marks fabric non-colliding), and flat ground paint.
+ * decorations are gate-number face decals contained inside the top-bar
+ * silhouette, flag cloth (course.ts explicitly marks fabric non-colliding),
+ * and flat ground paint.
  *
  * Draw-call budget: everything static shares ONE 2048² texture atlas and is
  * merged into a single mesh. Total scene = ground + static atlas mesh +
@@ -509,16 +510,12 @@ export function buildCourseAssets(
     switch (item.type) {
       case 'gate': {
         gateNo++;
-        let barTopY = 0;
-        let barHalfDepth = 0.06;
+        let topBar: BoxSpec | null = null;
         for (const c of item.colliders) {
           if (c.kind === 'box') {
             const horizontal = c.size[0] >= c.size[1];
             pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, horizontal ? 'x' : 'y', CELLS.tube, CELLS.orange));
-            if (horizontal && c.center[1] + c.size[1] / 2 > barTopY) {
-              barTopY = c.center[1] + c.size[1] / 2;
-              barHalfDepth = c.size[2] / 2;
-            }
+            if (horizontal && (!topBar || c.center[1] > topBar.center[1])) topBar = c;
           } else {
             const g = mapUVs(new THREE.CylinderGeometry(c.radius, c.radius, c.height, 10), CELLS.gray);
             g.translate(c.center[0], c.center[1], c.center[2]);
@@ -526,35 +523,42 @@ export function buildCourseAssets(
             staticGeos.push(g);
           }
         }
-        // number tag, flush against the top bar (mostly overlapping it so the
-        // non-colliding overhang stays tiny)
-        const tag = 0.42;
-        const cy = barTopY + tag / 2 - 0.3;
-        const front = mapUVs(new THREE.PlaneGeometry(tag, tag), CELLS.num(gateNo));
-        front.translate(0, cy, barHalfDepth + 0.012);
-        front.applyMatrix4(m);
-        const back = mapUVs(new THREE.PlaneGeometry(tag, tag), CELLS.num(gateNo), false, true);
-        back.rotateY(Math.PI);
-        back.translate(0, cy, -(barHalfDepth + 0.012));
-        back.applyMatrix4(m);
-        staticGeos.push(front, back);
+        // Numbering is a face decal wholly inside the solid top-bar silhouette:
+        // clipping the visible card therefore always clips the bar collider.
+        if (topBar) {
+          const tagW = Math.min(0.42, topBar.size[0] * 0.8);
+          const tagH = topBar.size[1] * 0.92;
+          const front = mapUVs(new THREE.PlaneGeometry(tagW, tagH), CELLS.num(gateNo));
+          front.translate(0, topBar.center[1], topBar.center[2] + topBar.size[2] / 2 + 0.001);
+          front.applyMatrix4(m);
+          const back = mapUVs(new THREE.PlaneGeometry(tagW, tagH), CELLS.num(gateNo), false, true);
+          back.rotateY(Math.PI);
+          back.translate(0, topBar.center[1], topBar.center[2] - topBar.size[2] / 2 - 0.001);
+          back.applyMatrix4(m);
+          staticGeos.push(front, back);
+        }
         break;
       }
 
       case 'flag': {
-        const c = item.colliders[0] as CylinderSpec;
-        const pole = mapUVs(new THREE.CylinderGeometry(c.radius, c.radius, c.height, 8), CELLS.gray);
-        pole.translate(c.center[0], c.center[1], c.center[2]);
-        pole.applyMatrix4(m);
-        const finial = mapUVs(new THREE.SphereGeometry(0.07, 8, 6), CELLS.orange);
-        finial.translate(0, c.height, 0);
-        finial.applyMatrix4(m);
-        staticGeos.push(pole, finial);
+        for (const spec of item.colliders) {
+          if (spec.kind === 'box') {
+            pushBox(staticGeos, spec, m, (g) => mapBoxUVs(g, 'y', CELLS.gray, CELLS.gray));
+          } else {
+            const pole = mapUVs(new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height, 8), CELLS.gray);
+            pole.translate(spec.center[0], spec.center[1], spec.center[2]);
+            pole.applyMatrix4(m);
+            staticGeos.push(pole);
+          }
+        }
+        const c = item.colliders.find((spec): spec is CylinderSpec => spec.kind === 'cylinder');
+        if (!c) break;
         // waving cloth (explicitly non-colliding per course.ts); u=0 at pole
         const clothW = 1.35;
         const clothH = 0.95;
+        const poleTop = c.center[1] + c.height / 2;
         const cloth = new THREE.PlaneGeometry(clothW, clothH, 12, 5);
-        cloth.translate(clothW / 2 + c.radius, c.height - clothH / 2 - 0.03, 0);
+        cloth.translate(clothW / 2 + c.radius, poleTop - clothH / 2 - 0.03, 0);
         const windYaw = wind.enabled && wind.speedMs > 0.05
           ? windTravelYawThree(wind.directionDeg) : item.yaw;
         cloth.applyMatrix4(item.rotation
@@ -565,14 +569,17 @@ export function buildCourseAssets(
       }
 
       case 'pylon': {
-        const c = item.colliders[0] as CylinderSpec;
-        // Keep the rendered silhouette identical to the Rapier cylinder. The
-        // atlas supplies the inflatable look without hiding or overhanging
-        // any solid geometry.
-        const body = mapUVs(new THREE.CylinderGeometry(c.radius, c.radius, c.height, 20), CELLS.pylon);
-        body.translate(c.center[0], c.center[1], c.center[2]);
-        body.applyMatrix4(m);
-        staticGeos.push(body);
+        for (const spec of item.colliders) {
+          if (spec.kind === 'box') {
+            pushBox(staticGeos, spec, m, (g) => mapBoxUVs(g, 'y', CELLS.pylon, CELLS.orange));
+          } else {
+            // Keep the rendered silhouette identical to the Rapier cylinder.
+            const body = mapUVs(new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height, 20), CELLS.pylon);
+            body.translate(spec.center[0], spec.center[1], spec.center[2]);
+            body.applyMatrix4(m);
+            staticGeos.push(body);
+          }
+        }
         break;
       }
 

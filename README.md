@@ -175,7 +175,9 @@ onto its surface, and treats authored Y as clearance above local ground.
 Drop previews and editor objects are built directly from each
 object's collider primitives. Applying a track then rebuilds
 the optimized merged race assets and Rapier colliders from the same serialized
-item array, so visible geometry remains collision geometry. The palette includes
+item array, so every solid-looking primitive has a matching collision surface.
+Fabric flags and painted ground markings are deliberately pass-through; decals
+stay inside their supporting solid's silhouette. The palette includes
 standard and 4 m gates, flags, pylons, crates, start/finish arches, sponsor
 walls, low limbo hurdles, and a pitched dive-gate prefab.
 
