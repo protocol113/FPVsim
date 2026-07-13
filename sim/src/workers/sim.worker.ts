@@ -593,7 +593,7 @@ function tick(): void {
   const speed = Math.hypot(q.velocity[0], q.velocity[1], q.velocity[2]);
   session.minVbat = Math.min(session.minVbat, q.batteryVterm);
   session.maxSpeed = Math.max(session.maxSpeed, speed);
-  session.maxCurrent = Math.max(session.maxCurrent, q.batteryCurrent);
+  session.maxCurrent = Math.max(session.maxCurrent, q.batteryCurrentLp);
   for (let i = 0; i < 4; i++) {
     session.maxRpm = Math.max(session.maxRpm, (q.motorOmega[i] * 60) / (2 * Math.PI));
   }
@@ -658,7 +658,7 @@ function tick(): void {
       t[TELEM_F32.REALTIME_FACTOR] = physHzAchieved / params.physicsRateHz;
       t[TELEM_F32.VBAT] = q.batteryVterm;
       t[TELEM_F32.SOC] = q.batterySoC;
-      t[TELEM_F32.CURRENT] = q.batteryCurrent;
+      t[TELEM_F32.CURRENT] = q.batteryCurrentLp;
       t[TELEM_F32.MAH] = q.mahDrawn;
       for (let i = 0; i < 4; i++) {
         t[TELEM_F32.RPM_0 + i] = (q.motorOmega[i] * 60) / (2 * Math.PI);

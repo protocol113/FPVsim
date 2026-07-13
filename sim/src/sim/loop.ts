@@ -205,7 +205,7 @@ export class SimLoop {
       for (let m = 0; m < 4; m++) {
         this.bf.setMotorRpm(m, (q.motorOmega[m] * 60) / (2 * Math.PI));
       }
-      this.bf.setBattery(q.batteryVterm, q.batteryCurrent);
+      this.bf.setBattery(q.batteryVterm, q.batteryCurrentLp);
 
       if (this.virtualUs >= this.nextRcFrameUs) {
         this.bf.rcFrame();
