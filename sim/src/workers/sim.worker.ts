@@ -757,6 +757,17 @@ self.onmessage = async (e: MessageEvent) => {
       raceTracker.reset();
       post({ type: 'race-countdown', count: 3 });
     }
+  } else if (msg?.type === 'race-countdown-scheduled' && loop && Number.isFinite(msg.delayMs)) {
+    if (!raceEnabled || raceMode !== 'race') {
+      post({ type: 'race-countdown-cancelled', text: 'multiplayer race mode is not ready' });
+    } else if (!loop.bf.armed) {
+      post({ type: 'race-countdown-cancelled', text: 'arm before the scheduled start' });
+    } else if (!countdown && !raceSessionRunning) {
+      const delayUs = Math.round(Math.max(3_000, Math.min(15_000, msg.delayMs)) * 1_000);
+      countdown = { goUs: loop.virtualUs + delayUs, nextCount: 3 };
+      raceTracker.reset();
+      post({ type: 'race-countdown-scheduled', goUs: countdown.goUs });
+    }
   } else if (msg?.type === 'impact-playback' && loop
     && ['forward', 'lateral', 'diagonal'].includes(msg.direction)) {
     const q = loop.quad.s;

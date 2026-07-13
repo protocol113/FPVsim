@@ -546,11 +546,24 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
   closeMultiplayer();
   raceGridSlot = Math.max(0, multiplayer.state.pilots.findIndex((pilot) => pilot.id === multiplayer.state.pilotId));
   raceModeSelect.value = 'race';
-  if (!raceTimingEnabled) raceToggle.click();
-  else worker.postMessage({ type: 'race-enabled', enabled: true, mode: 'race', gridSlot: raceGridSlot });
-  const countdownAt = goAt - 3_000;
-  setTimeout(() => worker.postMessage({ type: 'race-countdown-start' }), Math.max(0, countdownAt - multiplayer.serverTimeMs()));
-  toast('multiplayer start locked · 3… 2… 1…', 3500);
+  raceMode = 'race';
+  raceTimingEnabled = true;
+  raceStartUs = raceFinishedUs = raceQualifyingEndUs = raceReactionUs = 0;
+  raceLap = raceNextCheckpoint = 0;
+  raceScorer = new RaceScorer();
+  racePersonalBestLapUs = personalBests(
+    loadRaceResults(), currentRaceTrackId, activeAircraftId, raceMode,
+  ).lapUs ?? 0;
+  raceToggle.textContent = 'RACE ON';
+  raceToggle.setAttribute('aria-pressed', 'true');
+  raceHud.style.display = 'block';
+  raceHud.textContent = 'START LOCKED\nwaiting for countdown';
+  raceModeSelect.disabled = true;
+  raceStart.style.display = 'none';
+  worker.postMessage({ type: 'race-enabled', enabled: true, mode: 'race', gridSlot: raceGridSlot });
+  const delayMs = Math.max(3_000, goAt - multiplayer.serverTimeMs());
+  worker.postMessage({ type: 'race-countdown-scheduled', delayMs });
+  toast(`multiplayer start locked · GO in ${(delayMs / 1_000).toFixed(1)} s`, 3500);
 });
 
 window.addEventListener('fpvsim:multiplayer-aborted', (event) => {
@@ -1151,10 +1164,12 @@ worker.onmessage = (e) => {
     if (!raceTimingEnabled) return;
     if (event.type === 'start') {
       raceStartUs = event.atUs; raceLap = 1; raceNextCheckpoint = event.nextCheckpoint;
+      raceHud.dataset.goWallMs = String(Date.now());
       beginGhostLap(event.atUs);
       toast('GO!');
     } else if (event.type === 'tone') {
       raceStartUs = event.atUs; raceLap = 1; raceNextCheckpoint = 0;
+      raceHud.dataset.goWallMs = String(Date.now());
       ghostRecording = false; ghostLapStartMs = 0;
       raceStart.style.display = 'none';
       toast('GO!', 1200);
