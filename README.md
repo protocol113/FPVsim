@@ -118,17 +118,26 @@ default; click any connected pilot in the room roster to switch FPV feeds.
 Spectators receive presentation snapshots and standings, but the relay rejects
 their readiness, pose, rule, and timing authority.
 
+During a heat, a compact head-to-head board stays visible without reopening the
+room: fixed-lap modes show live lap/gate order, finish times, winner-relative
+gaps, and DNFs; Practice shows best lap; Qualifying ranks best consecutive
+three then best lap. It becomes a final board when every grid pilot finishes or
+DNFs. Late spectators and reconnecting clients receive the room's latest
+authoritative standings immediately. New grid pilots and rule changes wait
+until the current heat ends; spectators may join while it is live.
+
 ## Tests
 
 ```sh
 cd sim && npm test
 ```
 
-18 automated gate tests: SITL arming/RC/latency/perf, closed-loop hover
+The full automated suite covers SITL arming/RC/latency/perf, closed-loop hover
 (28–35% throttle), punch-out (spool τ 15–50 ms, battery sag, back-EMF
 bounds), rate accuracy (±5%), free-fall terminal speed, determinism,
 gyro-spectrum pre/post filter with RPM-filter A/B, propwash drop test,
-CLI-diff-changes-flight.
+CLI-diff-changes-flight, collision/damage, terrain/editor portability, race
+timing/results, and real-WebSocket multiplayer authority.
 
 ## Architecture (short version)
 

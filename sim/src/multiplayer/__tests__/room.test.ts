@@ -111,9 +111,22 @@ describe('authoritative multiplayer rooms', () => {
     } })).toEqual([]);
     expect(rooms.handle('host', { type: 'start', serverTimeMs: 15_000 })[0].message)
       .toEqual({ type: 'start', serverTimeMs: 15_000 });
+    rooms.handle('host', { type: 'standings', standings: [{
+      pilotId: 'host', lap: 2, nextCheckpoint: 4, finished: false, dnf: false,
+      raceTimeMs: null, bestLapMs: 28_000, bestThreeMs: null,
+    }] });
+    expect(rooms.handle('viewer2', {
+      type: 'join', version: 7, pilotName: 'Viewer 2', roomCode: 'AAAAAA', spectator: true,
+    })[0].message).toMatchObject({
+      type: 'welcome', raceActive: true, standings: [{ pilotId: 'host', lap: 2, nextCheckpoint: 4 }],
+    });
     expect(rooms.handle('pilot2', {
       type: 'join', version: 7, pilotName: 'P2', roomCode: 'AAAAAA', spectator: false,
-    })[0].message).toMatchObject({ code: 'ROOM_FULL' });
+    })[0].message).toMatchObject({ code: 'RACE_ACTIVE' });
+    expect(rooms.handle('host', { type: 'start', serverTimeMs: 16_000 })[0].message)
+      .toMatchObject({ code: 'RACE_ACTIVE' });
+    expect(rooms.handle('host', { type: 'rules', rules: { ...rules, laps: 5 } })[0].message)
+      .toMatchObject({ code: 'RACE_ACTIVE' });
   });
 
   it('aborts an active race instead of silently changing authority', () => {
@@ -129,5 +142,18 @@ describe('authoritative multiplayer rooms', () => {
     expect(messages.at(-1)).toMatchObject({
       type: 'roster', pilots: [{ id: 'host', host: false, connected: false }, { id: 'guest', host: true, ready: true }],
     });
+  });
+
+  it('treats an explicit host leave as a heat abort before migrating lobby authority', () => {
+    const rooms = new MultiplayerRooms(() => 10_000, () => 0);
+    rooms.handle('host', { type: 'create', version: 7, pilotName: 'H', rules });
+    rooms.handle('guest', { type: 'join', version: 7, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
+    rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
+    rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
+    const messages = rooms.handle('host', { type: 'leave' }).map((delivery) => delivery.message);
+    expect(messages[0]).toEqual({
+      type: 'race-aborted', reason: 'The race host left. Return to the grid for a restart.',
+    });
+    expect(messages.at(-1)).toMatchObject({ type: 'roster', pilots: [{ id: 'guest', host: true }] });
   });
 });

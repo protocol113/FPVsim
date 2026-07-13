@@ -21,6 +21,19 @@
       #race-hud { display: none; top: 10px; left: 50%; transform: translateX(-50%); text-align: center;
         background: #071018b8; border: 1px solid #8fd0ff66; border-radius: 6px; padding: 6px 12px;
         color: #f4fbff; font-size: 14px; letter-spacing: 0.03em; }
+      #multi-race-hud { display: none; top: 92px; right: 12px; width: min(270px, calc(100vw - 24px));
+        box-sizing: border-box; background: #071018c7; border: 1px solid #8fd0ff55; border-radius: 7px;
+        padding: 7px 9px; color: #eef9ff; text-align: left; text-shadow: 0 1px 2px #000; }
+      #multi-race-head { display: flex; justify-content: space-between; color: #8fd7ff; font-size: 10px;
+        letter-spacing: .12em; border-bottom: 1px solid #ffffff1c; padding-bottom: 4px; margin-bottom: 2px; }
+      .multi-race-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 6px;
+        align-items: baseline; min-height: 20px; padding: 1px 2px; border-bottom: 1px solid #ffffff0c; }
+      .multi-race-row.local { background: #1f6a424d; color: #c9ffda; border-radius: 3px; }
+      .multi-race-row.dnf { color: #b68d8d; }
+      .multi-race-rank { color: #8aa3b4; text-align: right; }
+      .multi-race-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .multi-race-value { text-align: right; font-variant-numeric: tabular-nums; }
+      .multi-race-sub { color: #91a9ba; font-size: 9px; margin-left: 5px; }
       #hud-bc { bottom: 34px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 15px; }
       #armed-banner { font-size: 17px; font-weight: 700; letter-spacing: 0.1em; }
       .disarmed { color: #9db3c0; }
@@ -130,6 +143,8 @@
         padding: 8px 12px; cursor: pointer; }
       #results-clear { background: #542a2a !important; border-color: #854747 !important; }
       @media (max-width: 620px) {
+        #multi-race-hud { top: 82px; width: 220px; font-size: 11px; }
+        .multi-race-sub { display: none; }
         #results-filters { grid-template-columns: 1fr; }
         #results-summary { grid-template-columns: repeat(2, 1fr); }
         #results-table th:nth-child(2), #results-table td:nth-child(2) { display: none; }
@@ -141,6 +156,7 @@
     <div class="hud" id="hud-tl"></div>
     <div class="hud" id="hud-tr"></div>
     <div class="hud" id="race-hud"></div>
+    <div class="hud" id="multi-race-hud" aria-label="multiplayer standings"></div>
     <div class="hud" id="hud-bc"><span id="armed-banner" class="disarmed">DISARMED</span></div>
     <div id="throttle-bar"><div id="throttle-fill"></div></div>
     <div id="toast"></div>

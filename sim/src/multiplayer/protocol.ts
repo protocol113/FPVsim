@@ -87,7 +87,7 @@ export interface RoomPilot {
 }
 
 export type ServerMessage =
-  | { type: 'welcome'; pilotId: string; reconnectToken: string; roomCode: string; host: boolean; spectator: boolean; raceActive: boolean; rules: LobbyRules; pilots: RoomPilot[] }
+  | { type: 'welcome'; pilotId: string; reconnectToken: string; roomCode: string; host: boolean; spectator: boolean; raceActive: boolean; rules: LobbyRules; pilots: RoomPilot[]; standings: PilotStanding[] }
   | { type: 'roster'; pilots: RoomPilot[] }
   | { type: 'rules'; rules: LobbyRules }
   | { type: 'snapshot'; pilotId: string; snapshot: PilotSnapshot }

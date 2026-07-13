@@ -38,10 +38,11 @@ import {
   conformCourseToTerrain, DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
   TerrainField, type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
 } from './map/terrain';
-import { defaultMultiplayerUrl, MultiplayerClient } from './multiplayer/client';
+import { defaultMultiplayerUrl, MultiplayerClient, type MultiplayerState } from './multiplayer/client';
 import { RemotePilotBuffer, type RemotePose } from './multiplayer/interpolation';
 import type { LobbyRules, PilotSnapshot } from './multiplayer/protocol';
 import { HostRaceAuthority } from './multiplayer/authority';
+import { buildLeaderboardRows, visibleLeaderboardRows } from './multiplayer/leaderboard';
 import {
   decodeLobbyTrack, encodeLobbyTrack, hashLobbyConfiguration, verifyLobbyConfiguration,
 } from './multiplayer/configuration';
@@ -86,6 +87,7 @@ const raceToggle = document.getElementById('race-toggle') as HTMLButtonElement;
 const raceModeSelect = document.getElementById('race-mode') as HTMLSelectElement;
 const raceStart = document.getElementById('race-start') as HTMLButtonElement;
 const raceHud = document.getElementById('race-hud')!;
+const multiplayerRaceHud = document.getElementById('multi-race-hud')!;
 const multiToggle = document.getElementById('multi-toggle') as HTMLButtonElement;
 const multiplayerEl = document.getElementById('multiplayer')!;
 const resultsToggle = document.getElementById('results-toggle') as HTMLButtonElement;
@@ -560,7 +562,56 @@ document.getElementById('multi-copy')!.addEventListener('click', () => {
   void navigator.clipboard.writeText(url.toString()).then(() => toast('multiplayer invite copied'));
 });
 
+function renderMultiplayerRaceHud(state: Readonly<MultiplayerState>): void {
+  const show = state.status === 'lobby' && (state.raceActive || state.standings.length > 0);
+  multiplayerRaceHud.style.display = show ? 'block' : 'none';
+  if (!show || !state.rules) { multiplayerRaceHud.replaceChildren(); return; }
+
+  const head = document.createElement('div');
+  head.id = 'multi-race-head';
+  const title = document.createElement('span');
+  title.textContent = 'HEAD TO HEAD';
+  const phase = document.createElement('span');
+  phase.textContent = `${state.raceActive ? '● LIVE' : 'FINAL'} · ${state.rules.raceMode === 'qualify' ? 'QUALIFY' : state.rules.raceMode.toUpperCase()}`;
+  head.append(title, phase);
+
+  const rows = visibleLeaderboardRows(buildLeaderboardRows(
+    state.pilots, state.standings, state.rules.raceMode, state.pilotId,
+  ));
+  const children: HTMLElement[] = [head];
+  if (rows.length === 0) {
+    const waiting = document.createElement('div');
+    waiting.className = 'multi-race-row local';
+    waiting.textContent = 'Starting timing…';
+    children.push(waiting);
+  } else {
+    for (const row of rows) {
+      const line = document.createElement('div');
+      line.className = `multi-race-row${row.local ? ' local' : ''}${row.dnf ? ' dnf' : ''}`;
+      const rank = document.createElement('span');
+      rank.className = 'multi-race-rank';
+      rank.textContent = row.dnf ? '—' : String(row.rank);
+      const name = document.createElement('span');
+      name.className = 'multi-race-name';
+      name.textContent = row.name;
+      const value = document.createElement('span');
+      value.className = 'multi-race-value';
+      value.textContent = row.primary;
+      if (row.secondary) {
+        const sub = document.createElement('span');
+        sub.className = 'multi-race-sub';
+        sub.textContent = row.secondary;
+        value.append(sub);
+      }
+      line.append(rank, name, value);
+      children.push(line);
+    }
+  }
+  multiplayerRaceHud.replaceChildren(...children);
+}
+
 multiplayer.onState((state) => {
+  renderMultiplayerRaceHud(state);
   const inRoom = state.status === 'lobby';
   setLobbyConfigurationLocked(inRoom);
   multiEntry.style.display = inRoom ? 'none' : 'block';

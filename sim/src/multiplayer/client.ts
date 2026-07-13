@@ -9,6 +9,7 @@ export interface MultiplayerState {
   roomCode: string;
   host: boolean;
   spectator: boolean;
+  raceActive: boolean;
   pilots: RoomPilot[];
   rules: LobbyRules | null;
   error: string;
@@ -33,7 +34,7 @@ export class MultiplayerClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly intentionalSockets = new WeakSet<WebSocket>();
   readonly state: MultiplayerState = {
-    status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false, pilots: [], rules: null,
+    status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false, raceActive: false, pilots: [], rules: null,
     error: '', clockOffsetMs: 0, roundTripMs: 0, standings: [],
   };
 
@@ -74,7 +75,7 @@ export class MultiplayerClient {
     if (this.socket?.readyState === WebSocket.OPEN) this.send({ type: 'leave' });
     this.closeSocket();
     Object.assign(this.state, {
-      status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false, pilots: [], rules: null, error: '', standings: [],
+      status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false, raceActive: false, pilots: [], rules: null, error: '', standings: [],
     });
     this.reconnectToken = '';
     this.reconnectAttempts = 0;
@@ -129,7 +130,8 @@ export class MultiplayerClient {
         const resumed = this.reconnectAttempts > 0;
         Object.assign(this.state, {
           status: 'lobby', pilotId: message.pilotId, roomCode: message.roomCode,
-          host: message.host, spectator: message.spectator, pilots: message.pilots, rules: message.rules, error: '',
+          host: message.host, spectator: message.spectator, raceActive: message.raceActive,
+          pilots: message.pilots, rules: message.rules, standings: message.standings, error: '',
         });
         this.reconnectToken = message.reconnectToken;
         this.reconnectAttempts = 0;
@@ -146,7 +148,11 @@ export class MultiplayerClient {
       case 'snapshot':
         for (const listener of this.snapshotListeners) listener(message.pilotId, message.snapshot);
         return;
-      case 'standings': this.state.standings = message.standings; break;
+      case 'standings':
+        this.state.standings = message.standings;
+        if (message.standings.length > 0
+          && message.standings.every((standing) => standing.finished || standing.dnf)) this.state.raceActive = false;
+        break;
       case 'pong': this.acceptPong(message); break;
       case 'error':
         this.state.error = message.message;
@@ -154,12 +160,20 @@ export class MultiplayerClient {
           this.reconnectToken = '';
           this.state.status = 'error';
           this.state.roomCode = '';
+          this.state.raceActive = false;
           this.state.pilots = [];
           this.state.standings = [];
         }
         break;
-      case 'start': window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-start', { detail: message.serverTimeMs })); break;
-      case 'race-aborted': window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-aborted', { detail: message.reason })); break;
+      case 'start':
+        this.state.raceActive = true;
+        this.state.standings = [];
+        window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-start', { detail: message.serverTimeMs }));
+        break;
+      case 'race-aborted':
+        this.state.raceActive = false;
+        window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-aborted', { detail: message.reason }));
+        break;
       case 'pilot-left': return;
     }
     this.emit();

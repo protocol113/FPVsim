@@ -1,6 +1,7 @@
 import { QUALIFYING_DURATION_US, type RaceMode } from '../race/results';
 import { checkpointProgressNed, RaceTracker, type RaceDefinition, type RaceEvent } from '../race/tracker';
 import type { PilotSnapshot, PilotStanding } from './protocol';
+import { rankStandings } from './leaderboard';
 
 interface PilotState {
   tracker: RaceTracker;
@@ -78,21 +79,8 @@ export class HostRaceAuthority {
   }
 
   standings(): PilotStanding[] {
-    return [...this.pilots.values()].map(({ standing }) => ({ ...standing })).sort((a, b) => {
-      if (a.dnf !== b.dnf) return a.dnf ? 1 : -1;
-      if (this.mode === 'qualifying') {
-        const aThree = a.bestThreeMs ?? Infinity, bThree = b.bestThreeMs ?? Infinity;
-        if (aThree !== bThree) return aThree - bThree;
-        return (a.bestLapMs ?? Infinity) - (b.bestLapMs ?? Infinity);
-      }
-      if (this.mode === 'practice') {
-        return (a.bestLapMs ?? Infinity) - (b.bestLapMs ?? Infinity);
-      }
-      if (a.finished !== b.finished) return a.finished ? -1 : 1;
-      if (a.finished && b.finished) return (a.raceTimeMs ?? Infinity) - (b.raceTimeMs ?? Infinity);
-      if (a.lap !== b.lap) return b.lap - a.lap;
-      return b.nextCheckpoint - a.nextCheckpoint;
-    });
+    const mode = this.mode === 'qualifying' ? 'qualify' : this.mode;
+    return rankStandings([...this.pilots.values()].map(({ standing }) => standing), mode);
   }
 
   private accept(standing: PilotStanding, event: RaceEvent): void {

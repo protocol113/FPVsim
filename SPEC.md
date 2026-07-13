@@ -165,6 +165,8 @@ Three.js, one static map (flat ground + a grid of simple gates/boxes, merged geo
 
 **2026-07-13 post-MVP correction:** Multiplayer rooms distinguish grid pilots from spectators. Spectators do not consume authored grid capacity, participate in readiness, publish poses, or enter authoritative standings. They may receive bounded presentation snapshots and select a connected pilot's FPV feed. Limit spectator count independently at the relay boundary.
 
+**2026-07-13 post-MVP correction:** Authoritative multiplayer standings must remain visible during the heat and survive reconnect/late spectating as the room's latest bounded snapshot. Race/Time Trial show ordered progress, finish totals, gaps, and DNF; Practice shows best lap; Qualifying ranks consecutive-three then best lap. Do not admit a new grid pilot, mutate rules, or schedule a second start while a heat is active. These constraints apply only to room/race state and never enter local Betaflight or physics.
+
 ## Input
 
 Gamepad API on main thread, rAF-cadence polling, axes mapped AETR with a mapping/calibration UI (min/center/max per axis, invert). Write normalized [-1,1]·1000+1500 style RC channels into SAB; FC worker converts to SITL RC input (SITL RC via fdm-adjacent RC packet or MSP RX — research the cleanest path; SITL supports RC via UDP 9004 in stock form, replace with the same in-memory mechanism).

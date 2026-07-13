@@ -2,6 +2,7 @@ import {
   MAX_ROOM_PILOTS,
   type ClientMessage,
   type LobbyRules,
+  type PilotStanding,
   type RoomPilot,
   type ServerMessage,
 } from './protocol';
@@ -26,6 +27,7 @@ interface Room {
   /** Stable pilot identity preserves roster/grid insertion order across resume. */
   members: Map<string, Member>;
   started: boolean;
+  standings: PilotStanding[];
 }
 
 export interface ExpiredPilotDeliveries { roomCode: string; deliveries: RoomDelivery[] }
@@ -66,19 +68,23 @@ export class MultiplayerRooms {
       case 'rules': {
         if (!member!.host || member!.spectator) return [this.error(id, 'HOST_ONLY', 'Only the host can change room rules.')];
         const room = this.rooms.get(member!.roomCode)!;
+        if (room.started) return [this.error(id, 'RACE_ACTIVE', 'Finish or abort the current heat before changing its rules.')];
         room.rules = message.rules;
+        room.standings = [];
         for (const pilot of room.members.values()) pilot.ready = pilot.host && pilot.connected;
         return [{ recipients: 'room', message: { type: 'rules', rules: room.rules } }, this.roster(room.code)];
       }
       case 'start': {
         if (!member!.host) return [this.error(id, 'HOST_ONLY', 'Only the host can start the race.')];
         const room = this.rooms.get(member!.roomCode)!;
+        if (room.started) return [this.error(id, 'RACE_ACTIVE', 'That heat is already running.')];
         if ([...room.members.values()].some((pilot) => !pilot.spectator && (!pilot.connected || !pilot.ready))) {
           return [this.error(id, 'NOT_READY', 'Every pilot must be connected and ready before the start.')];
         }
         const earliest = this.now() + 1_500;
         const startAt = Math.max(earliest, Math.min(message.serverTimeMs, this.now() + 15_000));
         room.started = true;
+        room.standings = [];
         return [{ recipients: 'room', message: { type: 'start', serverTimeMs: startAt } }];
       }
       case 'snapshot': {
@@ -99,6 +105,7 @@ export class MultiplayerRooms {
         if (message.standings.length > 0 && message.standings.every((standing) => standing.finished || standing.dnf)) {
           room.started = false;
         }
+        room.standings = message.standings.map((standing) => ({ ...standing }));
         return [{ recipients: 'room', message: { type: 'standings', standings: message.standings } }];
       }
       case 'ping': return [{
@@ -122,6 +129,7 @@ export class MultiplayerRooms {
     ];
     if (member.host && room.started) {
       room.started = false;
+      room.standings = [];
       member.host = false;
       const next = [...room.members.values()].find((pilot) => pilot.connected && !pilot.spectator);
       if (next) { next.host = true; next.ready = true; }
@@ -150,7 +158,7 @@ export class MultiplayerRooms {
     if (this.connections.has(id)) return [this.error(id, 'ALREADY_IN_ROOM', 'Leave the current room first.')];
     let code = '';
     do { code = this.newCode(); } while (this.rooms.has(code));
-    const room: Room = { code, rules, members: new Map(), started: false };
+    const room: Room = { code, rules, members: new Map(), started: false, standings: [] };
     this.rooms.set(code, room);
     const member = this.addMember(room, id, name, true, false);
     member.ready = true;
@@ -161,6 +169,9 @@ export class MultiplayerRooms {
     if (this.connections.has(id)) return [this.error(id, 'ALREADY_IN_ROOM', 'Leave the current room first.')];
     const room = this.rooms.get(code);
     if (!room) return [this.error(id, 'ROOM_NOT_FOUND', 'That room no longer exists.')];
+    if (room.started && !spectator) {
+      return [this.error(id, 'RACE_ACTIVE', 'That heat is already running. Watch now or join the next grid.')];
+    }
     const gridPilots = [...room.members.values()].filter((pilot) => !pilot.spectator).length;
     const spectators = room.members.size - gridPilots;
     if (spectator && spectators >= MAX_ROOM_PILOTS) {
@@ -194,7 +205,13 @@ export class MultiplayerRooms {
     if (!member) return [];
     this.connections.delete(id);
     const room = this.rooms.get(member.roomCode)!;
-    return this.removeMember(room, member);
+    const abort = member.host && room.started;
+    if (abort) { room.started = false; room.standings = []; }
+    const deliveries = this.removeMember(room, member);
+    return abort ? [{
+      recipients: 'room',
+      message: { type: 'race-aborted', reason: 'The race host left. Return to the grid for a restart.' },
+    }, ...deliveries] : deliveries;
   }
 
   private removeMember(room: Room, member: Member): RoomDelivery[] {
@@ -237,6 +254,7 @@ export class MultiplayerRooms {
       type: 'welcome', pilotId: member.id, reconnectToken: member.reconnectToken,
       roomCode: room.code, host: member.host, spectator: member.spectator, raceActive: room.started,
       rules: room.rules, pilots: this.publicRoster(room),
+      standings: room.standings.map((standing) => ({ ...standing })),
     };
   }
 
