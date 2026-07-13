@@ -26,7 +26,8 @@ import {
   type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
 } from './map/terrain';
 import { defaultMultiplayerUrl, MultiplayerClient } from './multiplayer/client';
-import type { LobbyRules } from './multiplayer/protocol';
+import { RemotePilotBuffer } from './multiplayer/interpolation';
+import type { LobbyRules, PilotSnapshot } from './multiplayer/protocol';
 
 function fatal(message: string): never {
   const el = document.getElementById('fatal')!;
@@ -201,6 +202,8 @@ const multiStart = document.getElementById('multi-start') as HTMLButtonElement;
 const PILOT_NAME_KEY = 'fpvsim-pilot-name-v1';
 multiName.value = localStorage.getItem(PILOT_NAME_KEY) ?? '';
 let localReady = false;
+let multiplayerSequence = 0;
+const remotePilots = new Map<string, RemotePilotBuffer>();
 
 function lobbyRules(): LobbyRules {
   const preset = damagePresetFor(damagePolicy);
@@ -271,7 +274,32 @@ multiplayer.onState((state) => {
   multiReady.disabled = state.host;
   multiStart.style.display = state.host ? 'block' : 'none';
   multiStart.disabled = state.pilots.some((pilot) => !pilot.ready);
+  const present = new Set(state.pilots.map((pilot) => pilot.id));
+  for (const id of remotePilots.keys()) {
+    if (!present.has(id)) { remotePilots.delete(id); renderer.removeRemotePilot(id); }
+  }
 });
+
+multiplayer.onSnapshot((pilotId, snapshot) => {
+  let buffer = remotePilots.get(pilotId);
+  if (!buffer) { buffer = new RemotePilotBuffer(); remotePilots.set(pilotId, buffer); }
+  buffer.push(snapshot, performance.now());
+});
+
+setInterval(() => {
+  if (multiplayer.state.status !== 'lobby' || !poseB[POSE_F64.T_VIRTUAL_US]) return;
+  const snapshot: PilotSnapshot = {
+    sequence: ++multiplayerSequence,
+    clientTimeMs: multiplayer.serverTimeMs(),
+    position: [poseB[POSE_F64.POS_N], poseB[POSE_F64.POS_E], poseB[POSE_F64.POS_D]],
+    rotation: [poseB[POSE_F64.QUAT_W], poseB[POSE_F64.QUAT_X], poseB[POSE_F64.QUAT_Y], poseB[POSE_F64.QUAT_Z]],
+    velocity: [poseB[POSE_F64.VEL_N], poseB[POSE_F64.VEL_E], poseB[POSE_F64.VEL_D]],
+    angularVelocity: [poseB[POSE_F64.OMEGA_X], poseB[POSE_F64.OMEGA_Y], poseB[POSE_F64.OMEGA_Z]],
+    armed: Atomics.load(ctrl, CTRL_I32.ARMED) === 1,
+    crashed: Atomics.load(ctrl, CTRL_I32.CRASHED) === 1,
+  };
+  multiplayer.sendSnapshot(snapshot);
+}, 1_000 / 30);
 
 window.addEventListener('fpvsim:multiplayer-start', (event) => {
   const goAt = (event as CustomEvent<number>).detail;
@@ -1029,6 +1057,12 @@ function frame(now = performance.now()): void {
 
   renderer.setPoseNED(renderPos, renderQuat);
   renderer.setCameraDamage(poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS]);
+  const remoteAircraft = multiplayer.state.rules?.aircraft ?? 'justin-5';
+  for (const [id, buffer] of remotePilots) {
+    const pose = buffer.sample(multiplayer.serverTimeMs(), now);
+    if (pose) renderer.setRemotePilotPose(id, pose.position, pose.rotation, remoteAircraft, pose.stale);
+    else { remotePilots.delete(id); renderer.removeRemotePilot(id); }
+  }
   renderer.render();
 
   // HUD

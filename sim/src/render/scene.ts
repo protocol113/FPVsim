@@ -8,6 +8,7 @@
  * matrix round-trip below.)
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildCourseAssets, type CourseAssets } from '../map/assets';
 import { COURSE, type CourseItem } from '../map/course';
 import { tallGrassGlsl } from '../map/grass';
@@ -57,6 +58,7 @@ export class SimRenderer {
   private nearGrass: THREE.Mesh;
   private nearGrassCamera = { value: new THREE.Vector2() };
   private nearGrassAltitude = { value: 0 };
+  private remotePilots = new Map<string, THREE.Mesh>();
   // T: columns are the three.js images of the NED basis vectors
   private T = new THREE.Matrix4().set(0, 1, 0, 0, 0, 0, -1, 0, -1, 0, 0, 0, 0, 0, 0, 1);
   private Tinv = this.T.clone().transpose();
@@ -396,6 +398,66 @@ export class SimRenderer {
     this.nearGrass.visible = this.terrain.settings.profile === 'flat'
       && (this.terrain.settings.theme === 'grass' || this.terrain.settings.theme === 'dry-grass')
       && this.cameraPos.y - terrainHeight < 100;
+  }
+
+  /** Presentation-only remote aircraft. Never participates in local collision/physics. */
+  setRemotePilotPose(
+    id: string, pos: ArrayLike<number>, quat: ArrayLike<number>,
+    aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11', stale = false,
+  ): void {
+    let mesh = this.remotePilots.get(id);
+    if (!mesh) {
+      mesh = this.buildRemoteAircraft(id, aircraft);
+      this.remotePilots.set(id, mesh);
+      this.scene.add(mesh);
+    }
+    mesh.position.set(pos[1], -pos[2], -pos[0]);
+    const nedQuat = new THREE.Quaternion(quat[1], quat[2], quat[3], quat[0]);
+    const nedMatrix = new THREE.Matrix4().makeRotationFromQuaternion(nedQuat);
+    const threeMatrix = new THREE.Matrix4().multiplyMatrices(this.T, nedMatrix).multiply(this.Tinv);
+    mesh.quaternion.setFromRotationMatrix(threeMatrix);
+    const material = mesh.material as THREE.MeshBasicMaterial;
+    material.opacity = stale ? 0.35 : 0.9;
+  }
+
+  removeRemotePilot(id: string): void {
+    const mesh = this.remotePilots.get(id);
+    if (!mesh) return;
+    this.scene.remove(mesh);
+    mesh.geometry.dispose();
+    (mesh.material as THREE.Material).dispose();
+    this.remotePilots.delete(id);
+  }
+
+  private buildRemoteAircraft(
+    id: string, aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11',
+  ): THREE.Mesh {
+    const span = aircraft === 'aer-elite-11' ? 0.58 : aircraft === 'multigp-pro-7' ? 0.39 : 0.23;
+    const thickness = span * 0.055;
+    const geometries: THREE.BufferGeometry[] = [];
+    for (const yaw of [Math.PI / 4, -Math.PI / 4]) {
+      const arm = new THREE.BoxGeometry(span, thickness, thickness);
+      arm.rotateY(yaw);
+      geometries.push(arm);
+    }
+    geometries.push(new THREE.BoxGeometry(span * 0.24, thickness * 2.5, span * 0.32));
+    const motorRadius = span * 0.055;
+    const motorOffset = span * 0.355;
+    for (const x of [-motorOffset, motorOffset]) for (const z of [-motorOffset, motorOffset]) {
+      const motor = new THREE.CylinderGeometry(motorRadius, motorRadius, thickness * 1.7, 8);
+      motor.translate(x, 0, z);
+      geometries.push(motor);
+      const prop = new THREE.CylinderGeometry(span * 0.18, span * 0.18, thickness * 0.08, 16);
+      prop.translate(x, thickness, z);
+      geometries.push(prop);
+    }
+    const geometry = mergeGeometries(geometries, false)!;
+    for (const part of geometries) part.dispose();
+    let hash = 0;
+    for (const char of id) hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0;
+    const color = new THREE.Color().setHSL(((hash >>> 0) % 360) / 360, 0.82, 0.58);
+    const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: true });
+    return new THREE.Mesh(geometry, material);
   }
 
   render(): void {
