@@ -55,7 +55,10 @@ export class MultiplayerClient {
     this.send({ type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, roomCode, pilotName });
   }
 
-  setReady(ready: boolean): void { this.send({ type: 'ready', ready }); }
+  setReady(ready: boolean): void {
+    const configurationHash = this.state.rules?.configurationHash;
+    if (configurationHash) this.send({ type: 'ready', ready, configurationHash });
+  }
   setRules(rules: LobbyRules): void { this.send({ type: 'rules', rules }); }
   start(serverTimeMs = this.serverTimeMs() + 3_000): void { this.send({ type: 'start', serverTimeMs }); }
   sendSnapshot(snapshot: PilotSnapshot): void { this.send({ type: 'snapshot', snapshot }); }

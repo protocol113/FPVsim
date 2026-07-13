@@ -1,6 +1,7 @@
-export const MULTIPLAYER_PROTOCOL_VERSION = 1;
+export const MULTIPLAYER_PROTOCOL_VERSION = 2;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
+export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
 
 export type Vec3Tuple = readonly [number, number, number];
 export type QuatTuple = readonly [number, number, number, number];
@@ -8,11 +9,25 @@ export type QuatTuple = readonly [number, number, number, number];
 export interface LobbyRules {
   trackId: string;
   trackHash: string;
+  configurationHash: string;
+  /** Gzip/base64url TrackPackage. Guests validate before installing it. */
+  trackShare: string;
   raceMode: 'practice' | 'qualify' | 'time-trial' | 'race';
   laps: number;
+  gridSlots: number;
   aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11';
-  terrain: 'flat' | 'rolling' | 'alpine' | 'dunes';
-  damage: 'off' | 'forgiving' | 'realistic' | 'custom';
+  terrain: {
+    profile: 'flat' | 'rolling' | 'alpine' | 'dunes';
+    theme: 'grass' | 'dry-grass' | 'rock' | 'sand';
+    seed: number;
+    amplitudeScale: number;
+  };
+  damage: {
+    enabled: boolean;
+    thresholdScale: number;
+    severityScale: number;
+    opticalScale: number;
+  };
 }
 
 export interface PilotSnapshot {
@@ -38,7 +53,7 @@ export interface PilotStanding {
 export type ClientMessage =
   | { type: 'create'; version: number; pilotName: string; rules: LobbyRules }
   | { type: 'join'; version: number; roomCode: string; pilotName: string }
-  | { type: 'ready'; ready: boolean }
+  | { type: 'ready'; ready: boolean; configurationHash: string }
   | { type: 'rules'; rules: LobbyRules }
   | { type: 'snapshot'; snapshot: PilotSnapshot }
   | { type: 'standings'; standings: PilotStanding[] }
@@ -99,13 +114,26 @@ export function normalizeRoomCode(value: string): string {
 export function isLobbyRules(value: unknown): value is LobbyRules {
   const v = object(value);
   if (!v) return false;
+  const terrain = object(v.terrain);
+  const damage = object(v.damage);
   return text(v.trackId, 1, 64)
-    && text(v.trackHash, 1, 128)
+    && typeof v.trackHash === 'string' && /^[a-f0-9]{64}$/.test(v.trackHash)
+    && typeof v.configurationHash === 'string' && /^[a-f0-9]{64}$/.test(v.configurationHash)
+    && typeof v.trackShare === 'string' && v.trackShare.length >= 16 && v.trackShare.length <= 200_000
+    && /^[a-zA-Z0-9_-]+$/.test(v.trackShare)
     && ['practice', 'qualify', 'time-trial', 'race'].includes(String(v.raceMode))
     && integer(v.laps, 1, 99)
+    && integer(v.gridSlots, 1, MAX_ROOM_PILOTS)
     && ['justin-5', 'multigp-pro-7', 'aer-elite-11'].includes(String(v.aircraft))
-    && ['flat', 'rolling', 'alpine', 'dunes'].includes(String(v.terrain))
-    && ['off', 'forgiving', 'realistic', 'custom'].includes(String(v.damage));
+    && Boolean(terrain)
+    && ['flat', 'rolling', 'alpine', 'dunes'].includes(String(terrain!.profile))
+    && ['grass', 'dry-grass', 'rock', 'sand'].includes(String(terrain!.theme))
+    && integer(terrain!.seed, -0x80000000, 0x7fffffff)
+    && finite(terrain!.amplitudeScale, 0.25, 2)
+    && Boolean(damage) && typeof damage!.enabled === 'boolean'
+    && finite(damage!.thresholdScale, 1, 4)
+    && finite(damage!.severityScale, 0, 1)
+    && finite(damage!.opticalScale, 0, 1);
 }
 
 export function isPilotSnapshot(value: unknown): value is PilotSnapshot {
@@ -129,7 +157,7 @@ function isStanding(value: unknown): value is PilotStanding {
 }
 
 export function parseClientMessage(raw: string): ClientMessage | null {
-  if (raw.length > 16_384) return null;
+  if (raw.length > MAX_MULTIPLAYER_MESSAGE_BYTES) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { return null; }
   const v = object(parsed);
@@ -148,7 +176,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         ? { type: 'join', version: v.version, roomCode: code, pilotName: name }
         : null;
     }
-    case 'ready': return typeof v.ready === 'boolean' ? { type: 'ready', ready: v.ready } : null;
+    case 'ready': return typeof v.ready === 'boolean' && typeof v.configurationHash === 'string'
+      && /^[a-f0-9]{64}$/.test(v.configurationHash)
+      ? { type: 'ready', ready: v.ready, configurationHash: v.configurationHash } : null;
     case 'rules': return isLobbyRules(v.rules) ? { type: 'rules', rules: v.rules } : null;
     case 'snapshot': return isPilotSnapshot(v.snapshot) ? { type: 'snapshot', snapshot: v.snapshot } : null;
     case 'standings': return Array.isArray(v.standings) && v.standings.length <= MAX_ROOM_PILOTS

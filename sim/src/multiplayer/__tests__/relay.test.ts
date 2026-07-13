@@ -5,8 +5,10 @@ import { attachMultiplayerRelay, type MultiplayerRelay } from '../../../multipla
 import { MULTIPLAYER_PROTOCOL_VERSION, type LobbyRules, type ServerMessage } from '../protocol';
 
 const rules: LobbyRules = {
-  trackId: 'field', trackHash: 'hash', raceMode: 'race', laps: 3,
-  aircraft: 'justin-5', terrain: 'flat', damage: 'realistic',
+  trackId: 'field-track', trackHash: 'a'.repeat(64), configurationHash: 'b'.repeat(64), trackShare: 'abcdefghijklmnop', raceMode: 'race', laps: 3, gridSlots: 8,
+  aircraft: 'justin-5',
+  terrain: { profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1 },
+  damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
 };
 
 let server: Server | undefined;
@@ -60,7 +62,7 @@ describe('WebSocket multiplayer relay', () => {
 
     const readyForHost = nextMessage(host);
     const readyForGuest = nextMessage(guest);
-    guest.send(JSON.stringify({ type: 'ready', ready: true }));
+    guest.send(JSON.stringify({ type: 'ready', ready: true, configurationHash: rules.configurationHash }));
     expect(await readyForHost).toMatchObject({ type: 'roster', pilots: [{ ready: true }, { ready: true }] });
     expect(await readyForGuest).toMatchObject({ type: 'roster' });
   });

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import { encodeMessage, parseClientMessage, type ServerMessage } from './src/multiplayer/protocol';
+import { encodeMessage, MAX_MULTIPLAYER_MESSAGE_BYTES, parseClientMessage, type ServerMessage } from './src/multiplayer/protocol';
 import { MultiplayerRooms, type RoomDelivery } from './src/multiplayer/room';
 
 interface ClientRecord {
@@ -16,7 +16,7 @@ export interface MultiplayerRelay {
 }
 
 export function attachMultiplayerRelay(server: HttpServer, path = '/__multiplayer'): MultiplayerRelay {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 16_384 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MULTIPLAYER_MESSAGE_BYTES });
   const rooms = new MultiplayerRooms();
   const clients = new Map<string, ClientRecord>();
 

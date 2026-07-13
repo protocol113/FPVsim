@@ -82,6 +82,11 @@ Set `FPVSIM_MULTIPLAYER_PORT` to change its port. Flight control and physics
 remain local to each pilot; the relay carries validated lobby and pose state,
 so network jitter never enters Betaflight's 8 kHz loop.
 
+Creating a room packages the exact collider-complete track plus its race route,
+terrain seed/theme/relief, aircraft, damage policy, mode, laps, and starting
+grid. Joining pilots verify and install that package before Ready is enabled;
+roster order assigns a distinct grid slot to every admitted pilot.
+
 ## Tests
 
 ```sh

@@ -46,6 +46,10 @@ export class MultiplayerRooms {
       case 'join': return this.join(id, message.roomCode, message.pilotName);
       case 'leave': return this.leave(id);
       case 'ready': {
+        const room = this.rooms.get(member!.roomCode)!;
+        if (message.ready && message.configurationHash !== room.rules.configurationHash) {
+          return [this.error(id, 'CONFIG_MISMATCH', 'Install the current room setup before readying.')];
+        }
         member!.ready = message.ready;
         return [this.roster(member!.roomCode)];
       }
@@ -112,7 +116,9 @@ export class MultiplayerRooms {
     if (this.members.has(id)) return [this.error(id, 'ALREADY_IN_ROOM', 'Leave the current room first.')];
     const room = this.rooms.get(code);
     if (!room) return [this.error(id, 'ROOM_NOT_FOUND', 'That room no longer exists.')];
-    if (room.members.size >= MAX_ROOM_PILOTS) return [this.error(id, 'ROOM_FULL', 'That room is full.')];
+    if (room.members.size >= Math.min(MAX_ROOM_PILOTS, room.rules.gridSlots)) {
+      return [this.error(id, 'ROOM_FULL', 'Every starting-grid slot in that room is occupied.')];
+    }
     const member = this.addMember(room, id, name, false);
     return [
       { recipients: [id], message: this.welcome(room, member) },

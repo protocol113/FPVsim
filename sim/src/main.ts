@@ -10,7 +10,9 @@ import { SimRenderer, defaultRenderSettings } from './render/scene';
 import { LENS_PROFILES, type LensProfileId } from './render/lensProfiles';
 import { TrackEditor } from './map/editor';
 import { COURSE, cloneCourse, type CourseItem } from './map/course';
-import type { AuthoredRace } from './map/track-package';
+import {
+  createTrackPackage, inferRaceCheckpointIds, type AuthoredRace, type TrackPackage,
+} from './map/track-package';
 import {
   loadRaceResults, personalBests, RaceScorer, storeRaceResult, type RaceMode, type RaceResult,
 } from './race/results';
@@ -31,6 +33,9 @@ import { defaultMultiplayerUrl, MultiplayerClient } from './multiplayer/client';
 import { RemotePilotBuffer } from './multiplayer/interpolation';
 import type { LobbyRules, PilotSnapshot } from './multiplayer/protocol';
 import { HostRaceAuthority } from './multiplayer/authority';
+import {
+  decodeLobbyTrack, encodeLobbyTrack, hashLobbyConfiguration, verifyLobbyConfiguration,
+} from './multiplayer/configuration';
 import { definitionFromAuthoredRace, deriveRaceDefinition } from './race/tracker';
 
 function fatal(message: string): never {
@@ -86,6 +91,14 @@ const rateScale = (name: string): number => (name.endsWith('_expo') ? 1 : 10);
 const AIRCRAFT_KEY = 'fpvsim-aircraft-v1';
 const savedAircraft = localStorage.getItem(AIRCRAFT_KEY);
 let activeAircraftId: AircraftProfileId = isAircraftProfileId(savedAircraft) ? savedAircraft : 'justin-5';
+let confirmedAircraftId: AircraftProfileId | null = null;
+
+function requestAircraftProfile(id: AircraftProfileId, applyFc: boolean): void {
+  activeAircraftId = id;
+  localStorage.setItem(AIRCRAFT_KEY, id);
+  input.forceDisarmUntilSwitchOff();
+  setTimeout(() => worker.postMessage({ type: 'aircraft-profile', id, applyFc }), 100);
+}
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 function toast(text: string, ms = 2600): void {
@@ -168,7 +181,10 @@ const trackEditor = new TrackEditor((course, name, race, trackId) => {
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   toast(`track applied: ${name} · ${course.length} objects`);
 });
-trackToggle.addEventListener('click', () => trackEditor.open());
+trackToggle.addEventListener('click', () => {
+  if (multiplayer.state.status === 'lobby') { toast('leave the multiplayer room before editing the track'); return; }
+  trackEditor.open();
+});
 
 let raceTimingEnabled = false;
 let raceAvailable = false;
@@ -187,6 +203,7 @@ let currentRaceTrackId = 'default-course-v1';
 let currentRaceTrackName = 'Default GP';
 let raceScorer: RaceScorer | null = null;
 let racePersonalBestLapUs = 0;
+let raceGridSlot = 0;
 
 const formatRaceTime = (us: number): string => {
   const totalMs = Math.max(0, Math.round(us / 1_000));
@@ -214,18 +231,120 @@ let multiplayerSequence = 0;
 const remotePilots = new Map<string, RemotePilotBuffer>();
 let hostRaceAuthority: HostRaceAuthority | null = null;
 let lastStandingsSentMs = 0;
+let appliedLobbyConfigurationHash = '';
+let syncingLobbyConfigurationHash = '';
+let aircraftArmReadyAtMs = 0;
 
-function lobbyRules(): LobbyRules {
-  const preset = damagePresetFor(damagePolicy);
-  return {
-    trackId: currentRaceTrackId,
-    trackHash: currentRaceTrackId,
-    raceMode: raceMode === 'qualifying' ? 'qualify' : raceMode,
-    laps: Math.max(1, raceLaps || 3),
-    aircraft: activeAircraftId,
-    terrain: terrainSettings.profile,
-    damage: preset,
+function lobbyConfigurationReady(): boolean {
+  const rules = multiplayer.state.rules;
+  return Boolean(rules) && (multiplayer.state.host || (appliedLobbyConfigurationHash === rules!.configurationHash
+    && confirmedAircraftId === rules!.aircraft
+    && performance.now() >= aircraftArmReadyAtMs
+    && JSON.stringify(terrainSettings) === JSON.stringify(rules!.terrain)
+    && JSON.stringify(damagePolicy) === JSON.stringify(rules!.damage)));
+}
+
+function refreshLobbyReadyControl(): void {
+  if (multiplayer.state.status !== 'lobby') return;
+  const compatible = lobbyConfigurationReady();
+  multiReady.disabled = multiplayer.state.host || !compatible;
+  if (!multiplayer.state.host && !compatible) {
+    multiReady.textContent = 'Applying room setup…';
+  } else if (!multiplayer.state.host) {
+    multiReady.textContent = localReady ? 'Not ready' : 'Ready';
+    if (!localReady) multiError.textContent = 'Setup verified. Ready when you are.';
+  }
+}
+
+function setLobbyConfigurationLocked(locked: boolean): void {
+  trackToggle.disabled = locked;
+  if (!raceTimingEnabled) raceModeSelect.disabled = locked;
+  for (const id of [
+    'p-aircraft', 'p-damage-preset', 'p-damage-threshold', 'p-damage-severity', 'p-damage-optical',
+    'p-terrain-profile', 'p-terrain-theme', 'p-terrain-amplitude', 'p-terrain-seed',
+  ]) {
+    const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    if (control) control.disabled = locked;
+  }
+}
+
+async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
+  if (multiplayer.state.host) { appliedLobbyConfigurationHash = rules.configurationHash; return; }
+  if (appliedLobbyConfigurationHash === rules.configurationHash
+    || syncingLobbyConfigurationHash === rules.configurationHash) return;
+  syncingLobbyConfigurationHash = rules.configurationHash;
+  multiError.textContent = 'Validating and applying the host track…';
+  try {
+    await verifyLobbyConfiguration(rules);
+    const track = await decodeLobbyTrack(rules);
+    currentCourse = cloneCourse(track.course);
+    currentAuthoredRace = track.race
+      ? { ...track.race, checkpointIds: [...track.race.checkpointIds], startGrid: { ...track.race.startGrid } }
+      : null;
+    currentRaceTrackId = track.id;
+    currentRaceTrackName = track.name;
+    renderer.setCourse(currentCourse);
+    worker.postMessage({
+      type: 'course-update', course: currentCourse, name: track.name, race: currentAuthoredRace, trackId: track.id,
+    });
+    applyTerrainSettings(rules.terrain);
+    applyDamagePolicy(rules.damage);
+    raceMode = rules.raceMode === 'qualify' ? 'qualifying' : rules.raceMode;
+    raceModeSelect.value = raceMode;
+    raceLaps = rules.laps;
+    if (activeAircraftId !== rules.aircraft || confirmedAircraftId !== rules.aircraft) {
+      requestAircraftProfile(rules.aircraft, true);
+      const select = document.getElementById('p-aircraft') as HTMLSelectElement | null;
+      if (select) select.value = rules.aircraft;
+    }
+    appliedLobbyConfigurationHash = rules.configurationHash;
+    localReady = false;
+    multiplayer.setReady(false);
+    Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
+    multiError.textContent = confirmedAircraftId === rules.aircraft
+      ? 'Room setup applied.' : 'Track applied; Betaflight is switching aircraft settings…';
+  } catch (error) {
+    multiError.textContent = error instanceof Error ? error.message : 'Could not apply the host setup.';
+    appliedLobbyConfigurationHash = '';
+  } finally {
+    syncingLobbyConfigurationHash = '';
+    refreshLobbyReadyControl();
+  }
+}
+
+async function lobbyRules(): Promise<LobbyRules> {
+  const timestamp = new Date().toISOString();
+  const previous: TrackPackage = {
+    format: 'fpvsim-track', version: 2, id: currentRaceTrackId, name: currentRaceTrackName,
+    createdAt: timestamp, updatedAt: timestamp, course: cloneCourse(currentCourse), race: currentAuthoredRace,
   };
+  let track = createTrackPackage(currentRaceTrackName, currentCourse, previous, currentAuthoredRace);
+  const inferredIds = currentAuthoredRace ? [] : inferRaceCheckpointIds(track.course);
+  if (!currentAuthoredRace && inferredIds.length < 2) {
+    throw new Error('This track needs a start arch and at least one ordered gate.');
+  }
+  const laps = Math.max(1, raceLaps || currentAuthoredRace?.laps || 3);
+  const raceForLobby: AuthoredRace = currentAuthoredRace
+    ? { ...currentAuthoredRace, laps, checkpointIds: [...currentAuthoredRace.checkpointIds], startGrid: { ...currentAuthoredRace.startGrid } }
+    : { laps, checkpointIds: inferredIds, startGrid: { slots: 12, spacingM: 1.5, setbackM: 4 } };
+  track = createTrackPackage(currentRaceTrackName, track.course, track, raceForLobby);
+  currentCourse = cloneCourse(track.course);
+  currentAuthoredRace = raceForLobby;
+  worker.postMessage({
+    type: 'course-update', course: currentCourse, name: track.name, race: raceForLobby, trackId: track.id,
+  });
+  const trackFields = await encodeLobbyTrack(track);
+  const raceModeRule: LobbyRules['raceMode'] = raceMode === 'qualifying' ? 'qualify' : raceMode;
+  const fields: Omit<LobbyRules, 'configurationHash'> = {
+    ...trackFields,
+    raceMode: raceModeRule,
+    laps,
+    gridSlots: Math.min(12, raceForLobby.startGrid.slots),
+    aircraft: activeAircraftId,
+    terrain: { ...terrainSettings },
+    damage: { ...damagePolicy },
+  };
+  return { ...fields, configurationHash: await hashLobbyConfiguration(fields) };
 }
 
 function pilotName(): string {
@@ -245,13 +364,20 @@ multiplayerEl.addEventListener('click', (event) => { if (event.target === multip
 
 document.getElementById('multi-create')!.addEventListener('click', () => {
   if (!pilotName()) { multiError.textContent = 'Enter a pilot name first.'; return; }
-  void multiplayer.create(pilotName(), lobbyRules()).catch(() => undefined);
+  multiError.textContent = 'Packaging track…';
+  void lobbyRules().then((rules) => multiplayer.create(pilotName(), rules)).catch((error) => {
+    multiError.textContent = error instanceof Error ? error.message : 'Could not create room.';
+  });
 });
 document.getElementById('multi-join')!.addEventListener('click', () => {
   if (!pilotName()) { multiError.textContent = 'Enter a pilot name first.'; return; }
   void multiplayer.join(multiCode.value, pilotName()).catch(() => undefined);
 });
-multiReady.addEventListener('click', () => { localReady = !localReady; multiplayer.setReady(localReady); });
+multiReady.addEventListener('click', () => {
+  if (!lobbyConfigurationReady()) { multiError.textContent = 'Wait for the room setup to finish applying.'; return; }
+  localReady = !localReady;
+  multiplayer.setReady(localReady);
+});
 multiStart.addEventListener('click', () => multiplayer.start());
 document.getElementById('multi-leave')!.addEventListener('click', () => { multiplayer.leave(); localReady = false; });
 document.getElementById('multi-copy')!.addEventListener('click', () => {
@@ -262,13 +388,14 @@ document.getElementById('multi-copy')!.addEventListener('click', () => {
 
 multiplayer.onState((state) => {
   const inRoom = state.status === 'lobby';
+  setLobbyConfigurationLocked(inRoom);
   multiEntry.style.display = inRoom ? 'none' : 'block';
   multiRoom.style.display = inRoom ? 'block' : 'none';
   multiError.textContent = state.error;
   multiToggle.textContent = inRoom ? `ROOM ${state.roomCode}` : 'MULTI';
   if (!inRoom || !state.rules) return;
   multiRoomCode.textContent = state.roomCode;
-  multiRule.textContent = `${state.rules.raceMode.toUpperCase()} · ${state.rules.laps} laps · ${state.rules.aircraft} · ${state.rules.terrain} · ${state.rules.damage} damage · ${state.roundTripMs.toFixed(0)} ms`;
+  multiRule.textContent = `${state.rules.raceMode.toUpperCase()} · ${state.rules.laps} laps · ${state.rules.aircraft} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.roundTripMs.toFixed(0)} ms`;
   multiRoster.replaceChildren(...state.pilots.map((pilot) => {
     const row = document.createElement('li');
     const label = document.createElement('span');
@@ -286,13 +413,15 @@ multiplayer.onState((state) => {
   }));
   localReady = state.pilots.find((pilot) => pilot.id === state.pilotId)?.ready ?? false;
   multiReady.textContent = localReady ? 'Not ready' : 'Ready';
-  multiReady.disabled = state.host;
+  multiReady.disabled = state.host || !lobbyConfigurationReady();
   multiStart.style.display = state.host ? 'block' : 'none';
   multiStart.disabled = state.pilots.some((pilot) => !pilot.ready);
   const present = new Set(state.pilots.map((pilot) => pilot.id));
   for (const id of remotePilots.keys()) {
     if (!present.has(id)) { remotePilots.delete(id); renderer.removeRemotePilot(id); }
   }
+  void installLobbyConfiguration(state.rules);
+  refreshLobbyReadyControl();
 });
 
 multiplayer.onSnapshot((pilotId, snapshot) => {
@@ -336,8 +465,10 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
     hostRaceAuthority?.begin(multiplayer.state.pilots.map((pilot) => pilot.id), goAt);
   }
   closeMultiplayer();
+  raceGridSlot = Math.max(0, multiplayer.state.pilots.findIndex((pilot) => pilot.id === multiplayer.state.pilotId));
   raceModeSelect.value = 'race';
   if (!raceTimingEnabled) raceToggle.click();
+  else worker.postMessage({ type: 'race-enabled', enabled: true, mode: 'race', gridSlot: raceGridSlot });
   const countdownAt = goAt - 3_000;
   setTimeout(() => worker.postMessage({ type: 'race-countdown-start' }), Math.max(0, countdownAt - multiplayer.serverTimeMs()));
   toast('multiplayer start locked · 3… 2… 1…', 3500);
@@ -364,13 +495,13 @@ raceToggle.addEventListener('click', () => {
   raceToggle.textContent = raceTimingEnabled ? 'RACE ON' : 'RACE';
   raceToggle.setAttribute('aria-pressed', String(raceTimingEnabled));
   raceHud.style.display = raceTimingEnabled ? 'block' : 'none';
-  raceModeSelect.disabled = raceTimingEnabled;
+  raceModeSelect.disabled = raceTimingEnabled || multiplayer.state.status === 'lobby';
   const standing = raceMode === 'time-trial' || raceMode === 'race';
   raceStart.style.display = raceTimingEnabled && standing ? 'block' : 'none';
   raceHud.textContent = !raceTimingEnabled ? '' : standing
     ? 'GRID READY\narm, then press START'
     : `${raceMode === 'qualifying' ? 'QUALIFY' : 'PRACTICE'} READY\narm and cross start / finish`;
-  worker.postMessage({ type: 'race-enabled', enabled: raceTimingEnabled, mode: raceMode });
+  worker.postMessage({ type: 'race-enabled', enabled: raceTimingEnabled, mode: raceMode, gridSlot: raceGridSlot });
 });
 raceStart.addEventListener('click', () => worker.postMessage({ type: 'race-countdown-start' }));
 
@@ -571,15 +702,9 @@ function buildPanel(): void {
   showAircraftDescription();
   aircraftSelect.addEventListener('change', () => {
     if (!isAircraftProfileId(aircraftSelect.value)) return;
-    activeAircraftId = aircraftSelect.value;
-    const requestedAircraftId = activeAircraftId;
-    localStorage.setItem(AIRCRAFT_KEY, activeAircraftId);
-    input.forceDisarmUntilSwitchOff();
+    const requestedAircraftId = aircraftSelect.value;
+    requestAircraftProfile(requestedAircraftId, true);
     showAircraftDescription();
-    // Give the 500 Hz RC path time to deliver AUX1 low before entering CLI.
-    setTimeout(() => {
-      worker.postMessage({ type: 'aircraft-profile', id: requestedAircraftId, applyFc: true });
-    }, 100);
   });
 
   // gamepad device selection + calibration
@@ -888,7 +1013,12 @@ worker.onmessage = (e) => {
   } else if (msg?.type === 'terrain-applied') {
     toast(`${msg.settings.profile} terrain · ${msg.settings.theme} surface`);
   } else if (msg?.type === 'aircraft-profile-applied') {
-    renderer.setCameraOffsetBody(AIRCRAFT_PROFILES[msg.id as AircraftProfileId].params.cameraOffsetBody);
+    const appliedId = String(msg.id);
+    if (!isAircraftProfileId(appliedId)) return;
+    confirmedAircraftId = appliedId;
+    aircraftArmReadyAtMs = msg.rebooting ? performance.now() + 6_500 : performance.now();
+    activeAircraftId = appliedId;
+    renderer.setCameraOffsetBody(AIRCRAFT_PROFILES[appliedId].params.cameraOffsetBody);
     const active = document.getElementById('p-aircraft-active');
     if (active) active.textContent = `active physics: ${msg.label} · ${Number(msg.mass).toFixed(2)} kg`;
     toast(
@@ -897,9 +1027,16 @@ worker.onmessage = (e) => {
         : `${msg.label} loaded`,
       5000,
     );
+    if (multiplayer.state.rules?.aircraft === confirmedAircraftId
+      && appliedLobbyConfigurationHash === multiplayer.state.rules.configurationHash) {
+      multiError.textContent = 'Room setup applied. Ready when you are.';
+    }
+    refreshLobbyReadyControl();
+    if (msg.rebooting) setTimeout(refreshLobbyReadyControl, 6_600);
   } else if (msg?.type === 'aircraft-profile-error') {
     if (isAircraftProfileId(msg.activeId)) {
       activeAircraftId = msg.activeId;
+      confirmedAircraftId = msg.activeId;
       localStorage.setItem(AIRCRAFT_KEY, activeAircraftId);
       const select = document.getElementById('p-aircraft') as HTMLSelectElement | null;
       if (select) select.value = activeAircraftId;
@@ -911,6 +1048,7 @@ worker.onmessage = (e) => {
       const active = document.getElementById('p-aircraft-active');
       if (active) active.textContent = `active physics: ${msg.activeLabel} · ${Number(msg.mass).toFixed(2)} kg`;
     }
+    refreshLobbyReadyControl();
     toast(`aircraft tune failed: ${msg.error}`, 7000);
   } else if (msg?.type === 'cli-output') {
     const out = document.getElementById('cli-out');

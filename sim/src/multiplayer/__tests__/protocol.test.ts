@@ -10,8 +10,10 @@ import {
 } from '../protocol';
 
 const rules: LobbyRules = {
-  trackId: 'multigp-field', trackHash: 'sha256-test', raceMode: 'race', laps: 3,
-  aircraft: 'aer-elite-11', terrain: 'flat', damage: 'realistic',
+  trackId: 'multigp-field', trackHash: 'a'.repeat(64), configurationHash: 'b'.repeat(64), trackShare: 'abcdefghijklmnop', raceMode: 'race', laps: 3, gridSlots: 8,
+  aircraft: 'aer-elite-11',
+  terrain: { profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1 },
+  damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
 };
 
 const snapshot: PilotSnapshot = {
@@ -49,14 +51,14 @@ describe('multiplayer protocol boundary', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'create', version: 99, pilotName: 'J', rules }))).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'join', version: 1, roomCode: 'ABC', pilotName: 'J' }))).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'snapshot', snapshot: { ...snapshot, sequence: -1 } }))).toBeNull();
-    expect(parseClientMessage(' '.repeat(16_385))).toBeNull();
+    expect(parseClientMessage(' '.repeat(262_145))).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'admin' }))).toBeNull();
   });
 
   it('bounds lobby rules used by the authoritative host', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules }))).not.toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, laps: 100 } }))).toBeNull();
-    expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, terrain: 'lava' } }))).toBeNull();
+    expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, terrain: { ...rules.terrain, profile: 'lava' } } }))).toBeNull();
   });
 
   it('bounds host-published standings', () => {

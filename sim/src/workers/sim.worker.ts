@@ -57,6 +57,7 @@ let worldGeneration = 0;
 let raceEnabled = false;
 let raceDefinition: RaceDefinition | null = deriveRaceDefinition(COURSE, 'Default GP');
 let raceStartGrid: RaceStartGrid = { slots: 1, spacingM: 1.5, setbackM: 4 };
+let raceGridSlot = 0;
 let raceTrackId = 'default-course-v1';
 let raceMode: RaceMode = 'practice';
 let raceSessionRunning = false;
@@ -361,7 +362,7 @@ function cancelStandingStart(text: string, falseStart = false): void {
   countdown = null;
   raceSessionRunning = false;
   raceTracker.reset();
-  placeOnRaceGrid(0);
+  placeOnRaceGrid(raceGridSlot);
   post({ type: falseStart ? 'race-false-start' : 'race-countdown-cancelled', text });
 }
 
@@ -724,15 +725,16 @@ self.onmessage = async (e: MessageEvent) => {
     }
   } else if (msg?.type === 'race-enabled' && typeof msg.enabled === 'boolean') {
     if (['practice', 'qualifying', 'time-trial', 'race'].includes(msg.mode)) raceMode = msg.mode as RaceMode;
+    raceGridSlot = Number.isInteger(msg.gridSlot) ? Math.max(0, Math.min(15, msg.gridSlot)) : 0;
     if (!msg.enabled && raceSessionRunning) {
       post({ type: 'race-session-ended', mode: raceMode, status: raceMode === 'practice' ? 'timed' : 'dnf', atUs: loop?.virtualUs ?? 0 });
     }
     raceEnabled = msg.enabled && Boolean(raceDefinition);
     countdown = null; qualifyingEndUs = 0; raceSessionRunning = false;
     raceTracker.setDefinition(activeDefinitionForMode());
-    if (raceEnabled) placeOnRaceGrid(0);
+    if (raceEnabled) placeOnRaceGrid(raceGridSlot);
     post({
-      type: 'race-status', enabled: raceEnabled, mode: raceMode,
+      type: 'race-status', enabled: raceEnabled, mode: raceMode, gridSlot: raceGridSlot,
       text: !raceEnabled ? 'race timing off'
         : raceMode === 'practice' || raceMode === 'qualifying'
           ? `${raceMode} ready — arm and cross start / finish`

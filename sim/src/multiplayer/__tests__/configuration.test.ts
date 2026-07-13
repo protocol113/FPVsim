@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { COURSE } from '../../map/course';
+import { createTrackPackage } from '../../map/track-package';
+import {
+  decodeLobbyTrack, encodeLobbyTrack, hashLobbyConfiguration, verifyLobbyConfiguration,
+} from '../configuration';
+import type { LobbyRules } from '../protocol';
+
+describe('multiplayer track transfer', () => {
+  it('round-trips collider-complete track and race data', async () => {
+    const track = createTrackPackage('Room course', COURSE);
+    const transfer = await encodeLobbyTrack(track);
+    expect(transfer.trackHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(await decodeLobbyTrack(transfer)).toEqual(track);
+  });
+
+  it('binds terrain, damage, aircraft, mode, laps, and track into one readiness hash', async () => {
+    const track = createTrackPackage('Room course', COURSE);
+    const transfer = await encodeLobbyTrack(track);
+    const fields = {
+      ...transfer, raceMode: 'race' as const, laps: 3, gridSlots: 8, aircraft: 'justin-5' as const,
+      terrain: { profile: 'rolling' as const, theme: 'grass' as const, seed: 9, amplitudeScale: 1 },
+      damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
+    };
+    const rules: LobbyRules = { ...fields, configurationHash: await hashLobbyConfiguration(fields) };
+    await expect(verifyLobbyConfiguration(rules)).resolves.toBeUndefined();
+    await expect(verifyLobbyConfiguration({ ...rules, laps: 4 })).rejects.toThrow('configuration');
+  });
+
+  it('rejects content tampering and identity substitution', async () => {
+    const track = createTrackPackage('Room course', COURSE);
+    const transfer = await encodeLobbyTrack(track);
+    const index = Math.floor(transfer.trackShare.length / 2);
+    const replacement = transfer.trackShare[index] === 'A' ? 'B' : 'A';
+    const tampered = transfer.trackShare.slice(0, index) + replacement + transfer.trackShare.slice(index + 1);
+    await expect(decodeLobbyTrack({ ...transfer, trackShare: tampered }))
+      .rejects.toThrow('integrity');
+    await expect(decodeLobbyTrack({ ...transfer, trackId: 'different-track' }))
+      .rejects.toThrow('identity');
+  });
+});
