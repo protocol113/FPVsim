@@ -12,7 +12,9 @@ import {
   type VideoLinkSettings, type VideoLinkState,
 } from './render/video-link';
 import { LENS_PROFILES, type LensProfileId } from './render/lensProfiles';
-import { DEFAULT_RESOLUTION_SCALE, sanitizeResolutionScale } from './render/render-quality';
+import {
+  AdaptiveResolutionController, DEFAULT_RESOLUTION_SCALE, sanitizeResolutionScale,
+} from './render/render-quality';
 import { TrackEditor } from './map/editor';
 import { COURSE, cloneCourse, type CourseItem } from './map/course';
 import {
@@ -173,8 +175,8 @@ window.addEventListener('keydown', (event) => {
 
 // ---------------- renderer ----------------
 
-const SETTINGS_KEY = 'fpvsim-render-settings-v3';
-const LEGACY_SETTINGS_KEYS = ['fpvsim-render-settings-v2', 'fpvsim-render-settings-v1'];
+const SETTINGS_KEY = 'fpvsim-render-settings-v4';
+const LEGACY_SETTINGS_KEYS = ['fpvsim-render-settings-v3', 'fpvsim-render-settings-v2', 'fpvsim-render-settings-v1'];
 function loadRenderSettings(): Partial<typeof defaultRenderSettings> {
   try {
     const current = localStorage.getItem(SETTINGS_KEY);
@@ -196,6 +198,7 @@ function loadRenderSettings(): Partial<typeof defaultRenderSettings> {
 // owner default: 55° camera tilt (racer); saved values win
 const settings = { ...defaultRenderSettings, cameraTiltDeg: 55, ...loadRenderSettings() };
 settings.resolutionScale = sanitizeResolutionScale(settings.resolutionScale);
+settings.autoQuality = settings.autoQuality !== false;
 function saveRenderSettings(): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
@@ -244,6 +247,7 @@ function applyWindSettings(next: WindSettings): void {
   worker.postMessage({ type: 'wind-settings', settings: windSettings });
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
+const adaptiveResolution = new AdaptiveResolutionController(settings.resolutionScale);
 renderer.setTerrain(terrainSettings);
 renderer.setWind(windSettings);
 let currentCourse: CourseItem[] = cloneCourse(COURSE);
@@ -1043,6 +1047,7 @@ function buildPanel(): void {
     <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
     <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
     <label>render sharpness <input id="p-res" type="range" min="50" max="200" step="5" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${renderer.resolutionDescription()}</span></label>
+    <label>automatic quality <input id="p-auto-quality" type="checkbox" ${settings.autoQuality ? 'checked' : ''}><span>protect 60 fps</span></label>
     <label>lens <select id="p-lens">${Object.values(LENS_PROFILES).map(
       (p) => `<option value="${p.id}" ${p.id === settings.lensProfile ? 'selected' : ''}>${p.label}</option>`,
     ).join('')}</select></label>
@@ -1143,12 +1148,23 @@ function buildPanel(): void {
   };
   bind('p-fov', (v) => (settings.fovDeg = v), 'fov', (v) => `${v}`);
   bind('p-tilt', (v) => (settings.cameraTiltDeg = v), 'tilt', (v) => `${v}°`);
-  bind('p-res', (v) => (settings.resolutionScale = v / 100), 'res', () => renderer.resolutionDescription());
+  bind('p-res', (v) => {
+    settings.resolutionScale = v / 100;
+    renderer.setAdaptiveResolutionScale(settings.autoQuality
+      ? adaptiveResolution.setRequested(settings.resolutionScale)
+      : adaptiveResolution.reset(settings.resolutionScale));
+  }, 'res', () => renderer.resolutionDescription());
   bind('p-fisheye', (v) => (settings.fisheyeStrength = v / 100), 'fisheye', (v) => `${v}%`);
   (document.getElementById('p-lens') as HTMLSelectElement).addEventListener('change', (e) => {
     settings.lensProfile = (e.currentTarget as HTMLSelectElement).value as LensProfileId;
     renderer.applySettings();
     saveRenderSettings();
+  });
+  (document.getElementById('p-auto-quality') as HTMLInputElement).addEventListener('change', (event) => {
+    settings.autoQuality = (event.currentTarget as HTMLInputElement).checked;
+    renderer.setAdaptiveResolutionScale(adaptiveResolution.reset(settings.resolutionScale));
+    renderer.applySettings(); saveRenderSettings();
+    document.getElementById('p-res-v')!.textContent = renderer.resolutionDescription();
   });
   document.getElementById('p-ghost-toggle')!.addEventListener('click', () => {
     ghostEnabled = !ghostEnabled;
@@ -1944,9 +1960,16 @@ function frame(now = performance.now()): void {
   });
   fpsFrames++;
   if (now - fpsT > 500) {
-    fps = (fpsFrames * 1000) / (now - fpsT);
+    const fpsIntervalMs = now - fpsT;
+    fps = (fpsFrames * 1000) / fpsIntervalMs;
     fpsFrames = 0;
     fpsT = now;
+    const adaptiveScale = adaptiveResolution.update(
+      fps, fpsIntervalMs, settings.resolutionScale, settings.autoQuality, document.visibilityState === 'visible',
+    );
+    renderer.setAdaptiveResolutionScale(adaptiveScale);
+    const resolutionStatus = document.getElementById('p-res-v');
+    if (resolutionStatus) resolutionStatus.textContent = renderer.resolutionDescription();
   }
 
   const armed = Atomics.load(ctrl, CTRL_I32.ARMED) === 1;

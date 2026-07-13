@@ -25,6 +25,7 @@ export interface RenderSettings {
   resolutionScale: number;
   fisheyeStrength: number;
   lensProfile: LensProfileId;
+  autoQuality: boolean;
 }
 
 export const defaultRenderSettings: RenderSettings = {
@@ -33,6 +34,7 @@ export const defaultRenderSettings: RenderSettings = {
   resolutionScale: DEFAULT_RESOLUTION_SCALE,
   fisheyeStrength: 1,
   lensProfile: 'foxeer-cl1213-8mp',
+  autoQuality: true,
 };
 
 export class SimRenderer {
@@ -62,12 +64,14 @@ export class SimRenderer {
   private nearGrassCamera = { value: new THREE.Vector2() };
   private nearGrassAltitude = { value: 0 };
   private remotePilots = new Map<string, THREE.Mesh>();
+  private effectiveResolutionScale: number;
   // T: columns are the three.js images of the NED basis vectors
   private T = new THREE.Matrix4().set(0, 1, 0, 0, 0, 0, -1, 0, -1, 0, 0, 0, 0, 0, 0, 1);
   private Tinv = this.T.clone().transpose();
 
   constructor(container: HTMLElement, settings: RenderSettings) {
     this.settings = settings;
+    this.effectiveResolutionScale = settings.resolutionScale;
     // desynchronized: Chrome's low-latency canvas path — skips 1-2 frames of
     // compositor queueing. Ignored where unsupported.
     this.renderer = new THREE.WebGLRenderer({
@@ -120,17 +124,27 @@ export class SimRenderer {
     // Supersample smaller/standard-DPI displays, but never let a large Retina
     // viewport exceed the 4K pixel budget used by the lens and MSAA passes.
     this.renderer.setPixelRatio(effectivePixelRatio(
-      innerWidth, innerHeight, devicePixelRatio, this.settings.resolutionScale,
+      innerWidth, innerHeight, devicePixelRatio, this.effectiveResolutionScale,
     ));
     if (this.postTarget) this.resizePostTarget();
   }
 
   resolutionDescription(): string {
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    return `${Math.round(this.settings.resolutionScale * 100)}% · ${size.x}×${size.y}`;
+    const effective = Math.round(this.effectiveResolutionScale * 100);
+    const requested = Math.round(this.settings.resolutionScale * 100);
+    return `${this.settings.autoQuality ? `AUTO ${effective}/${requested}%` : `${requested}%`} · ${size.x}×${size.y}`;
+  }
+
+  setAdaptiveResolutionScale(scale: number): void {
+    const next = Math.max(0.5, Math.min(this.settings.resolutionScale, scale));
+    if (Math.abs(next - this.effectiveResolutionScale) < 0.001) return;
+    this.effectiveResolutionScale = next;
+    this.applyResolutionScale();
   }
 
   applySettings(): void {
+    this.effectiveResolutionScale = Math.min(this.effectiveResolutionScale, this.settings.resolutionScale);
     this.camera.fov = this.settings.fovDeg;
     this.camera.updateProjectionMatrix();
     this.applyResolutionScale();

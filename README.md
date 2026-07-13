@@ -31,6 +31,11 @@ migrate once to that sharper baseline. **Render sharpness** ranges from 50–200
 and shows the actual internal pixel dimensions. Device pixel ratio is bounded
 at 2.5× and the full lens/MSAA pipeline at 8.3 megapixels, so high-DPI or 4K
 displays cannot accidentally request an unbounded render target.
+**Automatic quality** is enabled by default and treats that sharpness value as
+the maximum: after a sustained drop below 55 fps it reduces internal scale in
+10-point steps, then recovers in slower 5-point steps after ten healthy
+seconds. It ignores hidden-tab throttling and can be disabled for a fixed
+resolution; physics and Betaflight rates never change with graphics quality.
 
 For repeated freestyle or obstacle practice, disarm at a location and press
 **L** (or CONFIG → Set here). Subsequent **R** resets return there level,
