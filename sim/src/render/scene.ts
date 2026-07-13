@@ -24,7 +24,7 @@ export interface RenderSettings {
 export const defaultRenderSettings: RenderSettings = {
   fovDeg: 100,
   cameraTiltDeg: 25,
-  resolutionScale: 0.8,
+  resolutionScale: 1,
   fisheyeStrength: 1,
   lensProfile: 'foxeer-cl1213-8mp',
 };
@@ -107,7 +107,9 @@ export class SimRenderer {
   }
 
   applyResolutionScale(): void {
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * this.settings.resolutionScale);
+    // Native device resolution is the default. User supersampling remains
+    // bounded so a 2× Retina panel at 150% cannot accidentally request 3×.
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio * this.settings.resolutionScale, 2.5));
     if (this.postTarget) this.resizePostTarget();
   }
 

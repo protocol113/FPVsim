@@ -25,6 +25,16 @@ npm run dev          # http://localhost:5173  (Chrome recommended)
   **Betaflight CLI paste box** (paste your own diff, `save` persists),
   blackbox `.BFL` download
 
+Rendering defaults to native device sharpness (the former 80% default migrates
+to 100%). **Render sharpness** ranges from 50–150%, with device pixel ratio
+bounded at 2.5× to prevent accidental GPU overload.
+
+Damage is independently configurable from bounce/crash behavior. Choose **Off**
+(immediately repairs and prevents prop, arm, and optical failures), **Forgiving**
+(75% harder onset and 45% lower physical severity), **Realistic**, or use the
+threshold/severity/camera sliders for a custom policy. It persists and uses the
+same validated policy message that multiplayer lobbies can later lock.
+
 Your FC config persists in the browser (IndexedDB). First boot applies a sane
 default: ARM on AUX1, ACTUAL rates 20/54/67, `dshot_bidir = ON`,
 `blackbox_device = VIRTUAL`.

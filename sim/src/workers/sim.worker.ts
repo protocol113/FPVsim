@@ -25,6 +25,7 @@ import {
   RaceTracker, type RaceDefinition, type RaceEvent,
 } from '../race/tracker';
 import type { RaceMode } from '../race/results';
+import { DAMAGE_PRESETS, sanitizeDamagePolicy, type DamagePolicy } from '../physics/damage-policy';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
@@ -43,6 +44,7 @@ let params: PhysicsParams = resolveAircraftParams(activeProfileId);
 let pendingParams: PhysicsParams | null = null;
 let pendingAircraftReset = false;
 let crashEnabled = true;
+let damagePolicy: DamagePolicy = { ...DAMAGE_PRESETS.realistic };
 let raceEnabled = false;
 let raceDefinition: RaceDefinition | null = deriveRaceDefinition(COURSE, 'Default GP');
 let raceStartGrid: RaceStartGrid = { slots: 1, spacingM: 1.5, setbackM: 4 };
@@ -596,6 +598,7 @@ self.onmessage = async (e: MessageEvent) => {
       const bf = await bootFC();
       loop = new SimLoop(bf, params);
       loop.quad.crashEnabled = crashEnabled;
+      loop.quad.setDamagePolicy(damagePolicy);
       // Course-object collision (Rapier). Failure must not brick the sim:
       // catch, report, and fly with ground-plane-only physics.
       try {
@@ -669,6 +672,10 @@ self.onmessage = async (e: MessageEvent) => {
       type: 'status',
       text: msg.enabled ? 'crashing enabled' : 'debug bounce mode — motor kill disabled',
     });
+  } else if (msg?.type === 'damage-policy') {
+    damagePolicy = sanitizeDamagePolicy(msg.policy);
+    loop?.quad.setDamagePolicy(damagePolicy);
+    post({ type: 'damage-policy-applied', policy: damagePolicy });
   } else if (msg?.type === 'race-enabled' && typeof msg.enabled === 'boolean') {
     if (['practice', 'qualifying', 'time-trial', 'race'].includes(msg.mode)) raceMode = msg.mode as RaceMode;
     if (!msg.enabled && raceSessionRunning) {
@@ -704,7 +711,7 @@ self.onmessage = async (e: MessageEvent) => {
     q.velocity[1] = msg.direction === 'forward' ? 0 : component;
     q.velocity[2] = 3;
     post({ type: 'status', text: `impact playback: ${msg.direction}` });
-  } else if (msg?.type === 'prop-damage-playback' && loop
+  } else if (msg?.type === 'prop-damage-playback' && loop && damagePolicy.enabled
     && Number.isInteger(msg.motor) && msg.motor >= 0 && msg.motor < 4) {
     const q = loop.quad.s;
     if (typeof msg.bend === 'number') q.propBend[msg.motor] = Math.max(-1, Math.min(1, msg.bend));
@@ -728,7 +735,7 @@ self.onmessage = async (e: MessageEvent) => {
         ? `debug: prop ${msg.motor + 1} bound against arm`
         : `debug: prop ${msg.motor + 1} bent ${q.propBend[msg.motor] < 0 ? 'down' : 'up/twisted'}`,
     });
-  } else if (msg?.type === 'prop-damage-random-flyable' && loop) {
+  } else if (msg?.type === 'prop-damage-random-flyable' && loop && damagePolicy.enabled) {
     const q = loop.quad.s;
     flyableDamagePattern++;
     let seed = (0x9e3779b9 ^ Math.imul(flyableDamagePattern, 0x85ebca6b)) >>> 0;
@@ -761,7 +768,7 @@ self.onmessage = async (e: MessageEvent) => {
       summary.push(`P${i + 1} ${Math.round(q.propBend[i] * 100)}%${q.propCrumple[i] ? `+C${Math.round(q.propCrumple[i] * 100)}` : ''}${q.armDelamination[i] ? `+A${Math.round(q.armDelamination[i] * 100)}` : ''}`);
     }
     post({ type: 'status', text: `flyable prop damage #${flyableDamagePattern}: ${summary.join(' ')}` });
-  } else if (msg?.type === 'damage-fixed-playback' && loop
+  } else if (msg?.type === 'damage-fixed-playback' && loop && damagePolicy.enabled
     && ['light', 'moderate', 'severe'].includes(msg.level)) {
     const q = loop.quad.s;
     const scale = msg.level === 'light' ? 0.22 : msg.level === 'moderate' ? 0.55 : 1;
@@ -783,7 +790,7 @@ self.onmessage = async (e: MessageEvent) => {
       propBoundPrev[i] = false;
     }
     post({ type: 'status', text: `fixed ${msg.level} flyable damage — prop + arm resonance` });
-  } else if (msg?.type === 'camera-damage-playback' && loop) {
+  } else if (msg?.type === 'camera-damage-playback' && loop && damagePolicy.enabled && damagePolicy.opticalScale > 0) {
     loop.quad.s.lensCrackSeverity = msg.kind === 'crack' ? 0.72 : loop.quad.s.lensCrackSeverity;
     loop.quad.s.cameraDefocus = msg.kind === 'defocus' ? 0.62 : loop.quad.s.cameraDefocus;
     post({ type: 'status', text: msg.kind === 'crack' ? 'debug: FPV lens cracked' : 'debug: FPV camera focus shifted' });

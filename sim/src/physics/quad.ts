@@ -17,6 +17,7 @@
 import { PhysicsParams } from './params';
 import type { CollisionWorld } from './collision';
 import { tallGrassHeightAtThree } from '../map/grass';
+import { DAMAGE_PRESETS, sanitizeDamagePolicy, type DamagePolicy } from './damage-policy';
 import {
   Vec3,
   Quat,
@@ -180,6 +181,19 @@ export class QuadDynamics {
   private groundCatchCooldownRemaining = 0;
   private impactDamageSequence = 0;
   private cameraDamageCooldownRemaining = 0;
+  private damagePolicy: DamagePolicy = { ...DAMAGE_PRESETS.realistic };
+
+  setDamagePolicy(policy: DamagePolicy): void {
+    this.damagePolicy = sanitizeDamagePolicy(policy);
+    if (!this.damagePolicy.enabled || this.damagePolicy.severityScale === 0) this.repairDamage();
+  }
+
+  repairDamage(): void {
+    const s = this.s;
+    s.propBend.fill(0); s.propCrumple.fill(0); s.propBladesMissing.fill(0);
+    s.propChunkLoss.fill(0); s.armDelamination.fill(0); s.propBound.fill(false);
+    s.lensCrackSeverity = 0; s.cameraDefocus = 0;
+  }
 
   /** A glancing arm/prop contact sheds RPM from the nearest rotor without
    * permanently killing it. Normal motor torque then governs recovery. */
@@ -200,11 +214,13 @@ export class QuadDynamics {
     }
     const rpmLoss = Math.min(equivalentDeltaSpeed * p.recoverablePropStrikeScale, 0.9);
     this.s.motorOmega[nearest] *= 1 - rpmLoss;
-    const delaminationExcess = equivalentDeltaSpeed - p.armDelaminationThreshold;
+    const policy = this.damagePolicy;
+    if (!policy.enabled || policy.severityScale <= 0) return;
+    const delaminationExcess = equivalentDeltaSpeed - p.armDelaminationThreshold * policy.thresholdScale;
     if (delaminationExcess > 0) {
       this.s.armDelamination[nearest] = Math.min(
         1,
-        this.s.armDelamination[nearest] + delaminationExcess * p.armDelaminationGain,
+        this.s.armDelamination[nearest] + delaminationExcess * p.armDelaminationGain * policy.severityScale,
       );
     }
     // Only forward/nose contacts can directly reach the FPV lens or shift its
@@ -212,7 +228,8 @@ export class QuadDynamics {
     // introducing Math.random into the physics path.
     if (this.cameraDamageCooldownRemaining <= 0
       && contactBody[0] > p.armLength * 0.18
-      && equivalentDeltaSpeed > p.lensCrackThreshold) {
+      && policy.opticalScale > 0
+      && equivalentDeltaSpeed > p.lensCrackThreshold * policy.thresholdScale) {
       this.cameraDamageCooldownRemaining = p.cameraDamageCooldown;
       this.impactDamageSequence++;
       let h = (Math.imul(this.impactDamageSequence, 0x9e3779b1)
@@ -223,21 +240,24 @@ export class QuadDynamics {
       h ^= h >>> 15;
       const roll = (h >>> 0) / 4294967296;
       const excessRatio = Math.min(
-        (equivalentDeltaSpeed - p.lensCrackThreshold) / Math.max(p.lensCrackThreshold, 1e-6),
+        (equivalentDeltaSpeed - p.lensCrackThreshold * policy.thresholdScale)
+          / Math.max(p.lensCrackThreshold * policy.thresholdScale, 1e-6),
         1,
       );
       // A glancing just-over-threshold hit should almost never damage optics;
       // probability ramps quadratically toward truly hard nose strikes.
       const impactWeight = 0.12 + 0.88 * excessRatio * excessRatio;
-      if (roll < p.lensCrackChance * impactWeight) {
+      if (roll < p.lensCrackChance * impactWeight * policy.opticalScale) {
         this.s.lensCrackSeverity = Math.min(1, Math.max(
           this.s.lensCrackSeverity,
-          0.22 + 0.68 * excessRatio,
+          (0.22 + 0.68 * excessRatio) * policy.opticalScale,
         ));
       }
       const focusRoll = ((h ^ 0xa511e9b3) >>> 0) / 4294967296;
-      if (focusRoll < p.cameraDefocusChance * impactWeight) {
-        this.s.cameraDefocus = Math.min(1, Math.max(this.s.cameraDefocus, 0.25 + 0.55 * excessRatio));
+      if (focusRoll < p.cameraDefocusChance * impactWeight * policy.opticalScale) {
+        this.s.cameraDefocus = Math.min(1, Math.max(
+          this.s.cameraDefocus, (0.25 + 0.55 * excessRatio) * policy.opticalScale,
+        ));
       }
     }
 
@@ -250,7 +270,7 @@ export class QuadDynamics {
     const bladeAlignment = Math.abs(Math.cos(
       p.propBladeCount * (this.propAzimuth[nearest] - contactAngle),
     ));
-    const excess = equivalentDeltaSpeed * bladeAlignment - p.propBendThreshold;
+    const excess = equivalentDeltaSpeed * bladeAlignment - p.propBendThreshold * policy.thresholdScale;
     if (excess <= 0) return;
 
     const impulseMag = Math.hypot(impulseBody[0], impulseBody[1], impulseBody[2]);
@@ -263,9 +283,11 @@ export class QuadDynamics {
       direction = Math.sin(this.propAzimuth[nearest] - contactAngle) >= 0 ? 1 : -1;
     }
     const exposedSeverity = equivalentDeltaSpeed * bladeAlignment;
-    if (p.propBrittleness > 0 && exposedSeverity >= p.propBladeBreakThreshold) {
-      const fractureExcess = exposedSeverity - p.propBladeBreakThreshold;
-      const chunk = Math.min(0.95, 0.22 + fractureExcess * p.propChunkLossGain);
+    const breakThreshold = p.propBladeBreakThreshold * policy.thresholdScale;
+    const crumpleThreshold = p.propCrumpleThreshold * policy.thresholdScale;
+    if (p.propBrittleness > 0 && exposedSeverity >= breakThreshold) {
+      const fractureExcess = exposedSeverity - breakThreshold;
+      const chunk = Math.min(0.95, (0.22 + fractureExcess * p.propChunkLossGain) * policy.severityScale);
       this.s.propChunkLoss[nearest] = Math.min(0.95, this.s.propChunkLoss[nearest] + chunk);
       // Brittle blades retain very little permanent flex after the impacted
       // material separates; the lost area is the lasting failure mode.
@@ -273,19 +295,20 @@ export class QuadDynamics {
       this.s.propCrumple[nearest] *= 1 - p.propBrittleness;
       return;
     }
-    const delta = Math.min(excess * p.propBendGain, 0.7) * direction;
+    const delta = Math.min(excess * p.propBendGain * policy.severityScale, 0.7) * direction;
     this.s.propBend[nearest] = Math.max(-1, Math.min(1, this.s.propBend[nearest] + delta));
     this.s.propBound[nearest] = this.s.propBend[nearest] <= -p.propBindBend;
-    if (exposedSeverity >= p.propBladeBreakThreshold && bladeAlignment > 0.82) {
+    if (exposedSeverity >= breakThreshold / Math.max(policy.severityScale, 0.08) && bladeAlignment > 0.82) {
       this.s.propBladesMissing[nearest] = Math.min(
         this.s.propBladesMissing[nearest] + 1,
         p.propBladeCount - 1,
       );
       this.s.propBend[nearest] *= 0.5;
-    } else if (exposedSeverity >= p.propCrumpleThreshold) {
+    } else if (exposedSeverity >= crumpleThreshold) {
       this.s.propCrumple[nearest] = Math.min(
         1,
-        this.s.propCrumple[nearest] + (exposedSeverity - p.propCrumpleThreshold) * 0.16 + 0.25,
+        this.s.propCrumple[nearest]
+          + ((exposedSeverity - crumpleThreshold) * 0.16 + 0.25) * policy.severityScale,
       );
     }
   }

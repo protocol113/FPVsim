@@ -18,6 +18,9 @@ import {
   AircraftProfileId,
   isAircraftProfileId,
 } from './physics/aircraft';
+import {
+  DAMAGE_PRESETS, damagePresetFor, sanitizeDamagePolicy, type DamagePolicy, type DamagePresetId,
+} from './physics/damage-policy';
 
 function fatal(message: string): never {
   const el = document.getElementById('fatal')!;
@@ -99,10 +102,17 @@ input.onArmToggle = (armed) => {
 
 // ---------------- renderer ----------------
 
-const SETTINGS_KEY = 'fpvsim-render-settings-v1';
+const SETTINGS_KEY = 'fpvsim-render-settings-v2';
+const LEGACY_SETTINGS_KEY = 'fpvsim-render-settings-v1';
 function loadRenderSettings(): Partial<typeof defaultRenderSettings> {
   try {
-    return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
+    const current = localStorage.getItem(SETTINGS_KEY);
+    if (current) return JSON.parse(current);
+    const legacy = JSON.parse(localStorage.getItem(LEGACY_SETTINGS_KEY) ?? '{}');
+    // One-time quality migration: preserve the pilot's lens/tilt/FOV choices,
+    // but remove the old 80% default that made the FPV feed visibly soft.
+    if (legacy && typeof legacy === 'object') legacy.resolutionScale = Math.max(Number(legacy.resolutionScale) || 0, 1);
+    return legacy;
   } catch {
     return {};
   }
@@ -111,6 +121,16 @@ function loadRenderSettings(): Partial<typeof defaultRenderSettings> {
 const settings = { ...defaultRenderSettings, cameraTiltDeg: 55, ...loadRenderSettings() };
 function saveRenderSettings(): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+const DAMAGE_KEY = 'fpvsim-damage-policy-v1';
+let damagePolicy: DamagePolicy = (() => {
+  try { return sanitizeDamagePolicy(JSON.parse(localStorage.getItem(DAMAGE_KEY) ?? 'null')); }
+  catch { return { ...DAMAGE_PRESETS.realistic }; }
+})();
+function applyDamagePolicy(policy: DamagePolicy): void {
+  damagePolicy = sanitizeDamagePolicy(policy);
+  localStorage.setItem(DAMAGE_KEY, JSON.stringify(damagePolicy));
+  worker.postMessage({ type: 'damage-policy', policy: damagePolicy });
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
 const trackEditor = new TrackEditor((course, name, race, trackId) => {
@@ -213,11 +233,16 @@ function buildPanel(): void {
     <label>crash on impact <input id="p-crash-enabled" type="checkbox"></label>
     <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
     <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
-    <label>resolution <input id="p-res" type="range" min="30" max="100" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${Math.round(settings.resolutionScale * 100)}%</span></label>
+    <label>render sharpness <input id="p-res" type="range" min="50" max="150" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${Math.round(settings.resolutionScale * 100)}%</span></label>
     <label>lens <select id="p-lens">${Object.values(LENS_PROFILES).map(
       (p) => `<option value="${p.id}" ${p.id === settings.lensProfile ? 'selected' : ''}>${p.label}</option>`,
     ).join('')}</select></label>
     <label>lens effect <input id="p-fisheye" type="range" min="0" max="100" value="${Math.round(settings.fisheyeStrength * 100)}"><span id="p-fisheye-v">${Math.round(settings.fisheyeStrength * 100)}%</span></label>
+    <h3>damage</h3>
+    <label>preset <select id="p-damage-preset" style="width:110px"><option value="off">Off</option><option value="forgiving">Forgiving</option><option value="realistic">Realistic</option><option value="custom">Custom</option></select></label>
+    <label>damage threshold <input id="p-damage-threshold" type="range" min="100" max="400" step="5" value="${Math.round(damagePolicy.thresholdScale * 100)}"><span id="p-damage-threshold-v">${Math.round(damagePolicy.thresholdScale * 100)}%</span></label>
+    <label>damage severity <input id="p-damage-severity" type="range" min="0" max="100" value="${Math.round(damagePolicy.severityScale * 100)}"><span id="p-damage-severity-v">${Math.round(damagePolicy.severityScale * 100)}%</span></label>
+    <label>camera damage <input id="p-damage-optical" type="range" min="0" max="100" value="${Math.round(damagePolicy.opticalScale * 100)}"><span id="p-damage-optical-v">${Math.round(damagePolicy.opticalScale * 100)}%</span></label>
     <h3>aircraft</h3>
     <label>model <select id="p-aircraft">${AIRCRAFT_PROFILE_LIST.map(
       (p) => `<option value="${p.id}" ${p.id === activeAircraftId ? 'selected' : ''}>${p.label}</option>`,
@@ -292,6 +317,38 @@ function buildPanel(): void {
     renderer.applySettings();
     saveRenderSettings();
   });
+
+  const damagePreset = document.getElementById('p-damage-preset') as HTMLSelectElement;
+  const damageThreshold = document.getElementById('p-damage-threshold') as HTMLInputElement;
+  const damageSeverity = document.getElementById('p-damage-severity') as HTMLInputElement;
+  const damageOptical = document.getElementById('p-damage-optical') as HTMLInputElement;
+  const syncDamageControls = (): void => {
+    damagePreset.value = damagePresetFor(damagePolicy);
+    damageThreshold.value = String(Math.round(damagePolicy.thresholdScale * 100));
+    damageSeverity.value = String(Math.round(damagePolicy.severityScale * 100));
+    damageOptical.value = String(Math.round(damagePolicy.opticalScale * 100));
+    document.getElementById('p-damage-threshold-v')!.textContent = `${damageThreshold.value}%`;
+    document.getElementById('p-damage-severity-v')!.textContent = `${damageSeverity.value}%`;
+    document.getElementById('p-damage-optical-v')!.textContent = `${damageOptical.value}%`;
+  };
+  syncDamageControls();
+  damagePreset.addEventListener('change', () => {
+    if (damagePreset.value === 'custom') return;
+    applyDamagePolicy({ ...DAMAGE_PRESETS[damagePreset.value as Exclude<DamagePresetId, 'custom'>] });
+    syncDamageControls();
+  });
+  const customDamage = (): void => {
+    applyDamagePolicy({
+      enabled: Number(damageSeverity.value) > 0,
+      thresholdScale: Number(damageThreshold.value) / 100,
+      severityScale: Number(damageSeverity.value) / 100,
+      opticalScale: Number(damageOptical.value) / 100,
+    });
+    syncDamageControls();
+  };
+  damageThreshold.addEventListener('input', customDamage);
+  damageSeverity.addEventListener('input', customDamage);
+  damageOptical.addEventListener('input', customDamage);
 
   const crashEnabled = document.getElementById('p-crash-enabled') as HTMLInputElement;
   crashEnabled.addEventListener('change', () => {
@@ -707,6 +764,7 @@ worker.onmessage = (e) => {
 };
 
 worker.postMessage({ type: 'init', sab });
+worker.postMessage({ type: 'damage-policy', policy: damagePolicy });
 // Debugging defaults to forgiving bounce-only contacts. The panel can turn
 // full prop-strike/motor-kill behavior back on when crash realism is wanted.
 worker.postMessage({ type: 'crash-mode', enabled: false });
