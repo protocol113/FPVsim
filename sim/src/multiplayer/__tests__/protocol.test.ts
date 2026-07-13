@@ -64,8 +64,11 @@ describe('multiplayer protocol boundary', () => {
   });
 
   it('bounds host-published standings', () => {
-    const standing = { pilotId: 'p1', lap: 2, nextCheckpoint: 4, finished: false, dnf: false, raceTimeMs: null, bestLapMs: 12_300 };
+    const standing = {
+      pilotId: 'p1', lap: 2, nextCheckpoint: 4, finished: false, dnf: false,
+      raceTimeMs: null, bestLapMs: 12_300, bestThreeMs: null,
+    };
     expect(parseClientMessage(JSON.stringify({ type: 'standings', standings: [standing] }))).not.toBeNull();
-    expect(parseClientMessage(JSON.stringify({ type: 'standings', standings: [{ ...standing, lap: 100 }] }))).toBeNull();
+    expect(parseClientMessage(JSON.stringify({ type: 'standings', standings: [{ ...standing, lap: 10_000 }] }))).toBeNull();
   });
 });

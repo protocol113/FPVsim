@@ -1,4 +1,4 @@
-export const MULTIPLAYER_PROTOCOL_VERSION = 4;
+export const MULTIPLAYER_PROTOCOL_VERSION = 5;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
@@ -62,6 +62,7 @@ export interface PilotStanding {
   dnf: boolean;
   raceTimeMs: number | null;
   bestLapMs: number | null;
+  bestThreeMs: number | null;
 }
 
 export type ClientMessage =
@@ -176,10 +177,11 @@ export function isPilotSnapshot(value: unknown): value is PilotSnapshot {
 
 function isStanding(value: unknown): value is PilotStanding {
   const v = object(value);
-  return Boolean(v) && text(v!.pilotId, 1, 64) && integer(v!.lap, 0, 99)
+  return Boolean(v) && text(v!.pilotId, 1, 64) && integer(v!.lap, 0, 9_999)
     && integer(v!.nextCheckpoint, 0, 199) && typeof v!.finished === 'boolean' && typeof v!.dnf === 'boolean'
     && (v!.raceTimeMs === null || finite(v!.raceTimeMs, 0, 86_400_000))
-    && (v!.bestLapMs === null || finite(v!.bestLapMs, 0, 86_400_000));
+    && (v!.bestLapMs === null || finite(v!.bestLapMs, 0, 86_400_000))
+    && (v!.bestThreeMs === null || finite(v!.bestThreeMs, 0, 86_400_000));
 }
 
 export function parseClientMessage(raw: string): ClientMessage | null {

@@ -1,4 +1,5 @@
 export type RaceMode = 'practice' | 'qualifying' | 'time-trial' | 'race';
+export const QUALIFYING_DURATION_US = 120_000_000;
 
 export interface RaceResult {
   id: string;

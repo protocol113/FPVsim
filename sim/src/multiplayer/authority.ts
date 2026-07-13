@@ -1,44 +1,69 @@
+import { QUALIFYING_DURATION_US, type RaceMode } from '../race/results';
 import { checkpointProgressNed, RaceTracker, type RaceDefinition, type RaceEvent } from '../race/tracker';
 import type { PilotSnapshot, PilotStanding } from './protocol';
 
-interface PilotState { tracker: RaceTracker; standing: PilotStanding; seenArmed: boolean }
+interface PilotState {
+  tracker: RaceTracker;
+  standing: PilotStanding;
+  seenArmed: boolean;
+  lapsMs: number[];
+}
 
+/** Host-derived timing for every multiplayer session mode. */
 export class HostRaceAuthority {
   private pilots = new Map<string, PilotState>();
   private startedAtMs = 0;
+  private readonly timedDefinition: RaceDefinition;
 
-  constructor(private definition: RaceDefinition) {}
+  constructor(private definition: RaceDefinition, private readonly mode: RaceMode = 'race') {
+    this.timedDefinition = mode === 'practice' || mode === 'qualifying'
+      ? { ...definition, laps: 9_999, checkpoints: definition.checkpoints }
+      : definition;
+  }
 
   begin(pilotIds: readonly string[], serverTimeMs: number): void {
     this.pilots.clear();
     this.startedAtMs = serverTimeMs;
+    const standingStart = this.mode === 'race' || this.mode === 'time-trial';
     for (const id of pilotIds) {
       const standing: PilotStanding = {
-        pilotId: id, lap: 1, nextCheckpoint: 0, finished: false, dnf: false, raceTimeMs: null, bestLapMs: null,
+        pilotId: id, lap: 1, nextCheckpoint: 0, finished: false, dnf: false,
+        raceTimeMs: null, bestLapMs: null, bestThreeMs: null,
       };
-      const tracker = new RaceTracker(this.definition, (event) => this.accept(standing, event));
-      tracker.beginAt(Math.round(serverTimeMs * 1_000));
-      this.pilots.set(id, { tracker, standing, seenArmed: false });
+      const state: PilotState = {
+        standing, seenArmed: false, lapsMs: [],
+        tracker: new RaceTracker(this.timedDefinition, (event) => this.accept(standing, event)),
+      };
+      if (standingStart) state.tracker.beginAt(Math.round(serverTimeMs * 1_000));
+      this.pilots.set(id, state);
     }
   }
 
   update(pilotId: string, snapshot: PilotSnapshot): void {
     const pilot = this.pilots.get(pilotId);
     if (!pilot || snapshot.clientTimeMs < this.startedAtMs - 15_000) return;
+    const standingStart = this.mode === 'race' || this.mode === 'time-trial';
     if (snapshot.clientTimeMs < this.startedAtMs) {
-      if (checkpointProgressNed(snapshot.position, this.definition.checkpoints[0]) > 0.08) {
+      if (standingStart && checkpointProgressNed(snapshot.position, this.definition.checkpoints[0]) > 0.08) {
         pilot.standing.dnf = true;
         pilot.tracker.stop();
       }
       return;
     }
+    if (this.mode === 'qualifying'
+      && snapshot.clientTimeMs >= this.startedAtMs + QUALIFYING_DURATION_US / 1_000) {
+      pilot.standing.finished = true;
+      pilot.tracker.stop();
+      return;
+    }
     if (snapshot.armed) pilot.seenArmed = true;
-    if (!snapshot.armed && (pilot.seenArmed || snapshot.clientTimeMs > this.startedAtMs + 1_000)) {
+    if (standingStart && !snapshot.armed
+      && (pilot.seenArmed || snapshot.clientTimeMs > this.startedAtMs + 1_000)) {
       pilot.standing.dnf = true;
       pilot.tracker.stop();
       return;
     }
-    if (pilot.standing.dnf) return;
+    if (pilot.standing.dnf || pilot.standing.finished) return;
     pilot.tracker.update(snapshot.position, Math.round(snapshot.clientTimeMs * 1_000), snapshot.armed);
   }
 
@@ -55,6 +80,14 @@ export class HostRaceAuthority {
   standings(): PilotStanding[] {
     return [...this.pilots.values()].map(({ standing }) => ({ ...standing })).sort((a, b) => {
       if (a.dnf !== b.dnf) return a.dnf ? 1 : -1;
+      if (this.mode === 'qualifying') {
+        const aThree = a.bestThreeMs ?? Infinity, bThree = b.bestThreeMs ?? Infinity;
+        if (aThree !== bThree) return aThree - bThree;
+        return (a.bestLapMs ?? Infinity) - (b.bestLapMs ?? Infinity);
+      }
+      if (this.mode === 'practice') {
+        return (a.bestLapMs ?? Infinity) - (b.bestLapMs ?? Infinity);
+      }
       if (a.finished !== b.finished) return a.finished ? -1 : 1;
       if (a.finished && b.finished) return (a.raceTimeMs ?? Infinity) - (b.raceTimeMs ?? Infinity);
       if (a.lap !== b.lap) return b.lap - a.lap;
@@ -66,7 +99,16 @@ export class HostRaceAuthority {
     if ('nextCheckpoint' in event) standing.nextCheckpoint = event.nextCheckpoint;
     if ('lap' in event) standing.lap = event.lap;
     if (event.type === 'lap') {
-      standing.lap = Math.min(this.definition.laps, event.lap + 1);
+      const state = this.pilots.get(standing.pilotId);
+      if (state) {
+        state.lapsMs.push(event.lapUs / 1_000);
+        const last = state.lapsMs.slice(-3);
+        if (last.length === 3) {
+          const total = last[0] + last[1] + last[2];
+          standing.bestThreeMs = Math.min(standing.bestThreeMs ?? Infinity, total);
+        }
+      }
+      standing.lap = Math.min(this.timedDefinition.laps, event.lap + 1);
       standing.bestLapMs = event.bestLapUs / 1_000;
     } else if (event.type === 'finish') {
       standing.finished = true;

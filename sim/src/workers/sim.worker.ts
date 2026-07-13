@@ -27,7 +27,7 @@ import {
   checkpointProgressNed, definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses,
   RaceTracker, type RaceDefinition, type RaceEvent,
 } from '../race/tracker';
-import type { RaceMode } from '../race/results';
+import { QUALIFYING_DURATION_US, type RaceMode } from '../race/results';
 import { DAMAGE_PRESETS, sanitizeDamagePolicy, type DamagePolicy } from '../physics/damage-policy';
 import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from '../physics/wind';
 
@@ -130,8 +130,8 @@ function post(msg: object): void {
 function handleRaceTrackerEvent(event: RaceEvent): void {
   if (event.type === 'start') {
     raceSessionRunning = true;
-    if (raceMode === 'qualifying') {
-      qualifyingEndUs = event.atUs + 120_000_000;
+    if (raceMode === 'qualifying' && qualifyingEndUs === 0) {
+      qualifyingEndUs = event.atUs + QUALIFYING_DURATION_US;
       post({ type: 'race-session-started', mode: raceMode, atUs: event.atUs, endUs: qualifyingEndUs });
     }
   } else if (event.type === 'finish') {
@@ -374,14 +374,19 @@ function updateRaceSessionAfterStep(): void {
   if (countdown) {
     if (!armed) {
       cancelStandingStart('start cancelled — arm switch went low');
-    } else if (raceDefinition
+    } else if ((raceMode === 'race' || raceMode === 'time-trial') && raceDefinition
       && checkpointProgressNed(loop.quad.s.position, raceDefinition.checkpoints[0]) > 0.08) {
       cancelStandingStart('FALSE START — reset to grid and try again', true);
     } else if (loop.virtualUs >= countdown.goUs) {
       const goUs = countdown.goUs;
       countdown = null;
       raceSessionRunning = true;
-      raceTracker.beginAt(goUs);
+      if (raceMode === 'race' || raceMode === 'time-trial') {
+        raceTracker.beginAt(goUs);
+      } else if (raceMode === 'qualifying') {
+        qualifyingEndUs = goUs + QUALIFYING_DURATION_US;
+        post({ type: 'race-session-started', mode: raceMode, atUs: goUs, endUs: qualifyingEndUs });
+      }
     } else {
       const remaining = Math.ceil((countdown.goUs - loop.virtualUs) / 1_000_000);
       if (remaining <= countdown.nextCount) {
@@ -402,9 +407,8 @@ function updateRaceSessionAfterStep(): void {
     });
   }
 
-  const flyingStart = raceMode === 'practice' || raceMode === 'qualifying';
   raceTracker.update(loop.quad.s.position, loop.virtualUs,
-    raceEnabled && armed && (flyingStart || raceSessionRunning));
+    raceEnabled && armed && raceSessionRunning);
 
   if (raceMode === 'qualifying' && qualifyingEndUs > 0 && loop.virtualUs >= qualifyingEndUs) {
     qualifyingEndUs = 0;
@@ -734,10 +738,15 @@ self.onmessage = async (e: MessageEvent) => {
     if (['practice', 'qualifying', 'time-trial', 'race'].includes(msg.mode)) raceMode = msg.mode as RaceMode;
     raceGridSlot = Number.isInteger(msg.gridSlot) ? Math.max(0, Math.min(15, msg.gridSlot)) : 0;
     if (!msg.enabled && raceSessionRunning) {
-      post({ type: 'race-session-ended', mode: raceMode, status: raceMode === 'practice' ? 'timed' : 'dnf', atUs: loop?.virtualUs ?? 0 });
+      post({
+        type: 'race-session-ended', mode: raceMode,
+        status: raceMode === 'practice' || raceMode === 'qualifying' ? 'timed' : 'dnf',
+        atUs: loop?.virtualUs ?? 0,
+      });
     }
     raceEnabled = msg.enabled && Boolean(raceDefinition);
-    countdown = null; qualifyingEndUs = 0; raceSessionRunning = false;
+    countdown = null; qualifyingEndUs = 0;
+    raceSessionRunning = raceEnabled && (raceMode === 'practice' || raceMode === 'qualifying');
     raceTracker.setDefinition(activeDefinitionForMode());
     if (raceEnabled) placeOnRaceGrid(raceGridSlot);
     post({
@@ -758,11 +767,18 @@ self.onmessage = async (e: MessageEvent) => {
       post({ type: 'race-countdown', count: 3 });
     }
   } else if (msg?.type === 'race-countdown-scheduled' && loop && Number.isFinite(msg.delayMs)) {
-    if (!raceEnabled || raceMode !== 'race') {
-      post({ type: 'race-countdown-cancelled', text: 'multiplayer race mode is not ready' });
+    if (!raceEnabled) {
+      post({ type: 'race-countdown-cancelled', text: 'multiplayer timing is not ready' });
     } else if (!loop.bf.armed) {
       post({ type: 'race-countdown-cancelled', text: 'arm before the scheduled start' });
     } else if (!countdown && !raceSessionRunning) {
+      const delayUs = Math.round(Math.max(3_000, Math.min(15_000, msg.delayMs)) * 1_000);
+      countdown = { goUs: loop.virtualUs + delayUs, nextCount: 3 };
+      raceTracker.reset();
+      post({ type: 'race-countdown-scheduled', goUs: countdown.goUs });
+    } else if (!countdown && (raceMode === 'practice' || raceMode === 'qualifying')) {
+      raceSessionRunning = false;
+      qualifyingEndUs = 0;
       const delayUs = Math.round(Math.max(3_000, Math.min(15_000, msg.delayMs)) * 1_000);
       countdown = { goUs: loop.virtualUs + delayUs, nextCount: 3 };
       raceTracker.reset();

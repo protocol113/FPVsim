@@ -462,8 +462,12 @@ multiplayer.onState((state) => {
   multiError.textContent = state.error;
   multiToggle.textContent = inRoom ? `ROOM ${state.roomCode}` : 'MULTI';
   if (!inRoom || !state.rules) return;
+  const rules = state.rules;
   multiRoomCode.textContent = state.roomCode;
-  multiRule.textContent = `${state.rules.raceMode.toUpperCase()} · ${state.rules.laps} laps · ${state.rules.aircraft} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.rules.wind.enabled ? `${state.rules.wind.speedMs.toFixed(1)} m/s wind` : 'calm'} · ${state.rules.videoLink.enabled ? `${state.rules.videoLink.powerMw} mW video` : 'clean video'} · ${state.roundTripMs.toFixed(0)} ms`;
+  const modeRule = rules.raceMode === 'qualify' ? 'QUALIFY · 2 min'
+    : rules.raceMode === 'practice' ? 'PRACTICE · open laps'
+      : `${rules.raceMode.toUpperCase()} · ${rules.laps} laps`;
+  multiRule.textContent = `${modeRule} · ${state.rules.aircraft} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.rules.wind.enabled ? `${state.rules.wind.speedMs.toFixed(1)} m/s wind` : 'calm'} · ${state.rules.videoLink.enabled ? `${state.rules.videoLink.powerMw} mW video` : 'clean video'} · ${state.roundTripMs.toFixed(0)} ms`;
   multiRoster.replaceChildren(...state.pilots.map((pilot) => {
     const row = document.createElement('li');
     const label = document.createElement('span');
@@ -473,9 +477,13 @@ multiplayer.onState((state) => {
     ready.textContent = standing
       ? standing.dnf
         ? 'DNF'
-        : standing.finished
-        ? `FINISH ${(standing.raceTimeMs! / 1_000).toFixed(2)}s`
-        : `LAP ${standing.lap} · GATE ${standing.nextCheckpoint}`
+        : standing.finished && standing.raceTimeMs !== null
+          ? `FINISH ${(standing.raceTimeMs / 1_000).toFixed(2)}s`
+          : rules.raceMode === 'qualify'
+            ? `BEST 3 ${standing.bestThreeMs === null ? '—' : (standing.bestThreeMs / 1_000).toFixed(2) + 's'}`
+            : rules.raceMode === 'practice'
+              ? `BEST ${standing.bestLapMs === null ? '—' : (standing.bestLapMs / 1_000).toFixed(2) + 's'}`
+              : `LAP ${standing.lap} · GATE ${standing.nextCheckpoint}`
       : pilot.ready ? 'READY' : 'NOT READY';
     ready.style.color = standing?.finished || pilot.ready ? '#76f59a' : '#91a9ba';
     row.append(label, ready);
@@ -535,18 +543,22 @@ setInterval(() => {
 
 window.addEventListener('fpvsim:multiplayer-start', (event) => {
   const goAt = (event as CustomEvent<number>).detail;
+  const sessionMode: RaceMode = multiplayer.state.rules?.raceMode === 'qualify'
+    ? 'qualifying' : (multiplayer.state.rules?.raceMode ?? 'race');
   if (multiplayer.state.host) {
     const terrainCourse = conformCourseToTerrain(currentCourse, new TerrainField(terrainSettings));
     const definition = currentAuthoredRace
       ? definitionFromAuthoredRace(terrainCourse, currentAuthoredRace, currentRaceTrackName)
       : deriveRaceDefinition(terrainCourse, currentRaceTrackName);
-    hostRaceAuthority = definition ? new HostRaceAuthority({ ...definition, laps: multiplayer.state.rules?.laps ?? definition.laps }) : null;
+    hostRaceAuthority = definition
+      ? new HostRaceAuthority({ ...definition, laps: multiplayer.state.rules?.laps ?? definition.laps }, sessionMode)
+      : null;
     hostRaceAuthority?.begin(multiplayer.state.pilots.map((pilot) => pilot.id), goAt);
   }
   closeMultiplayer();
   raceGridSlot = Math.max(0, multiplayer.state.pilots.findIndex((pilot) => pilot.id === multiplayer.state.pilotId));
-  raceModeSelect.value = 'race';
-  raceMode = 'race';
+  raceModeSelect.value = sessionMode;
+  raceMode = sessionMode;
   raceTimingEnabled = true;
   raceStartUs = raceFinishedUs = raceQualifyingEndUs = raceReactionUs = 0;
   raceLap = raceNextCheckpoint = 0;
@@ -557,13 +569,13 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
   raceToggle.textContent = 'RACE ON';
   raceToggle.setAttribute('aria-pressed', 'true');
   raceHud.style.display = 'block';
-  raceHud.textContent = 'START LOCKED\nwaiting for countdown';
+  raceHud.textContent = `${sessionMode === 'qualifying' ? 'QUALIFYING' : sessionMode.toUpperCase()} LOCKED\nwaiting for countdown`;
   raceModeSelect.disabled = true;
   raceStart.style.display = 'none';
-  worker.postMessage({ type: 'race-enabled', enabled: true, mode: 'race', gridSlot: raceGridSlot });
+  worker.postMessage({ type: 'race-enabled', enabled: true, mode: sessionMode, gridSlot: raceGridSlot });
   const delayMs = Math.max(3_000, goAt - multiplayer.serverTimeMs());
   worker.postMessage({ type: 'race-countdown-scheduled', delayMs });
-  toast(`multiplayer start locked · GO in ${(delayMs / 1_000).toFixed(1)} s`, 3500);
+  toast(`${sessionMode.replace('-', ' ')} start locked · GO in ${(delayMs / 1_000).toFixed(1)} s`, 3500);
 });
 
 window.addEventListener('fpvsim:multiplayer-aborted', (event) => {
@@ -1151,6 +1163,12 @@ worker.onmessage = (e) => {
     raceHud.textContent = 'FALSE START\nreset to grid';
     toast(msg.text, 5000);
   } else if (msg?.type === 'race-session-started') {
+    if (!raceStartUs) {
+      raceStartUs = Number(msg.atUs) || 0;
+      raceLap = 1;
+      raceNextCheckpoint = 0;
+      raceHud.dataset.goWallMs = String(Date.now());
+    }
     raceQualifyingEndUs = Number(msg.endUs) || 0;
   } else if (msg?.type === 'race-session-ended') {
     ghostRecording = false; ghostLapStartMs = 0;
@@ -1163,8 +1181,14 @@ worker.onmessage = (e) => {
     const event = msg.event;
     if (!raceTimingEnabled) return;
     if (event.type === 'start') {
-      raceStartUs = event.atUs; raceLap = 1; raceNextCheckpoint = event.nextCheckpoint;
-      raceHud.dataset.goWallMs = String(Date.now());
+      // Multiplayer qualifying owns a synchronized two-minute wall from GO;
+      // its first start-line crossing begins lap timing but must not move that
+      // session clock. Solo qualifying starts both clocks at this crossing.
+      if (!(raceMode === 'qualifying' && raceQualifyingEndUs && raceStartUs)) {
+        raceStartUs = event.atUs;
+        raceHud.dataset.goWallMs = String(Date.now());
+      }
+      raceLap = 1; raceNextCheckpoint = event.nextCheckpoint;
       beginGhostLap(event.atUs);
       toast('GO!');
     } else if (event.type === 'tone') {

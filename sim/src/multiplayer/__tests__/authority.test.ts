@@ -52,4 +52,38 @@ describe('host race authority', () => {
     authority.update('pilot', snapshot(1, 900, 1));
     expect(authority.standings()[0].dnf).toBe(true);
   });
+
+  it('runs a flying-start qualifying window and ranks a derived best three', () => {
+    const authority = new HostRaceAuthority(definition, 'qualifying');
+    authority.begin(['pilot'], 1_000);
+    let sequence = 0;
+    const push = (time: number, north: number) => authority.update('pilot', snapshot(++sequence, time, north));
+    // Flying start, then three complete gate/start circuits.
+    push(1_010, -1); push(1_020, 1);
+    for (let lap = 0; lap < 3; lap++) {
+      const base = 1_100 + lap * 200;
+      push(base, 9); push(base + 20, 11);
+      push(base + 100, -1); push(base + 120, 1);
+    }
+    const active = authority.standings()[0];
+    expect(active).toMatchObject({ dnf: false, finished: false, lap: 4 });
+    expect(active.bestThreeMs).toBeGreaterThan(0);
+    authority.update('pilot', snapshot(++sequence, 121_001, 1));
+    expect(authority.standings()[0]).toMatchObject({ finished: true, dnf: false });
+  });
+
+  it('allows practice disarm without turning an open session into a DNF', () => {
+    const authority = new HostRaceAuthority(definition, 'practice');
+    authority.begin(['pilot'], 1_000);
+    authority.update('pilot', snapshot(1, 1_100, -1));
+    authority.update('pilot', { ...snapshot(2, 1_200, -1), armed: false });
+    expect(authority.standings()[0]).toMatchObject({ dnf: false, finished: false });
+  });
+
+  it('applies standing-start DNF rules to time trial as well as race', () => {
+    const authority = new HostRaceAuthority(definition, 'time-trial');
+    authority.begin(['pilot'], 1_000);
+    authority.update('pilot', { ...snapshot(1, 2_001, -1), armed: false });
+    expect(authority.standings()[0].dnf).toBe(true);
+  });
 });
