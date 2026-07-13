@@ -181,6 +181,10 @@ authoritative standings immediately. New grid pilots and rule changes wait
 until the current heat ends; spectators may join while it is live. The host can
 stop a hung heat for everyone; this clears relay timing, returns every connected
 pilot to the lobby, and requires guests to Ready again before a fresh start.
+The host can also remove one lobby member. Before GO this frees the slot; during
+a live heat an unfinished racer receives a relay-owned DNF while everyone else
+continues. Completed results remain immutable and keep the pilot's name through
+the final board. Removed sockets and reconnect tokens cannot reclaim the slot.
 
 CONFIG → Pilot training adds two structured Practice drills. Gate Precision
 scores 20 ordered gate passes by normalized distance from the aperture center;

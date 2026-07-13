@@ -150,6 +150,20 @@ export function attachMultiplayerRelay(
     }
     const priorRoom = record.roomCode;
     const deliveries = rooms.handle(id, message);
+    // A removed socket must not receive subsequent room-wide roster traffic or
+    // retain a relay identity after its room membership has been invalidated.
+    for (const delivery of deliveries) {
+      if (delivery.message.type !== 'removed' || delivery.recipients === 'room') continue;
+      for (const connectionId of delivery.recipients) {
+        const removed = clients.get(connectionId);
+        if (removed) { removed.roomCode = undefined; removed.pilotId = undefined; }
+      }
+    }
+    if (message.type === 'remove') {
+      const expiry = reconnectExpiry.get(message.targetPilotId);
+      if (expiry) clearTimeout(expiry);
+      reconnectExpiry.delete(message.targetPilotId);
+    }
     deliver(id, priorRoom ?? record.roomCode, deliveries);
     const welcome = deliveries.find((delivery) => delivery.message.type === 'welcome')?.message;
     const acceptedRules = deliveries.some((delivery) => delivery.message.type === 'rules');
@@ -185,6 +199,7 @@ export function attachMultiplayerRelay(
       record.roomCode = undefined;
       cleanupClosedRoom(roomCode);
     }
+    if (roomCode && message.type === 'remove') publishAuthority(roomCode, true);
     if (roomCode && deliveries.some((delivery) => delivery.message.type === 'race-aborted')) {
       raceAuthorities.delete(roomCode);
       lastStandingsAtMs.delete(roomCode);

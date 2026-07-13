@@ -134,8 +134,8 @@ describe('WebSocket multiplayer relay', () => {
     await viewerWelcome;
     await hostRoster;
 
-    const hostChat = nextMessage(host);
-    const viewerChat = nextMessage(viewer);
+    const hostChat = waitForMessage(host, (message) => message.type === 'chat');
+    const viewerChat = waitForMessage(viewer, (message) => message.type === 'chat');
     viewer.send(JSON.stringify({ type: 'chat', text: '  send it\n clean  ' }));
     expect(await hostChat).toMatchObject({
       type: 'chat', message: { pilotId: expect.any(String), pilotName: 'Viewer', text: 'send it clean' },
@@ -178,11 +178,13 @@ describe('WebSocket multiplayer relay', () => {
     const guestWelcome = await guestWelcomeMessage;
     await joinedRoster;
     if (guestWelcome.type !== 'welcome') throw new Error('Expected guest welcome');
-    const hostReady = nextMessage(host), guestReady = nextMessage(guest);
+    const hostReady = waitForMessage(host, (message) => message.type === 'roster');
+    const guestReady = waitForMessage(guest, (message) => message.type === 'roster');
     guest.send(JSON.stringify({ type: 'ready', ready: true, configurationHash: oneLapRules.configurationHash }));
     await hostReady; await guestReady;
 
-    const hostStart = nextMessage(host), guestStart = nextMessage(guest);
+    const hostStart = waitForMessage(host, (message) => message.type === 'start');
+    const guestStart = waitForMessage(guest, (message) => message.type === 'start');
     host.send(JSON.stringify({ type: 'start', serverTimeMs: 11_500 }));
     expect(await hostStart).toEqual({ type: 'start', serverTimeMs: 11_500 });
     expect(await guestStart).toEqual({ type: 'start', serverTimeMs: 11_500 });
@@ -290,14 +292,17 @@ describe('WebSocket multiplayer relay', () => {
       roomCode: hostWelcome.roomCode, spectator: false,
     }));
     await guestWelcome; await joinedRoster;
-    const hostReady = nextMessage(host), guestReady = nextMessage(guest);
+    const hostReady = waitForMessage(host, (message) => message.type === 'roster');
+    const guestReady = waitForMessage(guest, (message) => message.type === 'roster');
     guest.send(JSON.stringify({ type: 'ready', ready: true, configurationHash: rules.configurationHash }));
     await hostReady; await guestReady;
-    const hostStart = nextMessage(host), guestStart = nextMessage(guest);
+    const hostStart = waitForMessage(host, (message) => message.type === 'start');
+    const guestStart = waitForMessage(guest, (message) => message.type === 'start');
     host.send(JSON.stringify({ type: 'start', serverTimeMs: Date.now() + 5_000 }));
     await hostStart; await guestStart;
 
-    const hostAbort = nextMessages(host, 2), guestAbort = nextMessages(guest, 2);
+    const hostAbort = nextMessages(host, 2);
+    const guestAbort = waitForMessage(guest, (message) => message.type === 'race-aborted');
     host.send(JSON.stringify({ type: 'abort' }));
     expect(await hostAbort).toEqual([
       { type: 'race-aborted', reason: 'The host stopped the heat. Return to the grid for a restart.' },
@@ -305,18 +310,70 @@ describe('WebSocket multiplayer relay', () => {
         type: 'roster', pilots: expect.arrayContaining([expect.objectContaining({ name: 'Guest', ready: false })]),
       }),
     ]);
-    expect((await guestAbort)[0]).toMatchObject({ type: 'race-aborted' });
+    expect(await guestAbort).toMatchObject({ type: 'race-aborted' });
 
     const refusedRestart = nextMessage(host);
     host.send(JSON.stringify({ type: 'start', serverTimeMs: Date.now() + 5_000 }));
     expect(await refusedRestart).toMatchObject({ type: 'error', code: 'NOT_READY' });
-    const hostReReady = nextMessage(host), guestReReady = nextMessage(guest);
+    const hostReReady = waitForMessage(host, (message) => message.type === 'roster');
+    const guestReReady = waitForMessage(guest, (message) => message.type === 'roster');
     guest.send(JSON.stringify({ type: 'ready', ready: true, configurationHash: rules.configurationHash }));
     await hostReReady; await guestReReady;
-    const restartedHost = nextMessage(host), restartedGuest = nextMessage(guest);
+    const restartedHost = waitForMessage(host, (message) => message.type === 'start');
+    const restartedGuest = waitForMessage(guest, (message) => message.type === 'start');
     host.send(JSON.stringify({ type: 'start', serverTimeMs: Date.now() + 5_000 }));
     expect(await restartedHost).toMatchObject({ type: 'start' });
     expect(await restartedGuest).toMatchObject({ type: 'start' });
+  });
+
+  it('lets the host assign one active racer a relay-owned DNF without aborting the heat', async () => {
+    const host = await openClient();
+    const hostWelcomeMessage = nextMessage(host);
+    host.send(JSON.stringify({
+      type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules,
+    }));
+    const hostWelcome = await hostWelcomeMessage;
+    if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
+
+    const guest = await openClient();
+    const guestWelcomeMessage = nextMessage(guest), joinedRoster = nextMessage(host);
+    guest.send(JSON.stringify({
+      type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Guest',
+      roomCode: hostWelcome.roomCode, spectator: false,
+    }));
+    const guestWelcome = await guestWelcomeMessage;
+    await joinedRoster;
+    if (guestWelcome.type !== 'welcome') throw new Error('Expected guest welcome');
+    const hostReady = waitForMessage(host, (message) => message.type === 'roster');
+    const guestReady = waitForMessage(guest, (message) => message.type === 'roster');
+    guest.send(JSON.stringify({ type: 'ready', ready: true, configurationHash: rules.configurationHash }));
+    await hostReady; await guestReady;
+    const hostStart = waitForMessage(host, (message) => message.type === 'start');
+    const guestStart = waitForMessage(guest, (message) => message.type === 'start');
+    host.send(JSON.stringify({ type: 'start', serverTimeMs: Date.now() + 5_000 }));
+    await hostStart; await guestStart;
+
+    const guestRemoved = waitForMessage(guest, (message) => message.type === 'removed');
+    const retiredRoster = waitForMessage(host, (message) => message.type === 'roster'
+      && message.pilots.some((pilot) => pilot.id === guestWelcome.pilotId && pilot.retired));
+    const dnfStanding = waitForMessage(host, (message) => message.type === 'standings'
+      && message.standings.some((standing) => standing.pilotId === guestWelcome.pilotId && standing.dnf));
+    host.send(JSON.stringify({ type: 'remove', targetPilotId: guestWelcome.pilotId }));
+    expect(await guestRemoved).toEqual({ type: 'removed', reason: 'The host assigned you a DNF.' });
+    expect(await retiredRoster).toMatchObject({
+      type: 'roster', pilots: expect.arrayContaining([
+        expect.objectContaining({ id: guestWelcome.pilotId, connected: false, retired: true }),
+      ]),
+    });
+    expect(await dnfStanding).toMatchObject({
+      type: 'standings', standings: expect.arrayContaining([
+        expect.objectContaining({ pilotId: guestWelcome.pilotId, finished: false, dnf: true }),
+      ]),
+    });
+
+    const rejected = nextMessage(guest);
+    guest.send(JSON.stringify({ type: 'chat', text: 'rejoin bypass' }));
+    expect(await rejected).toMatchObject({ type: 'error', code: 'NOT_IN_ROOM' });
   });
 
   it('reclaims a dropped pilot identity and roster slot with the welcome secret', async () => {

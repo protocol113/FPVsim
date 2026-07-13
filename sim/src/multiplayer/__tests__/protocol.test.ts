@@ -79,6 +79,9 @@ describe('multiplayer protocol boundary', () => {
 
   it('accepts the bounded host heat-control command', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'abort' }))).toEqual({ type: 'abort' });
+    expect(parseClientMessage(JSON.stringify({ type: 'remove', targetPilotId: 'a'.repeat(32) })))
+      .toEqual({ type: 'remove', targetPilotId: 'a'.repeat(32) });
+    expect(parseClientMessage(JSON.stringify({ type: 'remove', targetPilotId: 'short' }))).toBeNull();
   });
 
   it('rejects malformed, oversized, and unsupported messages', () => {

@@ -833,7 +833,7 @@ multiplayer.onState((state) => {
     const ready = document.createElement('span');
     const standing = state.standings.find((entry) => entry.pilotId === pilot.id);
     ready.textContent = pilot.retired
-      ? 'LEFT · DNF'
+      ? standing?.finished ? 'FINISHED · LEFT' : 'LEFT · DNF'
       : !pilot.connected
       ? 'RECONNECTING'
       : pilot.spectator
@@ -853,6 +853,22 @@ multiplayer.onState((state) => {
       : pilot.ready ? 'READY' : 'NOT READY';
     ready.style.color = pilot.connected && (standing?.finished || pilot.ready) ? '#76f59a' : '#91a9ba';
     row.append(label, ready);
+    if (state.host && pilot.id !== state.pilotId && !pilot.retired) {
+      const remove = document.createElement('button');
+      const assignsDnf = state.raceActive && !pilot.spectator && !standing?.finished && !standing?.dnf;
+      remove.type = 'button';
+      remove.className = 'secondary';
+      remove.textContent = assignsDnf ? 'DNF' : 'Remove';
+      remove.title = assignsDnf ? `Assign ${pilot.name} a DNF` : `Remove ${pilot.name} from the room`;
+      remove.style.cssText = 'padding:3px 6px;font-size:10px;margin-left:6px';
+      remove.onclick = (event) => {
+        event.stopPropagation();
+        const action = assignsDnf ? `Assign ${pilot.name} a DNF and continue this heat?`
+          : `Remove ${pilot.name} from this room?`;
+        if (window.confirm(action)) multiplayer.remove(pilot.id);
+      };
+      row.append(remove);
+    }
     if (state.spectator && !pilot.spectator && pilot.connected) {
       row.style.cursor = 'pointer';
       row.title = `Watch ${pilot.name}`;
@@ -961,6 +977,12 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
 });
 
 window.addEventListener('fpvsim:multiplayer-aborted', (event) => {
+  if (raceTimingEnabled) raceToggle.click();
+  toast((event as CustomEvent<string>).detail, 6000);
+  openMultiplayer();
+});
+
+window.addEventListener('fpvsim:multiplayer-removed', (event) => {
   if (raceTimingEnabled) raceToggle.click();
   toast((event as CustomEvent<string>).detail, 6000);
   openMultiplayer();

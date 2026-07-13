@@ -129,6 +129,39 @@ export class MultiplayerRooms {
           this.roster(room.code),
         ];
       }
+      case 'remove': {
+        if (!member!.host) return [this.error(id, 'HOST_ONLY', 'Only the host can remove a room member.')];
+        const room = this.rooms.get(member!.roomCode)!;
+        const target = room.members.get(message.targetPilotId);
+        if (!target || target.host || target.id === member!.id) {
+          return [this.error(id, 'INVALID_TARGET', 'Choose another pilot or spectator in this room.')];
+        }
+        if (target.retired) return [this.error(id, 'ALREADY_LEFT', 'That pilot has already left this heat.')];
+        const targetConnection = target.connectionId;
+        const existingResult = room.standings.find((standing) => standing.pilotId === target.id);
+        const activeRacer = room.started && target.raceParticipant && !target.spectator
+          && !existingResult?.finished && !existingResult?.dnf;
+        const preserveHeatResult = target.raceParticipant && !target.spectator
+          && (room.started || room.standings.length > 0);
+        const removed: RoomDelivery[] = targetConnection ? [{
+          recipients: [targetConnection],
+          message: { type: 'removed', reason: activeRacer ? 'The host assigned you a DNF.' : 'The host removed you from the room.' },
+        }] : [];
+        if (preserveHeatResult) {
+          if (targetConnection) this.connections.delete(targetConnection);
+          target.connectionId = null;
+          target.connected = false;
+          target.ready = false;
+          target.retired = true;
+          target.reconnectToken = '';
+          return [
+            ...removed,
+            { recipients: 'room', message: { type: 'pilot-left', pilotId: target.id } },
+            this.roster(room.code),
+          ];
+        }
+        return [...removed, ...this.removeMember(room, target)];
+      }
       case 'snapshot': {
         if (member!.spectator) return [];
         const now = this.now();

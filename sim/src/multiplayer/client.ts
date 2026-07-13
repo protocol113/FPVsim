@@ -69,6 +69,7 @@ export class MultiplayerClient {
   setRules(rules: LobbyRules): void { this.send({ type: 'rules', rules }); }
   start(serverTimeMs = this.serverTimeMs() + 5_000): void { this.send({ type: 'start', serverTimeMs }); }
   abort(): void { this.send({ type: 'abort' }); }
+  remove(targetPilotId: string): void { this.send({ type: 'remove', targetPilotId }); }
   sendSnapshot(snapshot: PilotSnapshot): void { this.send({ type: 'snapshot', snapshot }); }
   sendChat(text: string): void { this.send({ type: 'chat', text }); }
   serverTimeMs(): number { return performance.now() + this.state.clockOffsetMs; }
@@ -180,6 +181,18 @@ export class MultiplayerClient {
         this.state.raceActive = false;
         window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-aborted', { detail: message.reason }));
         break;
+      case 'removed': {
+        const reason = message.reason;
+        this.closeSocket();
+        Object.assign(this.state, {
+          status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false,
+          raceActive: false, pilots: [], rules: null, error: reason, standings: [], chat: [],
+        });
+        this.reconnectToken = '';
+        this.reconnectAttempts = 0;
+        window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-removed', { detail: reason }));
+        break;
+      }
       case 'pilot-left': return;
     }
     this.emit();

@@ -353,4 +353,68 @@ describe('authoritative multiplayer rooms', () => {
       type: 'start', serverTimeMs: 15_000,
     });
   });
+
+  it('lets the host remove a lobby member and immediately frees the grid slot', () => {
+    const twoSlots = { ...rules, gridSlots: 2 };
+    const rooms = new MultiplayerRooms(() => 10_000, () => 0);
+    rooms.handle('host', { type: 'create', version: 12, pilotName: 'H', rules: twoSlots });
+    rooms.handle('guest', { type: 'join', version: 12, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
+    expect(rooms.handle('guest', { type: 'remove', targetPilotId: 'host' })[0].message)
+      .toMatchObject({ code: 'HOST_ONLY' });
+    expect(rooms.handle('host', { type: 'remove', targetPilotId: 'host' })[0].message)
+      .toMatchObject({ code: 'INVALID_TARGET' });
+    const removed = rooms.handle('host', { type: 'remove', targetPilotId: 'guest' });
+    expect(removed.map((delivery) => delivery.message)).toEqual([
+      { type: 'removed', reason: 'The host removed you from the room.' },
+      { type: 'pilot-left', pilotId: 'guest' },
+      expect.objectContaining({ type: 'roster', pilots: [expect.objectContaining({ id: 'host' })] }),
+    ]);
+    expect(rooms.handle('guest', { type: 'chat', text: 'still here' })[0].message)
+      .toMatchObject({ code: 'NOT_IN_ROOM' });
+    expect(rooms.handle('replacement', {
+      type: 'join', version: 12, pilotName: 'R', roomCode: 'AAAAAA', spectator: false,
+    })[0].message).toMatchObject({ type: 'welcome', spectator: false });
+  });
+
+  it('turns a host-removed active racer into a retained authoritative DNF', () => {
+    const rooms = new MultiplayerRooms(() => 10_000, () => 0);
+    rooms.handle('host', { type: 'create', version: 12, pilotName: 'H', rules });
+    rooms.handle('guest', { type: 'join', version: 12, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
+    rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
+    rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
+
+    const removed = rooms.handle('host', { type: 'remove', targetPilotId: 'guest' });
+    expect(removed[0]).toEqual({ recipients: ['guest'], message: { type: 'removed', reason: 'The host assigned you a DNF.' } });
+    expect(rooms.roomState('AAAAAA')?.pilots.find((pilot) => pilot.id === 'guest')).toMatchObject({
+      connected: false, retired: true,
+    });
+    expect(rooms.publishStandings('AAAAAA', [
+      { pilotId: 'host', lap: 2, nextCheckpoint: 1, finished: false, dnf: false, raceTimeMs: null, bestLapMs: null, bestThreeMs: null },
+      { pilotId: 'guest', lap: 0, nextCheckpoint: 0, finished: false, dnf: true, raceTimeMs: null, bestLapMs: null, bestThreeMs: null },
+    ])[0].message).toMatchObject({
+      type: 'standings', standings: expect.arrayContaining([expect.objectContaining({ pilotId: 'guest', dnf: true })]),
+    });
+    expect(rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash })[0].message)
+      .toMatchObject({ code: 'NOT_IN_ROOM' });
+  });
+
+  it('preserves a completed result and pilot identity when the host removes them after the heat', () => {
+    const rooms = new MultiplayerRooms(() => 10_000, () => 0);
+    rooms.handle('host', { type: 'create', version: 12, pilotName: 'H', rules });
+    rooms.handle('guest', { type: 'join', version: 12, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
+    rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
+    rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
+    rooms.publishStandings('AAAAAA', [
+      { pilotId: 'host', lap: 3, nextCheckpoint: 0, finished: true, dnf: false, raceTimeMs: 60_000, bestLapMs: 19_000, bestThreeMs: 60_000 },
+      { pilotId: 'guest', lap: 3, nextCheckpoint: 0, finished: true, dnf: false, raceTimeMs: 62_000, bestLapMs: 20_000, bestThreeMs: 62_000 },
+    ]);
+    expect(rooms.handle('host', { type: 'remove', targetPilotId: 'guest' })[0].message).toEqual({
+      type: 'removed', reason: 'The host removed you from the room.',
+    });
+    expect(rooms.roomState('AAAAAA')?.pilots.find((pilot) => pilot.id === 'guest')).toMatchObject({
+      name: 'G', connected: false, retired: true,
+    });
+    rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
+    expect(rooms.roomState('AAAAAA')?.pilots.map((pilot) => pilot.id)).toEqual(['host']);
+  });
 });
