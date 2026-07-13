@@ -52,13 +52,17 @@ export class RaceScorer {
 function validResult(value: unknown): value is RaceResult {
   if (!value || typeof value !== 'object') return false;
   const result = value as Partial<RaceResult>;
-  return typeof result.id === 'string' && typeof result.at === 'string'
+  return typeof result.id === 'string' && result.id.length <= 80
+    && typeof result.at === 'string' && Number.isFinite(Date.parse(result.at))
     && typeof result.trackId === 'string' && typeof result.trackName === 'string'
     && typeof result.aircraftId === 'string'
     && ['practice', 'qualifying', 'time-trial', 'race'].includes(result.mode ?? '')
     && ['complete', 'dnf', 'timed'].includes(result.status ?? '')
     && Array.isArray(result.laps) && result.laps.length <= 10_000
-    && result.laps.every((lap) => Number.isFinite(lap) && lap > 0);
+    && result.laps.every((lap) => Number.isFinite(lap) && lap > 0)
+    && (result.bestLapUs === null || (Number.isFinite(result.bestLapUs) && result.bestLapUs! > 0))
+    && (result.bestThreeUs === null || (Number.isFinite(result.bestThreeUs) && result.bestThreeUs! > 0))
+    && (result.raceUs === null || (Number.isFinite(result.raceUs) && result.raceUs! > 0));
 }
 
 export function loadRaceResults(storage: Pick<Storage, 'getItem'> = localStorage): RaceResult[] {
@@ -75,6 +79,41 @@ export function storeRaceResult(
     .slice(0, MAX_RACE_RESULTS);
   storage.setItem(RACE_RESULTS_KEY, JSON.stringify(results));
   return results;
+}
+
+export function clearRaceResults(storage: Pick<Storage, 'setItem'> = localStorage): void {
+  storage.setItem(RACE_RESULTS_KEY, '[]');
+}
+
+export interface RaceHistorySummary {
+  sessions: number;
+  completed: number;
+  laps: number;
+  bestLapUs: number | null;
+  bestThreeUs: number | null;
+  bestRaceUs: number | null;
+}
+
+/** Stable newest-first history plus aggregate records for one leaderboard scope. */
+export function summarizeRaceHistory(
+  results: readonly RaceResult[], trackId: string, aircraftId: string, mode: RaceMode,
+): { summary: RaceHistorySummary; recent: RaceResult[] } {
+  const recent = results
+    .filter((result) => result.trackId === trackId && result.aircraftId === aircraftId && result.mode === mode)
+    .slice()
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const bests = personalBests(recent, trackId, aircraftId, mode);
+  return {
+    summary: {
+      sessions: recent.length,
+      completed: recent.filter((result) => result.status === 'complete').length,
+      laps: recent.reduce((total, result) => total + result.laps.length, 0),
+      bestLapUs: bests.lapUs,
+      bestThreeUs: bests.threeUs,
+      bestRaceUs: bests.raceUs,
+    },
+    recent,
+  };
 }
 
 export function personalBests(

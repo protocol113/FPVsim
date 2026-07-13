@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { loadRaceResults, personalBests, RaceScorer, storeRaceResult } from '../results';
+import {
+  clearRaceResults, loadRaceResults, personalBests, RaceScorer, storeRaceResult, summarizeRaceHistory,
+} from '../results';
 
 class MemoryStorage {
   value = new Map<string, string>();
@@ -24,5 +26,19 @@ describe('race scoring and result history', () => {
     const results = loadRaceResults(storage);
     expect(results).toHaveLength(2);
     expect(personalBests(results, 'track', 'five', 'time-trial')).toEqual({ lapUs: 9e6, threeUs: null, raceUs: 29e6 });
+    expect(summarizeRaceHistory(results, 'track', 'five', 'time-trial').summary).toEqual({
+      sessions: 2, completed: 2, laps: 2, bestLapUs: 9e6, bestThreeUs: null, bestRaceUs: 29e6,
+    });
+    clearRaceResults(storage);
+    expect(loadRaceResults(storage)).toEqual([]);
+  });
+
+  it('rejects corrupted derived records rather than displaying impossible PBs', () => {
+    const storage = new MemoryStorage();
+    storage.setItem('fpvsim-race-results-v1', JSON.stringify([{
+      id: 'bad', at: new Date().toISOString(), trackId: 'track', trackName: 'Track', aircraftId: 'five',
+      mode: 'race', status: 'complete', laps: [10e6], bestLapUs: -1, bestThreeUs: null, raceUs: 10e6,
+    }]));
+    expect(loadRaceResults(storage)).toEqual([]);
   });
 });

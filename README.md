@@ -136,9 +136,9 @@ CLI-diff-changes-flight.
 ## Track editor
 
 Press **TRACK** in the lower-right corner. The 3D editor supports orbit/pan/zoom,
-ground-plane placement, raycast selection, Shift multi-selection, W/E/S
+3D placement, raycast selection, Shift multi-selection, W/E/S
 translate/rotate/scale gizmos, configurable snapping, undo/redo, copy/paste,
-exact X/Z/yaw/size fields, duplicate/delete, default or blank tracks, browser
+exact X/Y/Z plus pitch/yaw/roll/size fields, duplicate/delete, default or blank tracks, browser
 library save/load, portable `.fpvtrack.json` import/export, compressed
 self-contained share links, and **Fly this track**. A shared link opens directly
 in a friend's editor without an account or server; its versioned, size-bounded
@@ -147,7 +147,7 @@ object's collider primitives. Applying a track then rebuilds
 the optimized merged race assets and Rapier colliders from the same serialized
 item array, so visible geometry remains collision geometry. The palette includes
 standard and 4 m gates, flags, pylons, crates, start/finish arches, sponsor
-walls, and low limbo hurdles.
+walls, low limbo hurdles, and a pitched dive-gate prefab.
 
 Race setup lives in the same 3D workspace. **Detect route** converts the first
 arch/circuit into an editable authored route, or **Author route** lets you click
@@ -169,7 +169,9 @@ timing begins at the start-line crossing. The HUD shows
 the current lap, required next gate, running time, last lap, best lap, and final
 result. Disarming an active fixed-lap session records a DNF. Results are retained
 per exact track, aircraft, and mode; the HUD compares against the matching PB,
-and qualifying tracks fastest consecutive-three pace. Timing uses the 8 kHz
+and qualifying tracks fastest consecutive-three pace. **RESULTS** opens a
+filterable personal leaderboard with PBs, recent sessions, CSV export, and a
+two-step history clear that is locked during active timing. Timing uses the 8 kHz
 physics trajectory rather than render frames: each
 gate is a directional aperture and crossings are swept/interpolated within the
 physics step, so fast passes cannot skip a checkpoint and backward or out-of-

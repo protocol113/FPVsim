@@ -69,7 +69,7 @@
       #wizard-buttons #wizard-capture { background: #1d5530; border-color: #357c4c; }
       #help { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 10;
         font: 11px/1.4 monospace; color: #ffffff70; user-select: none; }
-      #config-toggle, #track-toggle, #race-toggle, #race-start, #race-mode, #multi-toggle {
+      #config-toggle, #track-toggle, #race-toggle, #race-start, #race-mode, #multi-toggle, #results-toggle {
         position: fixed; right: 12px; bottom: 10px; z-index: 25;
         background: #142536d9; color: #9ed8ff; border: 1px solid #35597c;
         border-radius: 5px; padding: 5px 10px; cursor: pointer;
@@ -83,6 +83,7 @@
       #race-toggle[aria-pressed=true] { background: #255b37; color: #baffca; border-color: #4b9a63; }
       #multi-toggle { right: 320px; }
       #race-start { right: 386px; }
+      #results-toggle { left: 12px; right: auto; }
       #multiplayer {
         position: fixed; inset: 0; z-index: 60; display: none; place-items: center;
         background: #02070db8; color: #dcecf7; font: 13px/1.45 system-ui, sans-serif;
@@ -106,6 +107,33 @@
       #multi-roster li { display: flex; justify-content: space-between; padding: 8px 2px; border-bottom: 1px solid #ffffff12; }
       #multi-error { min-height: 1.4em; color: #ff8f8f; }
       #multi-rule { color: #b9cfdd; background: #09111a; border-radius: 5px; padding: 8px; font-size: 12px; }
+      #race-results { position: fixed; inset: 0; z-index: 65; display: none; place-items: center;
+        background: #02070dc7; color: #dcecf7; font: 13px/1.45 system-ui, sans-serif; }
+      #race-results.open { display: grid; }
+      #results-card { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
+        box-sizing: border-box; background: #101923f7; border: 1px solid #36536b; border-radius: 12px;
+        padding: 20px; box-shadow: 0 18px 60px #000a; }
+      #results-card h2 { margin: 0 0 12px; font-size: 22px; }
+      #results-filters { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; }
+      #results-filters label { color: #91a9ba; font-size: 11px; }
+      #results-filters select { display: block; width: 100%; box-sizing: border-box; margin-top: 3px;
+        background: #09111a; color: #eff9ff; border: 1px solid #36536b; border-radius: 5px; padding: 8px; }
+      #results-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0; }
+      .result-stat { background: #09111a; border-radius: 6px; padding: 10px; color: #91a9ba; font-size: 11px; }
+      .result-stat strong { display: block; color: #eff9ff; font: 700 18px/1.3 monospace; }
+      #results-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+      #results-table th, #results-table td { padding: 7px 5px; border-bottom: 1px solid #ffffff12; text-align: right; }
+      #results-table th:first-child, #results-table td:first-child { text-align: left; }
+      #results-empty { color: #91a9ba; padding: 20px 0; text-align: center; }
+      #results-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+      #results-actions button { background: #1d5275; color: white; border: 1px solid #377ba5; border-radius: 5px;
+        padding: 8px 12px; cursor: pointer; }
+      #results-clear { background: #542a2a !important; border-color: #854747 !important; }
+      @media (max-width: 620px) {
+        #results-filters { grid-template-columns: 1fr; }
+        #results-summary { grid-template-columns: repeat(2, 1fr); }
+        #results-table th:nth-child(2), #results-table td:nth-child(2) { display: none; }
+      }
     </style>
   </head>
   <body>
@@ -120,6 +148,7 @@
     <button id="config-toggle" type="button" aria-expanded="false" aria-controls="panel">CONFIG</button>
     <button id="track-toggle" type="button">TRACK</button>
     <button id="multi-toggle" type="button">MULTI</button>
+    <button id="results-toggle" type="button">RESULTS</button>
     <button id="race-toggle" type="button" aria-pressed="false" disabled>RACE</button>
     <select id="race-mode" aria-label="race mode">
       <option value="practice">PRACTICE</option>
@@ -146,6 +175,23 @@
         </div>
         <div id="multi-error"></div>
         <button id="multi-close" class="secondary" type="button">Close</button>
+      </div>
+    </div>
+    <div id="race-results" role="dialog" aria-modal="true" aria-label="race results">
+      <div id="results-card">
+        <h2>Race results</h2>
+        <div id="results-filters">
+          <label>TRACK<select id="results-track"></select></label>
+          <label>AIRCRAFT<select id="results-aircraft"></select></label>
+          <label>MODE<select id="results-mode">
+            <option value="practice">Practice</option><option value="qualifying">Qualifying</option>
+            <option value="time-trial">Time trial</option><option value="race">Race</option>
+          </select></label>
+        </div>
+        <div id="results-summary"></div>
+        <div id="results-empty">No sessions recorded for this combination yet.</div>
+        <table id="results-table"><thead><tr><th>DATE</th><th>STATUS</th><th>LAPS</th><th>BEST LAP</th><th>BEST 3</th><th>TOTAL</th></tr></thead><tbody></tbody></table>
+        <div id="results-actions"><button id="results-export" type="button">Export CSV</button><button id="results-clear" type="button">Clear history</button><button id="results-close" type="button">Close</button></div>
       </div>
     </div>
     <div id="panel"></div>

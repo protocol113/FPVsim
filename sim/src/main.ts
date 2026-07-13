@@ -18,7 +18,8 @@ import {
   createTrackPackage, inferRaceCheckpointIds, type AuthoredRace, type TrackPackage,
 } from './map/track-package';
 import {
-  loadRaceResults, personalBests, RaceScorer, storeRaceResult, type RaceMode, type RaceResult,
+  clearRaceResults, loadRaceResults, personalBests, RaceScorer, storeRaceResult, summarizeRaceHistory,
+  type RaceMode, type RaceResult,
 } from './race/results';
 import {
   bestGhost, GhostRecorder, loadGhosts, sampleGhost, storeBestGhost, type GhostLap,
@@ -87,6 +88,16 @@ const raceStart = document.getElementById('race-start') as HTMLButtonElement;
 const raceHud = document.getElementById('race-hud')!;
 const multiToggle = document.getElementById('multi-toggle') as HTMLButtonElement;
 const multiplayerEl = document.getElementById('multiplayer')!;
+const resultsToggle = document.getElementById('results-toggle') as HTMLButtonElement;
+const resultsEl = document.getElementById('race-results')!;
+const resultsTrack = document.getElementById('results-track') as HTMLSelectElement;
+const resultsAircraft = document.getElementById('results-aircraft') as HTMLSelectElement;
+const resultsMode = document.getElementById('results-mode') as HTMLSelectElement;
+const resultsSummary = document.getElementById('results-summary')!;
+const resultsTable = document.getElementById('results-table') as HTMLTableElement;
+const resultsBody = resultsTable.tBodies[0];
+const resultsEmpty = document.getElementById('results-empty')!;
+const resultsClear = document.getElementById('results-clear') as HTMLButtonElement;
 
 const RATE_AXES = ['roll', 'pitch', 'yaw'] as const;
 const RATE_COLS = [
@@ -268,6 +279,85 @@ const formatRaceTime = (us: number): string => {
   const minutes = Math.floor(totalMs / 60_000);
   return `${minutes}:${String(Math.floor(totalMs / 1_000) % 60).padStart(2, '0')}.${String(totalMs % 1_000).padStart(3, '0')}`;
 };
+
+function resultTime(us: number | null): string { return us === null ? '—' : formatRaceTime(us); }
+
+function refreshRaceResults(resetScope = false): void {
+  const results = loadRaceResults();
+  const tracks = new Map<string, string>([[currentRaceTrackId, currentRaceTrackName]]);
+  for (const result of results) tracks.set(result.trackId, result.trackName);
+  const selectedTrack = !resetScope && tracks.has(resultsTrack.value) ? resultsTrack.value : currentRaceTrackId;
+  resultsTrack.replaceChildren(...[...tracks].map(([id, name]) => new Option(name, id)));
+  resultsTrack.value = selectedTrack;
+
+  if (!resultsAircraft.options.length) {
+    resultsAircraft.replaceChildren(...AIRCRAFT_PROFILE_LIST.map((profile) => new Option(profile.label, profile.id)));
+  }
+  if (resetScope || !isAircraftProfileId(resultsAircraft.value)) resultsAircraft.value = activeAircraftId;
+  if (resetScope || !['practice', 'qualifying', 'time-trial', 'race'].includes(resultsMode.value)) {
+    resultsMode.value = raceMode;
+  }
+
+  const mode = resultsMode.value as RaceMode;
+  const { summary, recent } = summarizeRaceHistory(results, resultsTrack.value, resultsAircraft.value, mode);
+  const cards = [
+    ['BEST LAP', resultTime(summary.bestLapUs)],
+    ['BEST 3', resultTime(summary.bestThreeUs)],
+    ['BEST TOTAL', resultTime(summary.bestRaceUs)],
+    ['SESSIONS / LAPS', `${summary.sessions} / ${summary.laps}`],
+  ];
+  resultsSummary.replaceChildren(...cards.map(([label, value]) => {
+    const card = document.createElement('div'); card.className = 'result-stat';
+    const strong = document.createElement('strong'); strong.textContent = value;
+    card.append(label, strong); return card;
+  }));
+  resultsBody.replaceChildren(...recent.slice(0, 50).map((result) => {
+    const row = document.createElement('tr');
+    const values = [
+      new Date(result.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
+      result.status.toUpperCase(), String(result.laps.length), resultTime(result.bestLapUs),
+      resultTime(result.bestThreeUs), resultTime(result.raceUs),
+    ];
+    row.replaceChildren(...values.map((value) => { const cell = document.createElement('td'); cell.textContent = value; return cell; }));
+    return row;
+  }));
+  resultsTable.style.display = recent.length ? '' : 'none';
+  resultsEmpty.style.display = recent.length ? 'none' : '';
+  resultsClear.disabled = raceTimingEnabled;
+  resultsClear.textContent = raceTimingEnabled ? 'Finish session to clear' : 'Clear history';
+  resultsClear.dataset.confirm = '';
+}
+
+function closeRaceResults(): void { resultsEl.classList.remove('open'); }
+
+resultsToggle.addEventListener('click', () => { refreshRaceResults(true); resultsEl.classList.add('open'); });
+document.getElementById('results-close')!.addEventListener('click', closeRaceResults);
+resultsEl.addEventListener('click', (event) => { if (event.target === resultsEl) closeRaceResults(); });
+for (const select of [resultsTrack, resultsAircraft, resultsMode]) select.addEventListener('change', () => refreshRaceResults());
+resultsClear.addEventListener('click', () => {
+  if (raceTimingEnabled) return;
+  if (resultsClear.dataset.confirm !== 'yes') {
+    resultsClear.dataset.confirm = 'yes'; resultsClear.textContent = 'Click again to clear everything'; return;
+  }
+  clearRaceResults(); refreshRaceResults();
+});
+document.getElementById('results-export')!.addEventListener('click', () => {
+  const { recent } = summarizeRaceHistory(
+    loadRaceResults(), resultsTrack.value, resultsAircraft.value, resultsMode.value as RaceMode,
+  );
+  const quote = (value: unknown): string => `"${String(value ?? '').replaceAll('"', '""')}"`;
+  const lines = [['date', 'track', 'aircraft', 'mode', 'status', 'laps', 'best_lap_s', 'best_three_s', 'total_s'],
+    ...recent.map((result) => [
+      result.at, result.trackName, result.aircraftId, result.mode, result.status, result.laps.length,
+      result.bestLapUs === null ? '' : result.bestLapUs / 1e6,
+      result.bestThreeUs === null ? '' : result.bestThreeUs / 1e6,
+      result.raceUs === null ? '' : result.raceUs / 1e6,
+    ])];
+  const url = URL.createObjectURL(new Blob([lines.map((line) => line.map(quote).join(',')).join('\n')], { type: 'text/csv' }));
+  const link = document.createElement('a'); link.href = url; link.download = 'fpvsim-race-results.csv'; link.click();
+  URL.revokeObjectURL(url);
+});
+window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && resultsEl.classList.contains('open')) closeRaceResults(); });
 
 // ---------------- multiplayer lobby ----------------
 
@@ -631,6 +721,7 @@ function persistRaceResult(status: RaceResult['status'], raceUs: number | null):
   const results = storeRaceResult(result);
   const bests = personalBests(results, currentRaceTrackId, activeAircraftId, raceMode);
   racePersonalBestLapUs = bests.lapUs ?? 0;
+  if (resultsEl.classList.contains('open')) refreshRaceResults();
 }
 
 function armingBlockText(flags: number): string {
