@@ -1,7 +1,9 @@
 import { createServer, type Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import { attachMultiplayerRelay, type MultiplayerRelay } from '../../../multiplayer-relay';
+import {
+  attachMultiplayerRelay, type MultiplayerRelay, type MultiplayerRelayOptions,
+} from '../../../multiplayer-relay';
 import { MULTIPLAYER_PROTOCOL_VERSION, type LobbyRules, type ServerMessage } from '../protocol';
 
 const rules: LobbyRules = {
@@ -23,15 +25,15 @@ afterEach(async () => {
   server = undefined;
 });
 
-async function openClient(): Promise<WebSocket> {
+async function openClient(origin?: string, options?: MultiplayerRelayOptions): Promise<WebSocket> {
   if (!server) {
     server = createServer();
-    relay = attachMultiplayerRelay(server);
+    relay = attachMultiplayerRelay(server, '/__multiplayer', options);
     await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   }
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('No relay address');
-  const socket = new WebSocket(`ws://127.0.0.1:${address.port}/__multiplayer`);
+  const socket = new WebSocket(`ws://127.0.0.1:${address.port}/__multiplayer`, origin ? { headers: { Origin: origin } } : undefined);
   sockets.push(socket);
   await new Promise<void>((resolve, reject) => {
     socket.once('open', resolve);
@@ -72,5 +74,14 @@ describe('WebSocket multiplayer relay', () => {
     const response = nextMessage(client);
     client.send('{bad');
     expect(await response).toEqual({ type: 'error', code: 'BAD_MESSAGE', message: 'Invalid multiplayer message.' });
+  });
+
+  it('rejects unapproved browser origins', async () => {
+    await expect(openClient('https://evil.example', { allowedOrigins: ['https://fpvsim.example'] })).rejects.toThrow();
+  });
+
+  it('caps concurrent clients from one network address', async () => {
+    await openClient(undefined, { maxClientsPerAddress: 1 });
+    await expect(openClient()).rejects.toThrow();
   });
 });

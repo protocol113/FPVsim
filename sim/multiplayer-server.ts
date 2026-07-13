@@ -12,7 +12,9 @@ const server = createServer((request, response) => {
   response.end('Not found');
 });
 
-const relay = attachMultiplayerRelay(server);
+const allowedOrigins = (process.env.FPVSIM_ALLOWED_ORIGINS ?? '')
+  .split(',').map((origin) => origin.trim()).filter(Boolean);
+const relay = attachMultiplayerRelay(server, '/__multiplayer', { allowedOrigins });
 server.listen(port, () => console.log(`[multiplayer] listening on :${port}/__multiplayer`));
 
 const shutdown = (): void => {

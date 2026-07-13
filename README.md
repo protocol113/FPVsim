@@ -78,9 +78,12 @@ cd sim
 npm run multiplayer     # port 5174 by default
 ```
 
-Set `FPVSIM_MULTIPLAYER_PORT` to change its port. Flight control and physics
-remain local to each pilot; the relay carries validated lobby and pose state,
-so network jitter never enters Betaflight's 8 kHz loop.
+Set `FPVSIM_MULTIPLAYER_PORT` to change its port. For a public relay, set
+`FPVSIM_ALLOWED_ORIGINS` to a comma-separated list of permitted `https://`
+site origins. The relay also enforces global/per-address connection limits,
+payload and message-rate bounds, and heartbeat cleanup. Flight control and
+physics remain local to each pilot, so network jitter never enters
+Betaflight's 8 kHz loop.
 
 Creating a room packages the exact collider-complete track plus its race route,
 terrain seed/theme/relief, aircraft, damage policy, mode, laps, and starting

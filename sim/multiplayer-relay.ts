@@ -8,6 +8,8 @@ interface ClientRecord {
   socket: WebSocket;
   roomCode?: string;
   messages: number[];
+  address: string;
+  alive: boolean;
 }
 
 export interface MultiplayerRelay {
@@ -15,10 +17,22 @@ export interface MultiplayerRelay {
   clientCount(): number;
 }
 
-export function attachMultiplayerRelay(server: HttpServer, path = '/__multiplayer'): MultiplayerRelay {
+export interface MultiplayerRelayOptions {
+  allowedOrigins?: readonly string[];
+  maxClients?: number;
+  maxClientsPerAddress?: number;
+  heartbeatMs?: number;
+}
+
+export function attachMultiplayerRelay(
+  server: HttpServer, path = '/__multiplayer', options: MultiplayerRelayOptions = {},
+): MultiplayerRelay {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MULTIPLAYER_MESSAGE_BYTES });
   const rooms = new MultiplayerRooms();
   const clients = new Map<string, ClientRecord>();
+  const allowedOrigins = new Set(options.allowedOrigins ?? []);
+  const maxClients = Math.max(1, options.maxClients ?? 512);
+  const maxClientsPerAddress = Math.max(1, options.maxClientsPerAddress ?? 8);
 
   const send = (record: ClientRecord | undefined, message: ServerMessage): void => {
     if (record?.socket.readyState === WebSocket.OPEN) record.socket.send(encodeMessage(message));
@@ -51,12 +65,28 @@ export function attachMultiplayerRelay(server: HttpServer, path = '/__multiplaye
   server.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
     if (url.pathname !== path) return;
+    const origin = request.headers.origin;
+    if (allowedOrigins.size > 0 && (!origin || !allowedOrigins.has(origin))) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const address = request.socket.remoteAddress ?? 'unknown';
+    const fromAddress = [...clients.values()].filter((client) => client.address === address).length;
+    if (clients.size >= maxClients || fromAddress >= maxClientsPerAddress) {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 5\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, request));
   });
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, request) => {
     const id = randomUUID().replaceAll('-', '');
-    clients.set(id, { socket, messages: [] });
+    clients.set(id, {
+      socket, messages: [], address: request.socket.remoteAddress ?? 'unknown', alive: true,
+    });
+    socket.on('pong', () => { const record = clients.get(id); if (record) record.alive = true; });
 
     socket.on('message', (data, binary) => {
       const record = clients.get(id);
@@ -82,8 +112,18 @@ export function attachMultiplayerRelay(server: HttpServer, path = '/__multiplaye
     });
   });
 
+  const heartbeat = setInterval(() => {
+    for (const record of clients.values()) {
+      if (!record.alive) { record.socket.terminate(); continue; }
+      record.alive = false;
+      record.socket.ping();
+    }
+  }, Math.max(5_000, options.heartbeatMs ?? 30_000));
+  heartbeat.unref();
+
   return {
     close: () => new Promise((resolve) => {
+      clearInterval(heartbeat);
       for (const { socket } of clients.values()) socket.close(1001, 'Server shutting down');
       wss.close(() => resolve());
     }),
