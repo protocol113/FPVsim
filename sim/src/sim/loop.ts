@@ -138,9 +138,10 @@ export class SimLoop {
             p.vibHarm3Scale * Math.sin(3 * base));
         const bend = q.propBend[m];
         const missing = q.propBladesMissing[m];
+        const chunkLoss = q.propChunkLoss[m];
         const crumple = q.propCrumple[m];
         const delamination = q.armDelamination[m];
-        const damageSeverity = Math.abs(bend) + missing * 1.8 + crumple * 1.15;
+        const damageSeverity = Math.abs(bend) + missing * 1.8 + chunkLoss * 1.6 + crumple * 1.15;
         const damageAmp = amp1 * p.propDamageVibrationGain * damageSeverity * scale;
         // A healthy carbon arm is stiff; delamination lowers its local mode
         // toward the rotor forcing frequency and raises its Q. This produces a

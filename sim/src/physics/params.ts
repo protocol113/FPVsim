@@ -102,6 +102,8 @@ export interface PhysicsParams {
   propDamageVibrationGain: number; // extra RPM-tracked gyro vibration at full bend
   propCrumpleThreshold: number; // equivalent contact delta-v for blade crumpling, m/s
   propBladeBreakThreshold: number; // equivalent contact delta-v for snapping a blade, m/s
+  propBrittleness: number; // 0 = flexible laminate, 1 = brittle fracture before bending
+  propChunkLossGain: number; // fraction of one blade lost per excess fracture m/s
   propImbalanceForceScale: number; // transmitted rotating imbalance force scale
   armDelaminationThreshold: number; // equivalent contact delta-v where arm laminate starts loosening
   armDelaminationGain: number; // permanent delamination accumulated per excess m/s
@@ -198,6 +200,8 @@ export const defaultParams: PhysicsParams = {
   propDamageVibrationGain: 12,
   propCrumpleThreshold: 4.5,
   propBladeBreakThreshold: 7.5,
+  propBrittleness: 0,
+  propChunkLossGain: 0.12,
   propImbalanceForceScale: 0.012,
   armDelaminationThreshold: 4.0,
   armDelaminationGain: 0.09,

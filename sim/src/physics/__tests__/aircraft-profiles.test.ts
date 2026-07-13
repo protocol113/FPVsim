@@ -82,6 +82,17 @@ describe('aircraft profiles', () => {
     expect(aer.vibHarm3Scale).toBe(0);
   });
 
+  it('models AER tube arms and brittle carbon-filled props distinctly', () => {
+    const aer = AIRCRAFT_PROFILES['aer-elite-11'].params;
+    const five = AIRCRAFT_PROFILES['justin-5'].params;
+    expect(aer.armDelaminationThreshold).toBeGreaterThan(five.armDelaminationThreshold * 2);
+    expect(aer.armDelaminationGain).toBeLessThan(five.armDelaminationGain * 0.2);
+    expect(aer.propBrittleness).toBe(1);
+    expect(aer.propBendGain).toBeLessThan(five.propBendGain * 0.1);
+    expect(aer.propBladeBreakThreshold).toBeLessThan(five.propBladeBreakThreshold);
+    expect(aer.propCrumpleThreshold).toBeGreaterThan(five.propCrumpleThreshold * 4);
+  });
+
   it('models tri-blade racers as laterally grippier than the AER bi-blade', () => {
     const aerGrip = AIRCRAFT_PROFILES['aer-elite-11'].params.rotorDragCoeff[0];
     expect(AIRCRAFT_PROFILES['justin-5'].params.rotorDragCoeff[0]).toBeGreaterThan(aerGrip * 2);
@@ -249,6 +260,21 @@ describe('aircraft profiles', () => {
     expect([...quad.s.propBend]).toEqual(bendAfter);
   });
 
+  it('shatters an exposed AER blade without flexible-prop or plate-arm damage', () => {
+    const p = AIRCRAFT_PROFILES['aer-elite-11'].params;
+    const quad = new QuadDynamics(p);
+    quad.crashEnabled = false;
+    quad.reset(0);
+    quad.s.position[2] = 0;
+    quad.s.velocity = [20, 0, 0.5];
+    quad.s.motorOmega.fill(700);
+    quad.step([0.5, 0.5, 0.5, 0.5], 1 / p.physicsRateHz);
+    expect(Math.max(...quad.s.propChunkLoss)).toBeGreaterThan(0.2);
+    expect(Math.max(...Array.from(quad.s.propBend, Math.abs))).toBeLessThan(0.02);
+    expect(Math.max(...quad.s.propCrumple)).toBe(0);
+    expect(Math.max(...quad.s.armDelamination)).toBe(0);
+  });
+
   it('bent props lose local thrust and a severe downward bend binds', () => {
     const p = AIRCRAFT_PROFILES['justin-5'].params;
     const quad = new QuadDynamics(p);
@@ -281,11 +307,16 @@ describe('aircraft profiles', () => {
     expect(quad.out.thrust[1]).toBeLessThan(quad.out.thrust[2] * 0.58);
     expect(quad.out.thrust[0]).toBeGreaterThan(0);
     expect(quad.out.thrust[1]).toBeGreaterThan(0);
+    quad.s.propChunkLoss[2] = 0.7;
+    quad.s.motorOmega.fill(1500);
+    quad.step([0.5, 0.5, 0.5, 0.5], 1 / p.physicsRateHz);
+    expect(quad.out.thrust[2]).toBeLessThan(quad.out.thrust[3]);
     quad.s.armDelamination[2] = 0.7;
     quad.s.lensCrackSeverity = 0.8;
     quad.s.cameraDefocus = 0.6;
     quad.reset(100);
     expect([...quad.s.propBladesMissing]).toEqual([0, 0, 0, 0]);
+    expect([...quad.s.propChunkLoss]).toEqual([0, 0, 0, 0]);
     expect([...quad.s.propCrumple]).toEqual([0, 0, 0, 0]);
     expect([...quad.s.armDelamination]).toEqual([0, 0, 0, 0]);
     expect(quad.s.lensCrackSeverity).toBe(0);

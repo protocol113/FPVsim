@@ -111,6 +111,8 @@ pattern is reproducible for feel comparisons.
 | `propDamageVibrationGain` | 12 | – | Extra gyro vibration at full bend, before the real Betaflight filters: dominant RPM 1/rev imbalance, smaller blade-pass content, and harmonic-rich blade/arm contact pulses for downward bends. All components track each motor's analytic phase at 8 kHz. |
 | `propCrumpleThreshold` | 4.5 | m/s equivalent | Oblique exposed-blade impact severity where a blade folds/crumples. Crumpling reduces thrust and spreads gyro energy across multiple RPM harmonics. |
 | `propBladeBreakThreshold` | 7.5 | m/s equivalent | Near-direct exposed-blade impact severity that snaps a blade. Each missing blade removes its share of disk thrust and creates severe 1/rev imbalance. |
+| `propBrittleness` | 0 | – | Material failure blend: 0 keeps flexible bend/crumple behavior; 1 fractures exposed blade area before appreciable bending. The AER carbon-filled APC-E profile uses 1. |
+| `propChunkLossGain` | 0.12 | blade fraction/(m/s) | Brittle fracture growth above the break threshold. Lost area is a continuous fraction of one blade, reducing local thrust and creating RPM² imbalance without pretending the whole blade vanished. |
 | `propImbalanceForceScale` | 0.012 | – | Fraction of theoretical rotor mass-imbalance force transmitted through blade flex, bearings, and frame compliance into the rigid body. Higher makes damaged props visibly shake the camera/body; force follows actual rotor phase and RPM², so filters cannot remove the physical motion. |
 | `armDelaminationThreshold` | 4.0 | m/s equivalent | Arm impact severity where carbon laminate starts becoming locally compliant. Delamination is persistent until reset/repair. |
 | `armDelaminationGain` | 0.09 | damage/(m/s) | How quickly a hard arm impact accumulates delamination. A loose arm lowers its structural mode from about 380 toward 190 Hz and increases resonance when motor RPM crosses it. |
@@ -135,6 +137,15 @@ the arm-mode gain rises/falls as that rotor crosses the delaminated arm's local
 190–380 Hz mode. In the fixed severe closed-loop gate, reducing the damaged
 motor from 25.0k to 6.7k RPM reduced camera RMS 0.71°→0.18° and actual body-rate
 error 2.54°/s→0.69°/s. Backing out is therefore a real recovery strategy.
+
+The AER has construction-specific crash behavior. Its tubular arms use a
+10 m/s delamination threshold and only 0.012 damage/(m/s), making local arm
+compliance far less likely than on a plate-arm racer. Its stiff carbon-filled
+APC-E bi-blades use brittle fracture at 4.6 m/s exposed-blade severity, almost
+no bend gain, and no plausible crumple path. A qualifying hit removes roughly
+22–95% of one blade's area in chunks; repeated hits can finish that blade.
+That lost area feeds thrust, 1/rev imbalance, gyro noise, rigid motion, and
+camera flex using the damaged motor's actual RPM.
 
 Short grass is visual only. Shared deterministic tall patches are 0.30–0.42 m
 high and can wrap individual props below the canopy. A snagged motor remains at

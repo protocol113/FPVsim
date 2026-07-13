@@ -107,6 +107,8 @@ export interface QuadState {
   propBound: boolean[];
   /** Number of blades physically missing from each prop. */
   propBladesMissing: Uint8Array;
+  /** Fraction of one blade's area lost as fractured chunks, 0..0.95. */
+  propChunkLoss: Float64Array;
   /** Permanent folded/crumpled blade severity, 0..1. */
   propCrumple: Float64Array;
   /** Permanent local carbon-arm delamination/compliance, 0..1. */
@@ -260,10 +262,20 @@ export class QuadDynamics {
     } else {
       direction = Math.sin(this.propAzimuth[nearest] - contactAngle) >= 0 ? 1 : -1;
     }
+    const exposedSeverity = equivalentDeltaSpeed * bladeAlignment;
+    if (p.propBrittleness > 0 && exposedSeverity >= p.propBladeBreakThreshold) {
+      const fractureExcess = exposedSeverity - p.propBladeBreakThreshold;
+      const chunk = Math.min(0.95, 0.22 + fractureExcess * p.propChunkLossGain);
+      this.s.propChunkLoss[nearest] = Math.min(0.95, this.s.propChunkLoss[nearest] + chunk);
+      // Brittle blades retain very little permanent flex after the impacted
+      // material separates; the lost area is the lasting failure mode.
+      this.s.propBend[nearest] *= 1 - p.propBrittleness;
+      this.s.propCrumple[nearest] *= 1 - p.propBrittleness;
+      return;
+    }
     const delta = Math.min(excess * p.propBendGain, 0.7) * direction;
     this.s.propBend[nearest] = Math.max(-1, Math.min(1, this.s.propBend[nearest] + delta));
     this.s.propBound[nearest] = this.s.propBend[nearest] <= -p.propBindBend;
-    const exposedSeverity = equivalentDeltaSpeed * bladeAlignment;
     if (exposedSeverity >= p.propBladeBreakThreshold && bladeAlignment > 0.82) {
       this.s.propBladesMissing[nearest] = Math.min(
         this.s.propBladesMissing[nearest] + 1,
@@ -357,6 +369,7 @@ export class QuadDynamics {
       propBend: new Float64Array(MOTOR_COUNT),
       propBound: [false, false, false, false],
       propBladesMissing: new Uint8Array(MOTOR_COUNT),
+      propChunkLoss: new Float64Array(MOTOR_COUNT),
       propCrumple: new Float64Array(MOTOR_COUNT),
       armDelamination: new Float64Array(MOTOR_COUNT),
       lensCrackSeverity: 0,
@@ -409,6 +422,7 @@ export class QuadDynamics {
     this.s.propBend.fill(0);
     this.s.propBound = [false, false, false, false];
     this.s.propBladesMissing.fill(0);
+    this.s.propChunkLoss.fill(0);
     this.s.propCrumple.fill(0);
     this.s.armDelamination.fill(0);
     this.s.lensCrackSeverity = 0;
@@ -542,10 +556,11 @@ export class QuadDynamics {
       // allowing the linear term to add thrust there creates a false cushion.
       const bend = s.propBend[i];
       const bendMagnitude = Math.abs(bend);
-      const missingFraction = s.propBladesMissing[i] / p.propBladeCount;
+      const missingFraction = (s.propBladesMissing[i] + s.propChunkLoss[i]) / p.propBladeCount;
       const crumple = s.propCrumple[i];
       const delamination = s.armDelamination[i];
-      const damageSeverity = bendMagnitude + s.propBladesMissing[i] * 1.8 + crumple * 1.15;
+      const damageSeverity = bendMagnitude + s.propBladesMissing[i] * 1.8
+        + s.propChunkLoss[i] * 1.6 + crumple * 1.15;
       const downwardBend = Math.max(-bend, 0);
       const armStrike = Math.max(
         (downwardBend - p.propArmStrikeBend) / Math.max(p.propBindBend - p.propArmStrikeBend, 1e-6),

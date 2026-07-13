@@ -251,6 +251,18 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
       motorKvRpmPerVolt: 700,
       motorRpmLimit: 10400,
       propBladeCount: 2,
+      // Carbon-filled APC-E blades are considerably stiffer and more brittle
+      // than the flexible polycarbonate props on the smaller racers. Impacts
+      // shed blade area in large chunks instead of accumulating bend/crumple.
+      propBrittleness: 1,
+      propBladeBreakThreshold: 4.6,
+      propChunkLossGain: 0.18,
+      propBendGain: 0.008,
+      propCrumpleThreshold: 20,
+      // The tubular arms tolerate impact without developing the plate-arm
+      // laminate compliance represented by the generic damage model.
+      armDelaminationThreshold: 10,
+      armDelaminationGain: 0.012,
       motorResistance: 0.035,
       // Published 17 g APC prop at 139.7 mm radius: blade-distribution
       // estimate plus motor bell. The old 1.8e-4 added enough actuator phase
