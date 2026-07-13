@@ -184,7 +184,7 @@ export class SimLoop {
         // the disturbance. This separate small angular displacement represents
         // real camera/plate/arm compliance that remains visible at render rate.
         // It is phase/RPM locked and proportional to actual structural damage.
-        const flexAmp = DEG2RAD * 0.7 * damageSeverity
+        const flexAmp = DEG2RAD * 0.595 * damageSeverity
           * Math.min(omega / this.omegaRef, 1.4) * armResonance;
         const flex = flexAmp * (
           0.72 * Math.sin(base + 0.25 * m)

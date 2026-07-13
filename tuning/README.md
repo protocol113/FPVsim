@@ -125,7 +125,7 @@ Camera shake is not an arbitrary screen effect. The rigid-body imbalance and
 correlated gyro-rate disturbance reach real Betaflight first; a separate small
 RPM/phase-locked angle represents camera plate, arm, and mount flex relative to
 the rigid body. Fixed light/moderate/severe debug patterns measure approximately
-0.08°/0.32°/1.12° camera RMS and 2.4°/s/3.9°/s/6.1°/s actual body-rate RMS at
+0.065°/0.269°/0.950° camera RMS and 2.4°/s/3.9°/s/6.1°/s actual body-rate RMS at
 the automated hover point. Delamination also removes 8–28% cyclic local thrust
 and wobbles its thrust vector, preventing severe visual shake from retaining
 healthy tracking authority.
@@ -135,7 +135,7 @@ throttle: gyro vibration and rigid imbalance scale approximately with that
 rotor's RPM², relative camera/arm flex scales with its RPM and resonance Q, and
 the arm-mode gain rises/falls as that rotor crosses the delaminated arm's local
 190–380 Hz mode. In the fixed severe closed-loop gate, reducing the damaged
-motor from 25.0k to 6.7k RPM reduced camera RMS 0.71°→0.18° and actual body-rate
+motor from 25.0k to 6.7k RPM reduced camera RMS 0.605°→0.155° and actual body-rate
 error 2.54°/s→0.69°/s. Backing out is therefore a real recovery strategy.
 
 The AER has construction-specific crash behavior. Its tubular arms use a
