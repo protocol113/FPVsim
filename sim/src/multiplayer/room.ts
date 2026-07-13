@@ -1,9 +1,11 @@
 import {
   MAX_CHAT_HISTORY,
+  MAX_SNAPSHOT_SPEED_MS,
   MAX_ROOM_PILOTS,
   type ClientMessage,
   type LobbyRules,
   type PilotStanding,
+  type PilotSnapshot,
   type RoomPilot,
   type RoomChatMessage,
   type ServerMessage,
@@ -22,6 +24,7 @@ interface Member extends RoomPilot {
   lastSnapshotSequence: number;
   lastSnapshotAtMs: number;
   chatTimesMs: number[];
+  lastSnapshot: PilotSnapshot | null;
 }
 
 interface Room {
@@ -97,8 +100,14 @@ export class MultiplayerRooms {
         const now = this.now();
         if (message.snapshot.sequence <= member!.lastSnapshotSequence) return [];
         if (now - member!.lastSnapshotAtMs < 12) return [];
+        if (!this.plausibleSnapshot(member!, message.snapshot, now)) return [];
         member!.lastSnapshotSequence = message.snapshot.sequence;
         member!.lastSnapshotAtMs = now;
+        member!.lastSnapshot = {
+          ...message.snapshot,
+          position: [...message.snapshot.position], rotation: [...message.snapshot.rotation],
+          velocity: [...message.snapshot.velocity], angularVelocity: [...message.snapshot.angularVelocity],
+        };
         return [{
           recipients: 'room', except: member!.connectionId ?? undefined,
           message: { type: 'snapshot', pilotId: member!.id, snapshot: message.snapshot },
@@ -216,7 +225,6 @@ export class MultiplayerRooms {
     member.connected = true;
     member.ready = member.host;
     member.lastSnapshotSequence = -1;
-    member.lastSnapshotAtMs = -Infinity;
     this.connections.set(id, member);
     return [{ recipients: [id], message: this.welcome(room, member) }, this.roster(code)];
   }
@@ -265,6 +273,7 @@ export class MultiplayerRooms {
       id: connectionId, name, host, ready: false, connected: true, spectator, roomCode: room.code,
       connectionId, reconnectToken: this.token(), lastSnapshotSequence: -1, lastSnapshotAtMs: -Infinity,
       chatTimesMs: [],
+      lastSnapshot: null,
     };
     room.members.set(member.id, member);
     this.connections.set(connectionId, member);
@@ -291,6 +300,26 @@ export class MultiplayerRooms {
 
   private error(id: string, code: string, message: string): RoomDelivery {
     return { recipients: [id], message: { type: 'error', code, message } };
+  }
+
+  private plausibleSnapshot(member: Member, snapshot: PilotSnapshot, now: number): boolean {
+    const previous = member.lastSnapshot;
+    if (!previous || !previous.armed || !snapshot.armed || previous.crashed || snapshot.crashed) return true;
+    const clientDt = (snapshot.clientTimeMs - previous.clientTimeMs) / 1_000;
+    const serverDt = Math.max(0, (now - member.lastSnapshotAtMs) / 1_000);
+    // A full-page reconnect may reset performance.now(), but reconnect must
+    // not reset the position envelope. Only the first resumed sequence may
+    // use server elapsed time as its clock baseline.
+    if (!(clientDt > 0) && member.lastSnapshotSequence !== -1) return false;
+    const elapsed = Math.min(2, Math.max(clientDt > 0 ? clientDt : 0, serverDt));
+    const distance = Math.hypot(
+      snapshot.position[0] - previous.position[0],
+      snapshot.position[1] - previous.position[1],
+      snapshot.position[2] - previous.position[2],
+    );
+    // Half a metre tolerates timestamp/network quantization; the slope still
+    // exceeds every modeled aircraft's level or terminal speed by a wide margin.
+    return distance <= 0.5 + MAX_SNAPSHOT_SPEED_MS * elapsed;
   }
 
   private newCode(): string {

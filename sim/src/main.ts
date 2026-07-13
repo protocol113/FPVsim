@@ -50,7 +50,7 @@ import { buildLeaderboardRows, visibleLeaderboardRows } from './multiplayer/lead
 import {
   decodeLobbyTrack, encodeLobbyTrack, hashLobbyConfiguration, verifyLobbyConfiguration,
 } from './multiplayer/configuration';
-import { definitionFromAuthoredRace, deriveRaceDefinition } from './race/tracker';
+import { definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses } from './race/tracker';
 import {
   loadTrainingRecords, storeTrainingRecord, TrainingSession, trainingRecordKey,
   type TrainingMode, type TrainingProgress,
@@ -953,7 +953,13 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
     hostRaceAuthority = definition
       ? new HostRaceAuthority({ ...definition, laps: multiplayer.state.rules?.laps ?? definition.laps }, sessionMode)
       : null;
-    hostRaceAuthority?.begin(multiplayer.state.pilots.filter((pilot) => !pilot.spectator).map((pilot) => pilot.id), goAt);
+    const pilotIds = multiplayer.state.pilots.filter((pilot) => !pilot.spectator).map((pilot) => pilot.id);
+    const grid = definition ? deriveStartGridPoses(definition, currentAuthoredRace?.startGrid ?? {
+      slots: multiplayer.state.rules?.gridSlots ?? pilotIds.length, spacingM: 1.5, setbackM: 4,
+    }) : [];
+    hostRaceAuthority?.begin(pilotIds, goAt, grid.slice(0, pilotIds.length).map((pose) => [
+      -pose.position[2], pose.position[0], -pose.position[1],
+    ]));
   }
   closeMultiplayer();
   raceGridSlot = Math.max(0, multiplayer.state.pilots.filter((pilot) => !pilot.spectator)

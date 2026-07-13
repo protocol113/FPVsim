@@ -100,10 +100,53 @@ describe('authoritative multiplayer rooms', () => {
     };
     expect(rooms.handle('host', { type: 'snapshot', snapshot: { ...base, sequence: 1 } })).toHaveLength(1);
     now += 5;
-    expect(rooms.handle('host', { type: 'snapshot', snapshot: { ...base, sequence: 2 } })).toEqual([]);
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: { ...base, sequence: 2, clientTimeMs: 105 } })).toEqual([]);
     now += 20;
-    expect(rooms.handle('host', { type: 'snapshot', snapshot: { ...base, sequence: 1 } })).toEqual([]);
-    expect(rooms.handle('host', { type: 'snapshot', snapshot: { ...base, sequence: 3 } })).toHaveLength(1);
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: { ...base, sequence: 1, clientTimeMs: 125 } })).toEqual([]);
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: { ...base, sequence: 3, clientTimeMs: 125 } })).toHaveLength(1);
+  });
+
+  it('drops impossible armed teleports but permits high-speed flight and disarmed resets', () => {
+    let now = 1_000;
+    const rooms = new MultiplayerRooms(() => now, () => 0);
+    rooms.handle('host', { type: 'create', version: 9, pilotName: 'H', rules });
+    const base = {
+      clientTimeMs: 1_000, position: [0, 0, 0] as const, rotation: [1, 0, 0, 0] as const,
+      velocity: [40, 0, 0] as const, angularVelocity: [0, 0, 0] as const, armed: true, crashed: false,
+    };
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: { ...base, sequence: 1 } })).toHaveLength(1);
+    now += 33;
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: {
+      ...base, sequence: 2, clientTimeMs: 1_033, position: [1.32, 0, 0],
+    } })).toHaveLength(1);
+    now += 33;
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: {
+      ...base, sequence: 3, clientTimeMs: 1_066, position: [20, 0, 0],
+    } })).toEqual([]);
+    now += 33;
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: {
+      ...base, sequence: 4, clientTimeMs: 1_099, position: [50, 0, 0], armed: false,
+    } })).toHaveLength(1);
+  });
+
+  it('does not let reconnect reset the armed-flight movement envelope', () => {
+    let now = 1_000;
+    const rooms = new MultiplayerRooms(() => now, () => 0, () => 'd'.repeat(32));
+    rooms.handle('host', { type: 'create', version: 9, pilotName: 'H', rules });
+    rooms.handle('host', { type: 'snapshot', snapshot: {
+      sequence: 1, clientTimeMs: 1_000, position: [0, 0, 0], rotation: [1, 0, 0, 0],
+      velocity: [0, 0, 0], angularVelocity: [0, 0, 0], armed: true, crashed: false,
+    } });
+    const disconnected = rooms.disconnect('host')!;
+    now += 33;
+    rooms.handle('resumed', {
+      type: 'resume', version: 9, roomCode: 'AAAAAA', pilotId: disconnected.pilotId,
+      reconnectToken: disconnected.reconnectToken,
+    });
+    expect(rooms.handle('resumed', { type: 'snapshot', snapshot: {
+      sequence: 1, clientTimeMs: 10, position: [20, 0, 0], rotation: [1, 0, 0, 0],
+      velocity: [0, 0, 0], angularVelocity: [0, 0, 0], armed: true, crashed: false,
+    } })).toEqual([]);
   });
 
   it('reserves a disconnected identity, then migrates host and removes the room on expiry', () => {

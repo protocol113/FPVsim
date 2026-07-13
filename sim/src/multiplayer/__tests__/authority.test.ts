@@ -46,10 +46,26 @@ describe('host race authority', () => {
     expect(authority.standings().filter((standing) => standing.dnf)).toHaveLength(2);
   });
 
+  it('marks a reported crash as DNF in a standing-start heat', () => {
+    const authority = new HostRaceAuthority(definition);
+    authority.begin(['pilot'], 1_000);
+    authority.update('pilot', { ...snapshot(1, 1_010, -1), crashed: true });
+    expect(authority.standings()[0]).toMatchObject({ dnf: true, finished: false });
+  });
+
   it('marks a pre-GO start-line crossing as DNF', () => {
     const authority = new HostRaceAuthority(definition);
     authority.begin(['pilot'], 1_000);
     authority.update('pilot', snapshot(1, 900, 1));
+    expect(authority.standings()[0].dnf).toBe(true);
+  });
+
+  it('requires the authored roster grid position during the final pre-GO window', () => {
+    const authority = new HostRaceAuthority(definition);
+    authority.begin(['pilot'], 10_000, [[-4, 0, -1]]);
+    authority.update('pilot', snapshot(1, 8_100, -4));
+    expect(authority.standings()[0].dnf).toBe(false);
+    authority.update('pilot', snapshot(2, 9_000, -20));
     expect(authority.standings()[0].dnf).toBe(true);
   });
 

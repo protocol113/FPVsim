@@ -6,6 +6,8 @@ export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
 export const MAX_CHAT_MESSAGE_LENGTH = 240;
 export const MAX_CHAT_HISTORY = 50;
+export const MAX_SNAPSHOT_SPEED_MS = 80;
+export const MAX_SNAPSHOT_ANGULAR_RATE_RAD_S = 30;
 
 export type Vec3Tuple = readonly [number, number, number];
 export type QuatTuple = readonly [number, number, number, number];
@@ -189,7 +191,9 @@ export function isPilotSnapshot(value: unknown): value is PilotSnapshot {
   if (typeof v.armed !== 'boolean' || typeof v.crashed !== 'boolean') return false;
   const q = v.rotation;
   const normSquared = q.reduce((sum, component) => sum + component * component, 0);
-  return normSquared >= 0.81 && normSquared <= 1.21;
+  return normSquared >= 0.81 && normSquared <= 1.21
+    && Math.hypot(...v.velocity) <= MAX_SNAPSHOT_SPEED_MS
+    && Math.hypot(...v.angularVelocity) <= MAX_SNAPSHOT_ANGULAR_RATE_RAD_S;
 }
 
 function isStanding(value: unknown): value is PilotStanding {

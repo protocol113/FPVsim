@@ -73,6 +73,8 @@ describe('multiplayer protocol boundary', () => {
     expect(isPilotSnapshot({ ...snapshot, rotation: [0, 0, 0, 0] })).toBe(false);
     expect(isPilotSnapshot({ ...snapshot, position: [Number.NaN, 0, 0] })).toBe(false);
     expect(isPilotSnapshot({ ...snapshot, velocity: [1001, 0, 0] })).toBe(false);
+    expect(isPilotSnapshot({ ...snapshot, velocity: [81, 0, 0] })).toBe(false);
+    expect(isPilotSnapshot({ ...snapshot, angularVelocity: [31, 0, 0] })).toBe(false);
   });
 
   it('rejects malformed, oversized, and unsupported messages', () => {

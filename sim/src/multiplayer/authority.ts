@@ -8,6 +8,7 @@ interface PilotState {
   standing: PilotStanding;
   seenArmed: boolean;
   lapsMs: number[];
+  expectedStartNed: readonly [number, number, number] | null;
 }
 
 /** Host-derived timing for every multiplayer session mode. */
@@ -22,7 +23,10 @@ export class HostRaceAuthority {
       : definition;
   }
 
-  begin(pilotIds: readonly string[], serverTimeMs: number): void {
+  begin(
+    pilotIds: readonly string[], serverTimeMs: number,
+    startPositionsNed: readonly (readonly [number, number, number])[] = [],
+  ): void {
     this.pilots.clear();
     this.startedAtMs = serverTimeMs;
     const standingStart = this.mode === 'race' || this.mode === 'time-trial';
@@ -32,7 +36,7 @@ export class HostRaceAuthority {
         raceTimeMs: null, bestLapMs: null, bestThreeMs: null,
       };
       const state: PilotState = {
-        standing, seenArmed: false, lapsMs: [],
+        standing, seenArmed: false, lapsMs: [], expectedStartNed: startPositionsNed[this.pilots.size] ?? null,
         tracker: new RaceTracker(this.timedDefinition, (event) => this.accept(standing, event)),
       };
       if (standingStart) state.tracker.beginAt(Math.round(serverTimeMs * 1_000));
@@ -45,6 +49,18 @@ export class HostRaceAuthority {
     if (!pilot || snapshot.clientTimeMs < this.startedAtMs - 15_000) return;
     const standingStart = this.mode === 'race' || this.mode === 'time-trial';
     if (snapshot.clientTimeMs < this.startedAtMs) {
+      if (standingStart && snapshot.clientTimeMs >= this.startedAtMs - 2_000 && pilot.expectedStartNed) {
+        const distance = Math.hypot(
+          snapshot.position[0] - pilot.expectedStartNed[0],
+          snapshot.position[1] - pilot.expectedStartNed[1],
+          snapshot.position[2] - pilot.expectedStartNed[2],
+        );
+        if (distance > 3) {
+          pilot.standing.dnf = true;
+          pilot.tracker.stop();
+          return;
+        }
+      }
       if (standingStart && checkpointProgressNed(snapshot.position, this.definition.checkpoints[0]) > 0.08) {
         pilot.standing.dnf = true;
         pilot.tracker.stop();
@@ -58,6 +74,11 @@ export class HostRaceAuthority {
       return;
     }
     if (snapshot.armed) pilot.seenArmed = true;
+    if (standingStart && snapshot.crashed) {
+      pilot.standing.dnf = true;
+      pilot.tracker.stop();
+      return;
+    }
     if (standingStart && !snapshot.armed
       && (pilot.seenArmed || snapshot.clientTimeMs > this.startedAtMs + 1_000)) {
       pilot.standing.dnf = true;

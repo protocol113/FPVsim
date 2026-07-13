@@ -118,6 +118,14 @@ payload and message-rate bounds, and heartbeat cleanup. Flight control and
 physics remain local to each pilot, so network jitter never enters
 Betaflight's 8 kHz loop.
 
+Race snapshots are constrained to the modeled fleet's physical speed and body
+rate envelope. During armed flight the relay rejects impossible position jumps
+using both server and client elapsed time, including across reconnects. For
+standing starts, the host timing authority also verifies each roster slot
+against the exact authored grid during the final two seconds before GO; a
+reported crash, false start, off-grid start, disarm, or disconnect becomes a
+DNF. These checks protect timing/presentation without steering local flight.
+
 The same service exposes the community track catalog at `/api/tracks`; the Vite
 development server embeds an equivalent local catalog. Standalone persistence
 defaults to `~/.fpvsim-work/community-tracks.json` and can be changed with
