@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gate, flag } from '../course';
+import { createCourseItem, gate, flag } from '../course';
 import {
   applyCourseTransformUpdates, createSnappedCourseItem, snap, TrackEditHistory, translatedSelection,
 } from '../editor-state';
@@ -46,5 +46,15 @@ describe('track editor state', () => {
     expect(transformed.map((item) => item.size)).toEqual([3, 4]);
     expect(transformed.every((item) => item.colliders.length > 0)).toBe(true);
     expect(course.map((item) => item.position)).toEqual([[0, 0, 0], [2, 0, 3]]);
+  });
+
+  it('resizes compound prefabs without collapsing their topology into a generic wall', () => {
+    const tunnel = createCourseItem('tunnel', 0, 0);
+    tunnel.id = 'tunnel-id';
+    const resized = applyCourseTransformUpdates([tunnel], [
+      { index: 0, position: [2, 0, -3], rotation: [0, 0, 0, 1], size: 6 },
+    ], 0.1)[0];
+    expect(resized).toMatchObject({ id: 'tunnel-id', assetId: 'tunnel', size: 6 });
+    expect(resized.colliders).toHaveLength(15);
   });
 });

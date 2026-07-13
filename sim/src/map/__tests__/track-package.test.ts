@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { arch, gate, wall } from '../course';
+import { arch, createCourseItem, gate, wall } from '../course';
 import {
   createTrackPackage, decodeTrackShare, encodeTrackShare, parseTrackPackage, trackDownloadName, validCourse,
 } from '../track-package';
 
 describe('portable track packages', () => {
   it('round-trips exact collider geometry through a compressed share code', async () => {
-    const original = createTrackPackage('Sunday GP', [gate(12, -4, 35, 1.52), wall(-8, 9, 90)]);
+    const original = createTrackPackage('Sunday GP', [
+      gate(12, -4, 35, 1.52), wall(-8, 9, 90), createCourseItem('tunnel', 15, -20),
+    ]);
     const code = await encodeTrackShare(original);
     const decoded = await decodeTrackShare(code);
     expect(decoded).toEqual(original);
@@ -63,6 +65,9 @@ describe('portable track packages', () => {
     const malformed = structuredClone(course);
     malformed[0].colliders[0].center[0] = Number.NaN;
     expect(validCourse(malformed)).toBe(false);
+    const badAsset = structuredClone(course) as unknown as Array<Record<string, unknown>>;
+    badAsset[0].assetId = 'stolen-prefab';
+    expect(validCourse(badAsset)).toBe(false);
     expect(() => parseTrackPackage({ format: 'fpvsim-track', version: 99, course })).toThrow();
   });
 

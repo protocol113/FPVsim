@@ -50,6 +50,8 @@ export interface CourseItem {
    */
   size: number;
   colliders: ColliderSpec[];
+  /** Editor factory identity; optional for legacy/directly-authored items. */
+  assetId?: CourseAssetId;
 }
 
 const d2r = (d: number): number => (d * Math.PI) / 180;
@@ -148,11 +150,15 @@ export function hurdle(x: number, z: number, yawDeg = 0, width = 4, height = 1.8
   };
 }
 
-export type CourseAssetId = 'gate-5ft' | 'gate-large' | 'dive-gate' | 'flag' | 'pylon' | 'crate' | 'arch' | 'wall' | 'hurdle';
+export type CourseAssetId =
+  | 'gate-5ft' | 'gate-large' | 'raised-gate' | 'dive-gate'
+  | 'flag' | 'pylon' | 'crate' | 'arch' | 'wall' | 'hurdle'
+  | 'double-frame' | 'chicane' | 'tunnel' | 'split-s-tower';
 
 export const COURSE_ASSET_CATALOG: ReadonlyArray<{ id: CourseAssetId; label: string }> = [
   { id: 'gate-5ft', label: '5 ft race gate' },
   { id: 'gate-large', label: '4 m large gate' },
+  { id: 'raised-gate', label: 'raised race gate' },
   { id: 'dive-gate', label: 'pitched dive gate' },
   { id: 'flag', label: 'race flag' },
   { id: 'pylon', label: 'inflatable pylon' },
@@ -160,14 +166,20 @@ export const COURSE_ASSET_CATALOG: ReadonlyArray<{ id: CourseAssetId; label: str
   { id: 'arch', label: 'start/finish arch' },
   { id: 'wall', label: 'sponsor wall' },
   { id: 'hurdle', label: 'limbo hurdle' },
+  { id: 'double-frame', label: 'double practice frame' },
+  { id: 'chicane', label: 'three-panel chicane' },
+  { id: 'tunnel', label: 'practice tunnel' },
+  { id: 'split-s-tower', label: 'split-S tower' },
 ];
 
-export function createCourseItem(id: CourseAssetId, x: number, z: number, yawDeg = 0): CourseItem {
-  switch (id) {
-    case 'gate-5ft': return gate(x, z, yawDeg, 1.52, 2.1);
-    case 'gate-large': return gate(x, z, yawDeg, 4, 3.2);
+export function createCourseItem(id: CourseAssetId, x: number, z: number, yawDeg = 0, size?: number): CourseItem {
+  const item: CourseItem = (() => { switch (id) {
+    case 'gate-5ft': return gate(x, z, yawDeg, size ?? 1.52, Math.max(2.1, (size ?? 1.52) / 2 + 0.55));
+    case 'gate-large': return gate(x, z, yawDeg, size ?? 4, Math.max(3.2, (size ?? 4) / 2 + 0.8));
+    case 'raised-gate': return gate(x, z, yawDeg, size ?? 1.52, Math.max(4.2, (size ?? 1.52) / 2 + 2.4));
     case 'dive-gate': {
-      const item = gate(x, z, yawDeg, 1.52, 2.1);
+      const aperture = size ?? 1.52;
+      const item = gate(x, z, yawDeg, aperture, Math.max(2.1, aperture / 2 + 0.55));
       const pitch = d2r(60), yaw = d2r(yawDeg);
       const sx = Math.sin(pitch / 2), cx = Math.cos(pitch / 2);
       const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2);
@@ -175,13 +187,56 @@ export function createCourseItem(id: CourseAssetId, x: number, z: number, yawDeg
       item.rotation = [cy * sx, sy * cx, -sy * sx, cy * cx];
       return item;
     }
-    case 'flag': return flag(x, z, yawDeg, 3);
-    case 'pylon': return pylon(x, z, 8);
-    case 'crate': return box(x, z, 3, yawDeg);
-    case 'arch': return arch(x, z, yawDeg, 8, 6);
-    case 'wall': return wall(x, z, yawDeg, 6, 2.5);
-    case 'hurdle': return hurdle(x, z, yawDeg, 4, 1.8);
-  }
+    case 'flag': return flag(x, z, yawDeg, size ?? 3);
+    case 'pylon': return pylon(x, z, size ?? 8);
+    case 'crate': return box(x, z, size ?? 3, yawDeg);
+    case 'arch': return arch(x, z, yawDeg, size ?? 8, Math.max(5, (size ?? 8) * 0.72));
+    case 'wall': return wall(x, z, yawDeg, size ?? 6, 2.5);
+    case 'hurdle': return hurdle(x, z, yawDeg, size ?? 4, 1.8);
+    case 'double-frame': {
+      const width = size ?? 5.2, t = 0.16, height = Math.max(2.6, width * 0.52);
+      return { type: 'wall', position: [x, 0, z], yaw: d2r(yawDeg), size: width, colliders: [
+        { kind: 'box', center: [0, height, 0], size: [width, t, t] },
+        { kind: 'box', center: [0, t / 2, 0], size: [width, t, t] },
+        ...[-width / 2, 0, width / 2].map((cx): BoxSpec => (
+          { kind: 'box', center: [cx, height / 2, 0], size: [t, height, t] }
+        )),
+      ] };
+    }
+    case 'chicane': {
+      const span = size ?? 9, panelW = span * 0.38, panelH = 2.8;
+      return { type: 'wall', position: [x, 0, z], yaw: d2r(yawDeg), size: span, colliders:
+        [-0.31, 0, 0.31].map((fraction, index): BoxSpec => ({
+          kind: 'box', center: [span * fraction, panelH / 2, index % 2 ? 1.5 : -1.5],
+          size: [panelW, panelH, 0.18],
+        })) };
+    }
+    case 'tunnel': {
+      const width = size ?? 4, height = Math.max(3, width * 0.82), depth = width * 2.2, t = 0.18;
+      const colliders: BoxSpec[] = [];
+      for (let i = 0; i < 5; i++) {
+        const cz = -depth / 2 + i * depth / 4;
+        colliders.push(
+          { kind: 'box', center: [-width / 2, height / 2, cz], size: [t, height, t] },
+          { kind: 'box', center: [width / 2, height / 2, cz], size: [t, height, t] },
+          { kind: 'box', center: [0, height, cz], size: [width + t, t, t] },
+        );
+      }
+      return { type: 'wall', position: [x, 0, z], yaw: d2r(yawDeg), size: width, colliders };
+    }
+    case 'split-s-tower': {
+      const height = size ?? 10, half = Math.max(1.2, height * 0.15), t = 0.28;
+      return { type: 'wall', position: [x, 0, z], yaw: d2r(yawDeg), size: height, colliders: [
+        ...[-half, half].flatMap((cx) => [-half, half].map((cz): BoxSpec => (
+          { kind: 'box', center: [cx, height / 2, cz], size: [t, height, t] }
+        ))),
+        { kind: 'box', center: [0, height, 0], size: [half * 2 + t, t, half * 2 + t] },
+        { kind: 'box', center: [0, height * 0.52, -half], size: [half * 2, t, t] },
+      ] };
+    }
+  } })();
+  item.assetId = id;
+  return item;
 }
 
 export function cloneCourse(course: readonly CourseItem[]): CourseItem[] {

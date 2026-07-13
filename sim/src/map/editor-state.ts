@@ -69,7 +69,7 @@ export function createSnappedCourseItem(
 function resized(item: CourseItem, size: number): CourseItem {
   const [x, , z] = item.position;
   const yaw = item.yaw * 180 / Math.PI;
-  const result = (() => { switch (item.type) {
+  const result = item.assetId ? createCourseItem(item.assetId, x, z, yaw, size) : (() => { switch (item.type) {
     case 'gate': return gate(x, z, yaw, size);
     case 'flag': return flag(x, z, yaw, size);
     case 'pylon': return pylon(x, z, size);

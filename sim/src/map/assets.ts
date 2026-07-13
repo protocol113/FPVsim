@@ -594,7 +594,18 @@ export function buildCourseAssets(
       case 'wall': {
         for (const c of item.colliders) {
           if (c.kind !== 'box') continue;
-          pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, 'x', CELLS.banner, CELLS.white));
+          if (item.assetId === 'double-frame') {
+            const horizontal = c.size[0] >= c.size[1];
+            pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, horizontal ? 'x' : 'y', CELLS.tube, CELLS.orange));
+          } else if (item.assetId === 'tunnel') {
+            const horizontal = c.size[0] >= c.size[1];
+            pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, horizontal ? 'x' : 'y', CELLS.white, CELLS.orange));
+          } else if (item.assetId === 'split-s-tower') {
+            const horizontal = c.size[0] > c.size[1] * 2;
+            pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, horizontal ? 'x' : 'y', CELLS.tower, CELLS.white));
+          } else {
+            pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, 'x', CELLS.banner, CELLS.white));
+          }
         }
         break;
       }

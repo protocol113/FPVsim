@@ -188,8 +188,11 @@ the optimized merged race assets and Rapier colliders from the same serialized
 item array, so every solid-looking primitive has a matching collision surface.
 Fabric flags and painted ground markings are deliberately pass-through; decals
 stay inside their supporting solid's silhouette. The palette includes
-standard and 4 m gates, flags, pylons, crates, start/finish arches, sponsor
-walls, low limbo hurdles, and a pitched dive-gate prefab.
+standard, 4 m, raised, and pitched dive gates; flags, pylons, crates,
+start/finish arches, sponsor walls, and low limbo hurdles; plus a double
+practice frame, three-panel chicane, five-rib tunnel, and split-S tower.
+Compound multi-opening practice structures remain ordinary obstacles rather
+than ambiguous one-checkpoint race gates.
 
 The **Community** section searches published tracks by track or pilot name,
 shows compact object/checkpoint/terrain metadata, and downloads full geometry

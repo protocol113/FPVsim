@@ -1,4 +1,6 @@
-import { cloneCourse, type ColliderSpec, type CourseItem } from './course';
+import {
+  COURSE_ASSET_CATALOG, cloneCourse, type ColliderSpec, type CourseAssetId, type CourseItem,
+} from './course';
 import { DEFAULT_TERRAIN, isTerrainSettings, type TerrainSettings } from './terrain';
 
 export const TRACK_PACKAGE_VERSION = 4 as const;
@@ -61,6 +63,7 @@ export function inferRaceCheckpointIds(course: readonly CourseItem[]): string[] 
 }
 
 const ITEM_TYPES = new Set<CourseItem['type']>(['gate', 'flag', 'pylon', 'box', 'arch', 'wall', 'hurdle']);
+const ASSET_IDS = new Set<CourseAssetId>(COURSE_ASSET_CATALOG.map(({ id }) => id));
 const finite = (value: unknown, limit = 2_000): value is number =>
   typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit;
 
@@ -89,6 +92,7 @@ export function validCourse(value: unknown): value is CourseItem[] {
     const item = raw as Partial<CourseItem>;
     return ITEM_TYPES.has(item.type as CourseItem['type'])
       && (item.id === undefined || (typeof item.id === 'string' && OBJECT_ID.test(item.id)))
+      && (item.assetId === undefined || ASSET_IDS.has(item.assetId as CourseAssetId))
       && validVector(item.position, 3)
       && finite(item.yaw, Math.PI * 200)
       && (item.rotation === undefined || validRotation(item.rotation))

@@ -9,9 +9,20 @@ describe('track asset catalog', () => {
       const item = createCourseItem(asset.id, 12, -8, 35);
       expect(item.position[0]).toBe(12);
       expect(item.position[2]).toBe(-8);
+      expect(item.assetId).toBe(asset.id);
       expect(item.colliders.length).toBeGreaterThan(0);
       expect(item.colliders.every((c) => Number.isFinite(c.center[0]) && Number.isFinite(c.center[1]))).toBe(true);
     }
+  });
+
+  it('authors compound practice pieces as exact non-checkpoint structures', () => {
+    expect(createCourseItem('double-frame', 0, 0).colliders).toHaveLength(5);
+    expect(createCourseItem('chicane', 0, 0).colliders).toHaveLength(3);
+    expect(createCourseItem('tunnel', 0, 0).colliders).toHaveLength(15);
+    expect(createCourseItem('split-s-tower', 0, 0).colliders).toHaveLength(6);
+    expect(['double-frame', 'chicane', 'tunnel', 'split-s-tower'].map((id) =>
+      createCourseItem(id as Parameters<typeof createCourseItem>[0], 0, 0).type,
+    )).toEqual(['wall', 'wall', 'wall', 'wall']);
   });
 
   it('ships a flyable full-3D dive-gate prefab', () => {
