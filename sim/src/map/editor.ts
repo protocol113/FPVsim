@@ -8,6 +8,7 @@ import {
   TrackEditorViewport, type EditorTransformMode,
 } from './editor-viewport';
 import { loadTrackLibrary, removeTrack, storeTrack } from './track-library';
+import { importVelocidroneTrack, isVelocidroneTrack } from './velocidrone-import';
 import {
   getCommunityTrack, listCommunityTracks, publishCommunityTrack as publishTrackToCommunity,
   type CommunityTrackSummary,
@@ -85,7 +86,7 @@ export class TrackEditor {
         <div style="margin-top:6px"><button id="te-save">save to library</button><button id="te-share">copy share link</button></div>
         <div id="te-share-result" style="display:none;margin-top:6px"><input id="te-share-url" readonly aria-label="share link" style="width:100%"><a id="te-share-open" target="_blank" rel="noopener" style="color:#8fc8ef">open shared copy</a></div>
         <div style="margin-top:6px"><select id="te-library" style="max-width:170px"><option value="">saved tracks…</option></select><button id="te-load">load</button><button id="te-remove">delete</button></div>
-        <div style="margin-top:6px"><button id="te-export">export track</button><label style="display:inline-block"><span style="display:inline-block;padding:5px 8px;background:#24394a;border:1px solid #557086">import track</span><input id="te-import" type="file" accept="application/json,.fpvtrack.json" style="display:none"></label></div>
+        <div style="margin-top:6px"><button id="te-export">export track</button><label style="display:inline-block"><span style="display:inline-block;padding:5px 8px;background:#24394a;border:1px solid #557086">import track</span><input id="te-import" type="file" accept="application/json,.fpvtrack.json,.json,.txt" style="display:none"></label></div>
         <h3>community</h3>
         <div style="display:flex;gap:4px"><input id="te-community-search" placeholder="track or pilot" maxlength="80" style="min-width:0;flex:1"><button id="te-community-find">find</button></div>
         <select id="te-community-difficulty" style="width:100%;margin-top:5px"><option value="">any estimated difficulty</option>${([0, 1, 2, 3, 4, 5] as TrackDifficultyRating[]).map((rating) => `<option value="${rating}">${rating === 0 ? '' : `${rating} · `}${TRACK_DIFFICULTY_LABELS[rating]}</option>`).join('')}</select>
@@ -271,7 +272,7 @@ export class TrackEditor {
     q('te-community-load').onclick = () => void this.loadCommunityTrack();
     q('te-community-publish').onclick = () => void this.publishToCommunity();
     q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
-    q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { this.loadTrack(parseTrackPackage(JSON.parse(await file.text())), 'imported — save to keep it in this browser'); } catch { q('te-status').textContent = 'invalid or unsupported track file'; } finally { (e.currentTarget as HTMLInputElement).value = ''; } };
+    q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { const parsed = JSON.parse(await file.text()); if (isVelocidroneTrack(parsed)) { let skipped = 0; this.loadTrack(importVelocidroneTrack(parsed, { name: file.name.replace(/\.[^.]+$/, ''), onSkip: () => { skipped++; } }), `VelociDrone track imported${skipped ? ` (${skipped} unsupported props skipped)` : ''} — save to keep it`); } else { this.loadTrack(parseTrackPackage(parsed), 'imported — save to keep it in this browser'); } } catch { q('te-status').textContent = 'invalid or unsupported track file'; } finally { (e.currentTarget as HTMLInputElement).value = ''; } };
     q('te-fly').onclick = () => {
       try {
         this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain);

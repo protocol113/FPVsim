@@ -276,6 +276,22 @@ practice frame, three-panel chicane, five-rib tunnel, and split-S tower.
 Compound multi-opening practice structures remain ordinary obstacles rather
 than ambiguous one-checkpoint race gates.
 
+**VelociDrone import.** The same *import track* button also accepts a
+VelociDrone track in its plaintext JSON form (the `{"gates":[...],"barriers":[...]}`
+document VelociDrone stores for unprotected/user tracks — on macOS in
+`~/Library/Application Support/com.velocidrone.velocidrone/user*.db`, table
+`tracks`, column `value`; save one row's value to a `.json` file). The importer
+converts centimetre fixed-point transforms and Unity's left-handed frame into
+sim space, rebuilds the checkpoint sequence (start/finish arch plus gates in
+VelociDrone gate-number order) as a ready-to-fly authored race, and maps cones
+to pylons, `Block*` barriers to exact-size walls/platforms, and flag props to
+flags. Props without trustworthy base dimensions (trees, cars, buildings,
+spline curves, carpets) are skipped and counted in the status line rather than
+imported as wrong-sized invisible colliders. Protected/encrypted VelociDrone
+tracks are not supported, by design. The prefab id catalog lives in
+`sim/src/map/velocidrone-prefabs.ts` with the SQL to regenerate it from a
+current VelociDrone install.
+
 The **Community** section searches published tracks by track or pilot name,
 shows compact object/checkpoint/terrain metadata, and downloads full geometry
 only after selection. Every downloaded package passes the same strict parser as

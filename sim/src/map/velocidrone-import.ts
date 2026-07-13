@@ -1,0 +1,254 @@
+/**
+ * VelociDrone track importer — plaintext track JSON -> TrackPackage.
+ *
+ * A VelociDrone track is `{ gates: [...], barriers: [...] }` where every
+ * object carries a `prefab` element id (see velocidrone-prefabs.ts) and a
+ * fixed-point transform: pos in centimetres, rot as a [w,x,y,z] quaternion
+ * ×1000, scale ×100. Divisors verified against VeloTrackEditToolbox (the
+ * open-source VelociDrone track editor), mainwindow_transform.cpp — and
+ * empirically: ÷100 puts this fixture's gates ~12 m apart (correct MultiGP
+ * spacing) where ÷1000 stacked all 26 into a 2 m pile. Entries in `gates`
+ * carry a checkpoint sequence number (`gate`) plus start/finish flags.
+ *
+ * Coordinate frame: VelociDrone is a Unity scene — LEFT-handed, Y-up,
+ * metres. Our world is Three.js — RIGHT-handed, Y-up. The remap mirrors the
+ * Z axis: positions (x, y, z) -> (x, y, -z); rotation quaternions transform
+ * by conjugation with that mirror, (qx, qy, qz, qw) -> (-qx, -qy, qz, qw)
+ * (and Unity's wxyz storage order becomes Three's xyzw). Proven by the
+ * mirror-commutation round-trip in __tests__/velocidrone-import.test.ts.
+ *
+ * Mapping policy (logged per skip via onSkip):
+ *  - checkpoint entries (the `gates` array) -> our 'gate' items, ordered by
+ *    sequence number; the start/finish entry becomes the 'arch' that
+ *    AuthoredRace requires at checkpointIds[0]. Invisible trigger prefabs
+ *    are rendered as visible gates — raceability over fidelity.
+ *  - Cones -> small 'pylon' items.
+ *  - Block* barriers (1 m base cube, base-origin, non-uniformly scaled into
+ *    walls/platforms) -> 'box' items with the scaled collider.
+ *  - flag prefabs -> 'flag' items.
+ *  - everything without trustworthy base dimensions (trees, cars, buildings,
+ *    spline ControlCurves, carpets, props) is skipped and reported: a
+ *    wrong-sized invisible collider hurts more than a missing decoration.
+ */
+import { gate, arch, type CourseItem } from './course';
+import { rotateVector } from './course-transform';
+import { createTrackPackage, newCourseObjectId, type TrackPackage } from './track-package';
+import { VELOCIDRONE_PREFABS } from './velocidrone-prefabs';
+
+interface VelocidroneTransform {
+  pos: [number, number, number];
+  /** [w, x, y, z] × 1000 */
+  rot: [number, number, number, number];
+  scale: [number, number, number];
+}
+
+export interface VelocidroneObject {
+  prefab: number;
+  trans: VelocidroneTransform;
+  gate?: number;
+  start?: boolean;
+  finish?: boolean;
+  lap1only?: boolean;
+  /** Present on spline barriers (ControlCurve). */
+  curve?: unknown;
+}
+
+export interface VelocidroneTrack {
+  gates: VelocidroneObject[];
+  barriers: VelocidroneObject[];
+}
+
+export interface VelocidroneSkip {
+  prefab: number;
+  name: string;
+  type: string;
+  reason: string;
+}
+
+export interface VelocidroneImportOptions {
+  name?: string;
+  onSkip?: (skip: VelocidroneSkip) => void;
+}
+
+const int3 = (value: unknown): value is [number, number, number] =>
+  Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+
+function validObject(value: unknown): value is VelocidroneObject {
+  if (!value || typeof value !== 'object') return false;
+  const entry = value as Partial<VelocidroneObject>;
+  return Number.isInteger(entry.prefab)
+    && !!entry.trans && typeof entry.trans === 'object'
+    && int3(entry.trans.pos) && int3(entry.trans.scale)
+    && Array.isArray(entry.trans.rot) && entry.trans.rot.length === 4
+    && entry.trans.rot.every(Number.isFinite);
+}
+
+/** Structural sniff so the import UI can route VelociDrone JSON here. */
+export function isVelocidroneTrack(value: unknown): value is VelocidroneTrack {
+  if (!value || typeof value !== 'object') return false;
+  const track = value as Partial<VelocidroneTrack>;
+  return Array.isArray(track.gates) && Array.isArray(track.barriers)
+    && track.gates.length > 0
+    && track.gates.every(validObject) && track.barriers.every(validObject);
+}
+
+/** cm -> m and Unity Z-mirror in one step. */
+export function convertPosition(raw: readonly number[]): [number, number, number] {
+  return [raw[0] / 100, raw[1] / 100, -raw[2] / 100];
+}
+
+/** Unity [w,x,y,z]×1000 -> Three [x,y,z,w] unit quaternion, handedness-flipped. */
+export function convertRotation(raw: readonly number[]): [number, number, number, number] {
+  const w = raw[0] / 1000, x = raw[1] / 1000, y = raw[2] / 1000, z = raw[3] / 1000;
+  const n = Math.hypot(x, y, z, w) || 1;
+  return [-x / n, -y / n, z / n, w / n];
+}
+
+const YAW_ONLY_EPS = 1e-3;
+
+/** Heading of the converted orientation's flight axis, for CourseItem.yaw. */
+function yawOf(q: readonly number[]): number {
+  const forward = rotateVector(q, [0, 0, -1]);
+  const flat = Math.hypot(forward[0], forward[2]);
+  // Degenerate (aperture facing straight up/down): fall back to the local
+  // up axis projection so the start grid still gets a stable heading.
+  const heading = flat > 1e-6 ? forward : rotateVector(q, [0, 1, 0]);
+  return Math.atan2(-heading[0], -heading[2]);
+}
+
+function poseItem(item: CourseItem, entry: VelocidroneObject): CourseItem {
+  const position = convertPosition(entry.trans.pos);
+  const rotation = convertRotation(entry.trans.rot);
+  item.id = newCourseObjectId();
+  item.position = position;
+  item.yaw = yawOf(rotation);
+  // Keep plain yaw items in the legacy yaw-only form the editor handles best.
+  if (Math.abs(rotation[0]) > YAW_ONLY_EPS || Math.abs(rotation[2]) > YAW_ONLY_EPS) {
+    item.rotation = rotation;
+  }
+  return item;
+}
+
+/**
+ * VelociDrone's stored scale is normalized per prefab (visible gates default
+ * to 100, invisible trigger poles to 10000, ...), and the plaintext JSON does
+ * not carry each prefab's base. For checkpoints we therefore size from the
+ * prefab NAME and only apply scale RELATIVE to that prefab's most common
+ * value within this track, clamped so a weird outlier can't produce a 400 m
+ * gate.
+ */
+function relativeScale(entry: VelocidroneObject, modal: number): number {
+  const ratio = entry.trans.scale[0] / (modal || 100);
+  return Math.min(3, Math.max(0.5, ratio));
+}
+
+/** Most common X scale per prefab across the track's checkpoints. */
+function modalScales(entries: readonly VelocidroneObject[]): Map<number, number> {
+  const byPrefab = new Map<number, number[]>();
+  for (const entry of entries) {
+    const list = byPrefab.get(entry.prefab) ?? [];
+    list.push(entry.trans.scale[0]);
+    byPrefab.set(entry.prefab, list);
+  }
+  return new Map([...byPrefab].map(([prefab, values]) => {
+    values.sort((a, b) => a - b);
+    return [prefab, values[Math.floor(values.length / 2)]];
+  }));
+}
+
+/** Checkpoint aperture in metres, from the prefab's known real-world size. */
+function apertureFor(name: string, entry: VelocidroneObject, modal: number): number {
+  // MGP flag/pole checkpoints are ~4 m wide crossings; square gates are the
+  // MultiGP 5 ft (1.52 m) aperture unless the name says otherwise.
+  const base = /4M|Flag|Big|Large/i.test(name) ? 4 : 1.52;
+  return base * relativeScale(entry, modal);
+}
+
+function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: number): CourseItem {
+  const prefab = VELOCIDRONE_PREFABS.get(entry.prefab);
+  const aperture = apertureFor(prefab?.name ?? '', entry, modal);
+  if (isStart) {
+    // AuthoredRace requires an 'arch' at checkpointIds[0]. Keep the towers
+    // low so a converted 5 ft gate does not become a monument.
+    return poseItem(arch(0, 0, 0, aperture, Math.max(2.5, aperture * 1.1)), entry);
+  }
+  const hCenter = Math.max(aperture / 2 + 0.6, 1.31);
+  return poseItem(gate(0, 0, 0, aperture, hCenter), entry);
+}
+
+function barrierItem(entry: VelocidroneObject, skip: (reason: string) => void): CourseItem | null {
+  const prefab = VELOCIDRONE_PREFABS.get(entry.prefab);
+  if (!prefab) { skip('unknown prefab id'); return null; }
+  if (entry.curve !== undefined || prefab.type === 'Tools') { skip('spline barrier'); return null; }
+  const [sx, sy, sz] = entry.trans.scale.map((value) => value / 100);
+
+  if (prefab.type === 'Cones') {
+    const height = Math.max(0.1, 0.5 * sy);
+    return poseItem({
+      type: 'pylon', position: [0, 0, 0], yaw: 0, size: height,
+      colliders: [{ kind: 'cylinder', center: [0, height / 2, 0], radius: Math.max(0.06, 0.18 * sx), height }],
+    }, entry);
+  }
+  if (/^Block/.test(prefab.name)) {
+    // 1 m base cube with its origin at the base centre; per-axis scale turns
+    // it into walls and platforms, so the collider carries the raw scale.
+    return poseItem({
+      type: 'box', position: [0, 0, 0], yaw: 0, size: Math.max(0.06, Math.max(sx, sy, sz)),
+      colliders: [{ kind: 'box', center: [0, sy / 2, 0], size: [Math.max(0.05, sx), Math.max(0.05, sy), Math.max(0.05, sz)] }],
+    }, entry);
+  }
+  if (/Flag/i.test(prefab.name)) {
+    const height = Math.max(0.5, 4 * sy);
+    return poseItem({
+      type: 'flag', position: [0, 0, 0], yaw: 0, size: height,
+      colliders: [{ kind: 'cylinder', center: [0, height / 2, 0], radius: 0.04, height }],
+    }, entry);
+  }
+  skip(`no base dimensions for ${prefab.type} prefab`);
+  return null;
+}
+
+export function importVelocidroneTrack(json: unknown, options: VelocidroneImportOptions = {}): TrackPackage {
+  if (!isVelocidroneTrack(json)) throw new Error('not a VelociDrone track (expected plaintext gates/barriers JSON)');
+
+  const skips: VelocidroneSkip[] = [];
+  const report = (entry: VelocidroneObject, reason: string): void => {
+    const prefab = VELOCIDRONE_PREFABS.get(entry.prefab);
+    const skip = { prefab: entry.prefab, name: prefab?.name ?? 'unknown', type: prefab?.type ?? 'unknown', reason };
+    skips.push(skip);
+    options.onSkip?.(skip);
+  };
+
+  const numbered = json.gates.filter((entry) => Number.isInteger(entry.gate));
+  if (numbered.length < 2) throw new Error('VelociDrone track has no checkpoint sequence');
+  const startEntry = numbered.find((entry) => entry.start || entry.finish)
+    ?? numbered.reduce((low, entry) => (entry.gate! < low.gate! ? entry : low));
+
+  const seen = new Set<number>([startEntry.gate!]);
+  const rest = numbered
+    .filter((entry) => {
+      if (entry === startEntry) return false;
+      if (seen.has(entry.gate!)) { report(entry, `duplicate checkpoint number ${entry.gate}`); return false; }
+      seen.add(entry.gate!);
+      return true;
+    })
+    .sort((a, b) => a.gate! - b.gate!);
+
+  const modal = modalScales(numbered);
+  const checkpoints = [
+    checkpointItem(startEntry, true, modal.get(startEntry.prefab)!),
+    ...rest.map((entry) => checkpointItem(entry, false, modal.get(entry.prefab)!)),
+  ];
+  const obstacles = json.barriers
+    .map((entry) => barrierItem(entry, (reason) => report(entry, reason)))
+    .filter((item): item is CourseItem => item !== null);
+
+  const course = [...checkpoints, ...obstacles];
+  if (course.length > 500) throw new Error(`VelociDrone track has too many objects (${course.length})`);
+
+  return createTrackPackage(options.name ?? 'VelociDrone Import', course, undefined, {
+    laps: 3,
+    checkpointIds: checkpoints.map((item) => item.id!),
+    startGrid: { slots: 8, spacingM: 1.5, setbackM: 4 },
+  });
+}

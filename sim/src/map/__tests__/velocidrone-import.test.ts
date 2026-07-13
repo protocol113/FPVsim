@@ -1,0 +1,139 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { rotateVector } from '../course-transform';
+import { parseTrackPackage } from '../track-package';
+import {
+  convertPosition, convertRotation, importVelocidroneTrack, isVelocidroneTrack,
+  type VelocidroneSkip, type VelocidroneTrack,
+} from '../velocidrone-import';
+
+const fixture = JSON.parse(readFileSync(
+  new URL('./fixtures/velocidrone-track-2865.json', import.meta.url), 'utf8',
+)) as VelocidroneTrack;
+
+/** Unity -> Three: mirror the Z axis. */
+const mirror = (v: readonly number[]): number[] => [v[0], v[1], -v[2]];
+
+describe('velocidrone coordinate remap', () => {
+  it('commutes with the Z mirror for arbitrary rotations (handedness proof)', () => {
+    // If M is the Unity->Three mirror and R the rotation, the converted
+    // quaternion must satisfy R'(M v) = M (R v) for every vector v — i.e.
+    // the remapped rotation acts in Three space exactly like the original
+    // acted in Unity space. A wrong axis flip fails this for non-yaw quats.
+    const rawQuats = [
+      [1000, 0, 0, 0], // identity
+      [0, 0, 1000, 0], // 180° yaw
+      [707, 0, 707, 0], // 90° yaw
+      [707, 707, 0, 0], // 90° pitch
+      [707, 0, 0, -707], // -90° roll
+      [676, -676, -208, -208], // fixture invisible-pole pose
+      [500, 500, -500, -500],
+      [924, 383, 0, 0],
+    ];
+    const vectors = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.3, -0.8, 0.52]];
+    for (const raw of rawQuats) {
+      // Unity applies the same Hamilton rotation formula in its own frame.
+      const n = Math.hypot(...raw) / 1000;
+      const unityQ = [raw[1] / 1000 / n, raw[2] / 1000 / n, raw[3] / 1000 / n, raw[0] / 1000 / n];
+      const threeQ = convertRotation(raw);
+      for (const v of vectors) {
+        const viaUnity = mirror(rotateVector(unityQ, v));
+        const viaThree = rotateVector(threeQ, mirror(v));
+        for (let axis = 0; axis < 3; axis++) {
+          expect(viaThree[axis]).toBeCloseTo(viaUnity[axis], 3);
+        }
+      }
+    }
+  });
+
+  it('converts fixed-point centimetre positions into mirrored metres', () => {
+    expect(convertPosition([-6364, -1, 8844])).toEqual([-63.64, -0.01, -88.44]);
+  });
+
+  it('spaces the fixture gates like a real MultiGP course (unit-divisor proof)', () => {
+    // Gate 0 -> gate 1 must be metres apart, not a centimetre-misread pile.
+    const byNumber = new Map(fixture.gates.map((entry) => [entry.gate, entry]));
+    const a = convertPosition(byNumber.get(0)!.trans.pos);
+    const b = convertPosition(byNumber.get(1)!.trans.pos);
+    const spacing = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    expect(spacing).toBeGreaterThan(5);
+    expect(spacing).toBeLessThan(30);
+  });
+});
+
+describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () => {
+  const skips: VelocidroneSkip[] = [];
+  const track = importVelocidroneTrack(fixture, {
+    name: '2026 TOG MultiGP Qualifier',
+    onSkip: (skip) => skips.push(skip),
+  });
+
+  it('detects the plaintext VelociDrone shape and nothing else', () => {
+    expect(isVelocidroneTrack(fixture)).toBe(true);
+    expect(isVelocidroneTrack(track)).toBe(false);
+    expect(() => importVelocidroneTrack({ gates: [], barriers: [] })).toThrow();
+  });
+
+  it('produces a valid TrackPackage that survives a parse round-trip', () => {
+    expect(parseTrackPackage(track)).toEqual(track);
+    expect(track.name).toBe('2026 TOG MultiGP Qualifier');
+  });
+
+  it('builds 26 checkpoints ordered by VelociDrone gate number', () => {
+    expect(track.race?.checkpointIds).toHaveLength(26);
+    const byId = new Map(track.course.map((item) => [item.id, item]));
+    const checkpoints = track.race!.checkpointIds.map((id) => byId.get(id)!);
+    expect(checkpoints[0].type).toBe('arch');
+    expect(checkpoints.slice(1).every((item) => item.type === 'gate')).toBe(true);
+
+    // The fixture stores entries out of order (e.g. gate 11 before 10);
+    // imported checkpoints must follow the sequence numbers regardless.
+    const expected = [...fixture.gates]
+      .sort((a, b) => a.gate! - b.gate!)
+      .map((entry) => convertPosition(entry.trans.pos));
+    checkpoints.forEach((item, index) => {
+      expect(item.position[0]).toBeCloseTo(expected[index][0], 6);
+      expect(item.position[1]).toBeCloseTo(expected[index][1], 6);
+      expect(item.position[2]).toBeCloseTo(expected[index][2], 6);
+    });
+  });
+
+  it('places the start arch at the mirrored start-gate pose', () => {
+    const start = track.course[0];
+    expect(start.type).toBe('arch');
+    expect(start.position[0]).toBeCloseTo(-63.64, 6);
+    expect(start.position[1]).toBeCloseTo(-0.01, 6);
+    expect(start.position[2]).toBeCloseTo(-88.44, 6);
+    // raw rot [0,0,1000,0] is a pure 180° yaw: stays a legacy yaw-only item
+    // whose flight axis points along +Z in Three space.
+    expect(start.rotation).toBeUndefined();
+    expect(Math.abs(start.yaw)).toBeCloseTo(Math.PI, 6);
+  });
+
+  it('applies the documented mapping policy to barriers', () => {
+    const count = (type: string): number =>
+      track.course.filter((item) => item.type === type).length;
+    expect(count('pylon')).toBe(34); // cones
+    expect(count('box')).toBe(18); // Block* walls and platforms
+    expect(count('flag')).toBe(9); // AttoFlag + WDCFlag2
+    expect(track.course).toHaveLength(26 + 34 + 18 + 9);
+
+    // Everything else is skipped loudly, never silently.
+    expect(skips).toHaveLength(fixture.barriers.length - 34 - 18 - 9);
+    expect(skips.every((skip) => skip.reason.length > 0)).toBe(true);
+    expect(skips.filter((skip) => skip.reason === 'spline barrier')).toHaveLength(11);
+    expect(skips.some((skip) => skip.type === 'Trees')).toBe(true);
+  });
+
+  it('scales Block barriers into their authored wall dimensions', () => {
+    // Fixture blocks include a 0.22 x 1 x 31.85 m course-boundary wall.
+    const walls = track.course.filter((item) => item.type === 'box');
+    expect(walls.some((item) => {
+      const collider = item.colliders[0];
+      return collider.kind === 'box'
+        && Math.abs(collider.size[0] - 0.22) < 1e-6
+        && Math.abs(collider.size[1] - 1) < 1e-6
+        && Math.abs(collider.size[2] - 31.85) < 1e-6;
+    })).toBe(true);
+  });
+});
