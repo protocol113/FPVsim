@@ -292,6 +292,16 @@ tracks are not supported, by design. The prefab id catalog lives in
 `sim/src/map/velocidrone-prefabs.ts` with the SQL to regenerate it from a
 current VelociDrone install.
 
+With the dev server running on a machine that has VelociDrone installed, no
+export is needed at all: a **VelociDrone tracks on this machine** list appears
+under the import button, populated by a read-only dev-server endpoint
+(`/__velocidrone/tracks`) that scans the client's `user*.db`/`settings.db`
+SQLite files for plaintext tracks. Pick one and press *import selected*.
+Encrypted (protected) tracks never appear in the list and are never decrypted.
+Set `FPVSIM_VELOCIDRONE_DIR` if the install lives somewhere other than the
+default macOS application-support path. The section hides itself in static
+builds and on machines without VelociDrone.
+
 The **Community** section searches published tracks by track or pilot name,
 shows compact object/checkpoint/terrain metadata, and downloads full geometry
 only after selection. Every downloaded package passes the same strict parser as

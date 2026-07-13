@@ -5,6 +5,7 @@ import os from 'node:os';
 import { attachMultiplayerRelay } from './multiplayer-relay';
 import { CommunityTrackCatalog, parseDifficultyFilter } from './community-catalog';
 import { parseConfigurationHash, VerifiedLeaderboard } from './verified-leaderboard';
+import { findVelocidroneDatabases, getVelocidroneTrack, listVelocidroneTracks } from './velocidrone-library';
 
 const leaderboardPath = process.env.FPVSIM_LEADERBOARD_PATH
   ?? path.join(os.homedir(), '.fpvsim-work', 'verified-leaderboard.json');
@@ -193,8 +194,49 @@ function communityCatalog(): Plugin {
   };
 }
 
+/**
+ * Local VelociDrone library (dev server only): lists plaintext tracks
+ * straight out of the installed client's SQLite databases so the editor can
+ * import without a manual export. Read-only; encrypted tracks never appear.
+ */
+function velocidroneLibrary(): Plugin {
+  return {
+    name: 'fpvsim-velocidrone-library',
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (!url.pathname.startsWith('/__velocidrone/')) { next(); return; }
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'GET') { res.statusCode = 405; res.end(JSON.stringify({ error: 'GET only' })); return; }
+        try {
+          if (url.pathname === '/__velocidrone/tracks') {
+            res.end(JSON.stringify({ tracks: listVelocidroneTracks() }));
+            return;
+          }
+          if (url.pathname === '/__velocidrone/track') {
+            const entry = getVelocidroneTrack(
+              url.searchParams.get('db') ?? '', Number(url.searchParams.get('id')),
+            );
+            if (!entry) { res.statusCode = 404; res.end(JSON.stringify({ error: 'Track not found' })); return; }
+            res.end(JSON.stringify(entry));
+            return;
+          }
+          res.statusCode = 404; res.end(JSON.stringify({ error: 'Not found' }));
+        } catch (error) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'VelociDrone library error' }));
+        }
+      });
+      const databases = findVelocidroneDatabases();
+      server.config.logger.info(databases.length
+        ? `[velocidrone] local library available at /__velocidrone/tracks (${databases.length} database${databases.length === 1 ? '' : 's'})`
+        : '[velocidrone] no local VelociDrone install found — library endpoint idle');
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog()],
+  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog(), velocidroneLibrary()],
   server: { headers: coiHeaders },
   preview: { headers: coiHeaders },
   build: { target: 'es2022' },
