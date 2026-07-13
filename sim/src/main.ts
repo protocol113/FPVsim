@@ -17,6 +17,9 @@ import {
   loadRaceResults, personalBests, RaceScorer, storeRaceResult, type RaceMode, type RaceResult,
 } from './race/results';
 import {
+  bestGhost, GhostRecorder, loadGhosts, sampleGhost, storeBestGhost, type GhostLap,
+} from './race/ghost';
+import {
   AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
   AircraftProfileId,
@@ -204,6 +207,25 @@ let currentRaceTrackName = 'Default GP';
 let raceScorer: RaceScorer | null = null;
 let racePersonalBestLapUs = 0;
 let raceGridSlot = 0;
+const GHOST_ENABLED_KEY = 'fpvsim-ghost-enabled-v1';
+let ghostEnabled = localStorage.getItem(GHOST_ENABLED_KEY) !== 'false';
+let activeGhost: GhostLap | null = null;
+let ghostLapStartMs = 0;
+let ghostRecording = false;
+const ghostRecorder = new GhostRecorder();
+
+function refreshActiveGhost(): void {
+  activeGhost = bestGhost(loadGhosts(), currentRaceTrackId, activeAircraftId);
+  const status = document.getElementById('p-ghost-status');
+  if (status) status.textContent = activeGhost
+    ? `best lap ${(activeGhost.lapMs / 1_000).toFixed(3)} s` : 'no saved lap for this track/model';
+}
+
+function beginGhostLap(atUs: number): void {
+  ghostLapStartMs = atUs / 1_000;
+  ghostRecorder.start(ghostLapStartMs);
+  ghostRecording = true;
+}
 
 const formatRaceTime = (us: number): string => {
   const totalMs = Math.max(0, Math.round(us / 1_000));
@@ -435,7 +457,15 @@ multiplayer.onSnapshot((pilotId, snapshot) => {
 });
 
 setInterval(() => {
-  if (multiplayer.state.status !== 'lobby' || !poseB[POSE_F64.T_VIRTUAL_US]) return;
+  if (!poseB[POSE_F64.T_VIRTUAL_US]) return;
+  if (ghostRecording) {
+    ghostRecorder.push(
+      poseB[POSE_F64.T_VIRTUAL_US] / 1_000,
+      poseB.subarray(POSE_F64.POS_N, POSE_F64.POS_N + 3),
+      poseB.subarray(POSE_F64.QUAT_W, POSE_F64.QUAT_W + 4),
+    );
+  }
+  if (multiplayer.state.status !== 'lobby') return;
   const snapshot: PilotSnapshot = {
     sequence: ++multiplayerSequence,
     clientTimeMs: multiplayer.serverTimeMs(),
@@ -494,6 +524,13 @@ raceToggle.addEventListener('click', () => {
   if (!raceAvailable) { toast('this track needs a start arch and at least one gate'); return; }
   if (!raceTimingEnabled && Atomics.load(ctrl, CTRL_I32.ARMED) === 1) { toast('disarm before entering race mode'); return; }
   raceTimingEnabled = !raceTimingEnabled;
+  if (!raceTimingEnabled) {
+    ghostRecording = false;
+    ghostLapStartMs = 0;
+    renderer.removeRemotePilot('__best_lap_ghost__');
+  } else {
+    refreshActiveGhost();
+  }
   raceMode = raceModeSelect.value as RaceMode;
   raceStartUs = raceFinishedUs = raceQualifyingEndUs = raceReactionUs = 0;
   raceLap = raceNextCheckpoint = 0;
@@ -596,6 +633,9 @@ function buildPanel(): void {
     <textarea id="p-cli" placeholder="set p_pitch = 55&#10;set roll_srate = 70&#10;save"></textarea>
     <button id="p-cli-send">Apply to FC</button>
     <div id="cli-out"></div>
+    <h3>best-lap ghost</h3>
+    <button id="p-ghost-toggle">${ghostEnabled ? 'Ghost ON' : 'Ghost OFF'}</button>
+    <span id="p-ghost-status">loading…</span>
     <h3>blackbox</h3>
     <button id="p-bbl">Download latest .BFL</button>
     <h3>impact playback</h3>
@@ -647,6 +687,13 @@ function buildPanel(): void {
     renderer.applySettings();
     saveRenderSettings();
   });
+  document.getElementById('p-ghost-toggle')!.addEventListener('click', () => {
+    ghostEnabled = !ghostEnabled;
+    localStorage.setItem(GHOST_ENABLED_KEY, String(ghostEnabled));
+    document.getElementById('p-ghost-toggle')!.textContent = ghostEnabled ? 'Ghost ON' : 'Ghost OFF';
+    if (!ghostEnabled) renderer.removeRemotePilot('__best_lap_ghost__');
+  });
+  refreshActiveGhost();
 
   const damagePreset = document.getElementById('p-damage-preset') as HTMLSelectElement;
   const damageThreshold = document.getElementById('p-damage-threshold') as HTMLInputElement;
@@ -982,11 +1029,14 @@ worker.onmessage = (e) => {
     toast(msg.text, 4200);
   } else if (msg?.type === 'race-false-start') {
     raceStartUs = 0;
+    ghostRecording = false; ghostLapStartMs = 0;
+    renderer.removeRemotePilot('__best_lap_ghost__');
     raceHud.textContent = 'FALSE START\nreset to grid';
     toast(msg.text, 5000);
   } else if (msg?.type === 'race-session-started') {
     raceQualifyingEndUs = Number(msg.endUs) || 0;
   } else if (msg?.type === 'race-session-ended') {
+    ghostRecording = false; ghostLapStartMs = 0;
     persistRaceResult(msg.status === 'dnf' ? 'dnf' : 'timed', null);
     if (msg.mode === 'qualifying') {
       raceFinishedUs = Math.max(0, Number(msg.atUs) - raceStartUs);
@@ -997,23 +1047,35 @@ worker.onmessage = (e) => {
     if (!raceTimingEnabled) return;
     if (event.type === 'start') {
       raceStartUs = event.atUs; raceLap = 1; raceNextCheckpoint = event.nextCheckpoint;
+      beginGhostLap(event.atUs);
       toast('GO!');
     } else if (event.type === 'tone') {
       raceStartUs = event.atUs; raceLap = 1; raceNextCheckpoint = 0;
+      ghostRecording = false; ghostLapStartMs = 0;
       raceStart.style.display = 'none';
       toast('GO!', 1200);
     } else if (event.type === 'holeshot') {
       raceReactionUs = event.reactionUs; raceNextCheckpoint = event.nextCheckpoint;
+      beginGhostLap(event.atUs);
       toast(`holeshot ${formatRaceTime(event.reactionUs)}`, 2600);
     } else if (event.type === 'checkpoint') {
       raceLap = event.lap; raceNextCheckpoint = event.nextCheckpoint;
     } else if (event.type === 'lap') {
+      const recordedGhost = ghostRecording
+        ? ghostRecorder.finish(event.atUs / 1_000, currentRaceTrackId, activeAircraftId) : null;
+      if (recordedGhost) {
+        storeBestGhost(recordedGhost);
+        refreshActiveGhost();
+      }
       raceLastLapUs = event.lapUs; raceBestLapUs = event.bestLapUs;
       raceScorer?.addLap(event.lapUs);
       if (raceMode === 'practice' || raceMode === 'qualifying') persistRaceResult('timed', null);
       raceLap = Math.min(event.lap + 1, raceLaps); raceNextCheckpoint = event.nextCheckpoint;
+      if (raceMode === 'practice' || raceMode === 'qualifying' || event.lap < raceLaps) beginGhostLap(event.atUs);
+      else ghostRecording = false;
       toast(`lap ${event.lap}: ${formatRaceTime(event.lapUs)}${event.lapUs === event.bestLapUs ? ' · BEST' : ''}`, 4200);
     } else if (event.type === 'finish') {
+      ghostRecording = false;
       raceFinishedUs = event.raceUs; raceBestLapUs = event.bestLapUs;
       persistRaceResult('complete', event.raceUs);
       toast(`FINISH ${formatRaceTime(event.raceUs)} · best ${formatRaceTime(event.bestLapUs)}`, 7000);
@@ -1243,6 +1305,14 @@ function frame(now = performance.now()): void {
     if (pose) renderer.setRemotePilotPose(id, pose.position, pose.rotation, remoteAircraft, pose.stale);
     else { remotePilots.delete(id); renderer.removeRemotePilot(id); }
   }
+  if (ghostEnabled && multiplayer.state.status !== 'lobby' && activeGhost && ghostLapStartMs > 0) {
+    const ghostPose = sampleGhost(activeGhost, poseB[POSE_F64.T_VIRTUAL_US] / 1_000 - ghostLapStartMs);
+    if (ghostPose) {
+      renderer.setRemotePilotPose(
+        '__best_lap_ghost__', ghostPose.position, ghostPose.rotation, activeAircraftId, false, 0.28,
+      );
+    } else renderer.removeRemotePilot('__best_lap_ghost__');
+  } else renderer.removeRemotePilot('__best_lap_ghost__');
   renderer.render();
 
   // HUD

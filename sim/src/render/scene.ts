@@ -403,7 +403,7 @@ export class SimRenderer {
   /** Presentation-only remote aircraft. Never participates in local collision/physics. */
   setRemotePilotPose(
     id: string, pos: ArrayLike<number>, quat: ArrayLike<number>,
-    aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11', stale = false,
+    aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11', stale = false, opacity = 0.9,
   ): void {
     let mesh = this.remotePilots.get(id);
     if (!mesh) {
@@ -417,7 +417,8 @@ export class SimRenderer {
     const threeMatrix = new THREE.Matrix4().multiplyMatrices(this.T, nedMatrix).multiply(this.Tinv);
     mesh.quaternion.setFromRotationMatrix(threeMatrix);
     const material = mesh.material as THREE.MeshBasicMaterial;
-    material.opacity = stale ? 0.35 : 0.9;
+    material.opacity = stale ? Math.min(0.35, opacity) : opacity;
+    material.depthWrite = opacity >= 0.5;
   }
 
   removeRemotePilot(id: string): void {

@@ -1,0 +1,157 @@
+export type GhostVec3 = readonly [number, number, number];
+export type GhostQuat = readonly [number, number, number, number];
+
+export interface GhostSample {
+  tMs: number;
+  position: GhostVec3;
+  rotation: GhostQuat;
+}
+
+export interface GhostLap {
+  version: 1;
+  trackId: string;
+  aircraftId: string;
+  lapMs: number;
+  createdAt: string;
+  samples: GhostSample[];
+}
+
+export const MAX_GHOST_SAMPLES = 6_000;
+export const MAX_SAVED_GHOSTS = 8;
+export const GHOST_LIBRARY_KEY = 'fpvsim-ghost-library-v1';
+
+const finiteTuple = (value: unknown, size: number, magnitude: number): value is number[] =>
+  Array.isArray(value) && value.length === size
+  && value.every((entry) => typeof entry === 'number' && Number.isFinite(entry) && Math.abs(entry) <= magnitude);
+
+export function validGhostLap(value: unknown): value is GhostLap {
+  if (!value || typeof value !== 'object') return false;
+  const ghost = value as Partial<GhostLap>;
+  if (ghost.version !== 1 || typeof ghost.trackId !== 'string' || ghost.trackId.length > 80
+    || typeof ghost.aircraftId !== 'string' || ghost.aircraftId.length > 40
+    || typeof ghost.lapMs !== 'number' || !Number.isFinite(ghost.lapMs) || ghost.lapMs <= 0 || ghost.lapMs > 600_000
+    || typeof ghost.createdAt !== 'string' || !Number.isFinite(Date.parse(ghost.createdAt))
+    || !Array.isArray(ghost.samples) || ghost.samples.length < 2 || ghost.samples.length > MAX_GHOST_SAMPLES) return false;
+  let previous = -1;
+  return ghost.samples.every((sample) => {
+    const valid = sample && typeof sample === 'object' && typeof sample.tMs === 'number'
+      && Number.isFinite(sample.tMs) && sample.tMs >= previous && sample.tMs <= ghost.lapMs! + 100
+      && finiteTuple(sample.position, 3, 100_000) && finiteTuple(sample.rotation, 4, 1.001);
+    previous = sample.tMs;
+    return valid;
+  });
+}
+
+export class GhostRecorder {
+  private startMs = 0;
+  private samples: GhostSample[] = [];
+  private recording = false;
+
+  start(atMs: number): void {
+    this.startMs = atMs;
+    this.samples = [];
+    this.recording = true;
+  }
+
+  push(atMs: number, position: ArrayLike<number>, rotation: ArrayLike<number>): void {
+    if (!this.recording || this.samples.length >= MAX_GHOST_SAMPLES) return;
+    const tMs = Math.max(0, atMs - this.startMs);
+    if (this.samples.length && tMs - this.samples[this.samples.length - 1].tMs < 25) return;
+    this.samples.push({
+      tMs: Math.round(tMs),
+      position: [position[0], position[1], position[2]],
+      rotation: [rotation[0], rotation[1], rotation[2], rotation[3]],
+    });
+  }
+
+  finish(atMs: number, trackId: string, aircraftId: string): GhostLap | null {
+    this.recording = false;
+    const lapMs = Math.round(atMs - this.startMs);
+    if (lapMs <= 0 || this.samples.length < 2) return null;
+    return {
+      version: 1, trackId, aircraftId, lapMs, createdAt: new Date().toISOString(),
+      samples: this.samples.map((sample) => ({ ...sample, position: [...sample.position], rotation: [...sample.rotation] })),
+    };
+  }
+}
+
+function slerp(a: GhostQuat, inputB: GhostQuat, t: number): GhostQuat {
+  let b = inputB;
+  let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (dot < 0) { b = [-b[0], -b[1], -b[2], -b[3]]; dot = -dot; }
+  if (dot > 0.9995) {
+    const q = a.map((value, i) => value + (b[i] - value) * t);
+    const norm = Math.hypot(...q) || 1;
+    return [q[0] / norm, q[1] / norm, q[2] / norm, q[3] / norm];
+  }
+  const theta = Math.acos(Math.min(1, dot));
+  const sin = Math.sin(theta);
+  const wa = Math.sin((1 - t) * theta) / sin, wb = Math.sin(t * theta) / sin;
+  return [a[0] * wa + b[0] * wb, a[1] * wa + b[1] * wb, a[2] * wa + b[2] * wb, a[3] * wa + b[3] * wb];
+}
+
+export function sampleGhost(ghost: GhostLap, elapsedMs: number): GhostSample | null {
+  if (!validGhostLap(ghost) || elapsedMs < 0 || elapsedMs > ghost.lapMs) return null;
+  let low = 0, high = ghost.samples.length - 1;
+  while (low + 1 < high) {
+    const middle = (low + high) >> 1;
+    if (ghost.samples[middle].tMs <= elapsedMs) low = middle; else high = middle;
+  }
+  const a = ghost.samples[low], b = ghost.samples[Math.min(low + 1, ghost.samples.length - 1)];
+  const t = b.tMs > a.tMs ? Math.max(0, Math.min(1, (elapsedMs - a.tMs) / (b.tMs - a.tMs))) : 0;
+  return {
+    tMs: elapsedMs,
+    position: [
+      a.position[0] + (b.position[0] - a.position[0]) * t,
+      a.position[1] + (b.position[1] - a.position[1]) * t,
+      a.position[2] + (b.position[2] - a.position[2]) * t,
+    ],
+    rotation: slerp(a.rotation, b.rotation, t),
+  };
+}
+
+export function loadGhosts(storage: Pick<Storage, 'getItem'> = localStorage): GhostLap[] {
+  try {
+    const raw = JSON.parse(storage.getItem(GHOST_LIBRARY_KEY) ?? '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw.flatMap((entry): GhostLap[] => {
+      if (validGhostLap(entry)) return [entry];
+      if (!entry || typeof entry !== 'object' || entry.v !== 1 || !Array.isArray(entry.s)) return [];
+      const ghost: GhostLap = {
+        version: 1, trackId: entry.t, aircraftId: entry.a, lapMs: entry.l,
+        createdAt: entry.c,
+        samples: entry.s.map((sample: unknown) => Array.isArray(sample) && sample.length === 8 ? ({
+          tMs: sample[0], position: [sample[1], sample[2], sample[3]],
+          rotation: [sample[4], sample[5], sample[6], sample[7]],
+        }) : null).filter((sample: GhostSample | null): sample is GhostSample => sample !== null),
+      };
+      return validGhostLap(ghost) ? [ghost] : [];
+    }).slice(0, MAX_SAVED_GHOSTS);
+  } catch { return []; }
+}
+
+export function storeBestGhost(
+  ghost: GhostLap, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage,
+): GhostLap[] {
+  if (!validGhostLap(ghost)) return loadGhosts(storage);
+  const current = loadGhosts(storage);
+  const existing = current.find((entry) => entry.trackId === ghost.trackId && entry.aircraftId === ghost.aircraftId);
+  if (existing && existing.lapMs <= ghost.lapMs) return current;
+  const next = [ghost, ...current.filter((entry) => entry.trackId !== ghost.trackId || entry.aircraftId !== ghost.aircraftId)]
+    .slice(0, MAX_SAVED_GHOSTS);
+  const compact = next.map((entry) => ({
+    v: 1, t: entry.trackId, a: entry.aircraftId, l: entry.lapMs, c: entry.createdAt,
+    s: entry.samples.map((sample) => [
+      sample.tMs,
+      ...sample.position.map((value) => Math.round(value * 1_000) / 1_000),
+      ...sample.rotation.map((value) => Math.round(value * 100_000) / 100_000),
+    ]),
+  }));
+  try { storage.setItem(GHOST_LIBRARY_KEY, JSON.stringify(compact)); return next; }
+  catch { return current; }
+}
+
+export function bestGhost(ghosts: readonly GhostLap[], trackId: string, aircraftId: string): GhostLap | null {
+  return ghosts.filter((ghost) => ghost.trackId === trackId && ghost.aircraftId === aircraftId)
+    .sort((a, b) => a.lapMs - b.lapMs)[0] ?? null;
+}
