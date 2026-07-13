@@ -22,6 +22,7 @@ interface Room {
   code: string;
   rules: LobbyRules;
   members: Map<string, Member>;
+  started: boolean;
 }
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -71,6 +72,7 @@ export class MultiplayerRooms {
         }
         const earliest = this.now() + 1_500;
         const startAt = Math.max(earliest, Math.min(message.serverTimeMs, this.now() + 15_000));
+        room.started = true;
         return [{ recipients: 'room', message: { type: 'start', serverTimeMs: startAt } }];
       }
       case 'snapshot': {
@@ -86,6 +88,10 @@ export class MultiplayerRooms {
       }
       case 'standings': {
         if (!member!.host) return [this.error(id, 'HOST_ONLY', 'Only the host can publish standings.')];
+        const room = this.rooms.get(member!.roomCode)!;
+        if (message.standings.length > 0 && message.standings.every((standing) => standing.finished || standing.dnf)) {
+          room.started = false;
+        }
         return [{ recipients: 'room', message: { type: 'standings', standings: message.standings } }];
       }
       case 'ping': return [{
@@ -105,7 +111,7 @@ export class MultiplayerRooms {
     if (this.members.has(id)) return [this.error(id, 'ALREADY_IN_ROOM', 'Leave the current room first.')];
     let code = '';
     do { code = this.newCode(); } while (this.rooms.has(code));
-    const room: Room = { code, rules, members: new Map() };
+    const room: Room = { code, rules, members: new Map(), started: false };
     this.rooms.set(code, room);
     const member = this.addMember(room, id, name, true);
     member.ready = true;
@@ -136,13 +142,22 @@ export class MultiplayerRooms {
       this.rooms.delete(room.code);
       return [];
     }
+    const abort = member.host && room.started;
     if (member.host) {
       const nextHost = room.members.values().next().value as Member;
       nextHost.host = true;
       nextHost.ready = true;
     }
+    if (abort) {
+      room.started = false;
+      for (const pilot of room.members.values()) pilot.ready = pilot.host;
+    }
     return [
       { recipients: 'room', message: { type: 'pilot-left', pilotId: id } },
+      ...(abort ? [{
+        recipients: 'room' as const,
+        message: { type: 'race-aborted' as const, reason: 'The race host disconnected. Return to the grid for a restart.' },
+      }] : []),
       this.roster(room.code),
     ];
   }

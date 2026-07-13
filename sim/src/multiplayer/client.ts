@@ -60,7 +60,7 @@ export class MultiplayerClient {
     if (configurationHash) this.send({ type: 'ready', ready, configurationHash });
   }
   setRules(rules: LobbyRules): void { this.send({ type: 'rules', rules }); }
-  start(serverTimeMs = this.serverTimeMs() + 3_000): void { this.send({ type: 'start', serverTimeMs }); }
+  start(serverTimeMs = this.serverTimeMs() + 5_000): void { this.send({ type: 'start', serverTimeMs }); }
   sendSnapshot(snapshot: PilotSnapshot): void { this.send({ type: 'snapshot', snapshot }); }
   sendStandings(standings: PilotStanding[]): void { this.send({ type: 'standings', standings }); }
   serverTimeMs(): number { return performance.now() + this.state.clockOffsetMs; }
@@ -121,6 +121,7 @@ export class MultiplayerClient {
       case 'pong': this.acceptPong(message); break;
       case 'error': this.state.error = message.message; break;
       case 'start': window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-start', { detail: message.serverTimeMs })); break;
+      case 'race-aborted': window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-aborted', { detail: message.reason })); break;
       case 'pilot-left': return;
     }
     this.emit();

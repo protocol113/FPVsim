@@ -36,4 +36,20 @@ describe('host race authority', () => {
     authority.update('pilot', snapshot(2, 1_020, 11));
     expect(authority.standings()[0]).toMatchObject({ finished: false, nextCheckpoint: 0 });
   });
+
+  it('marks post-GO disarm and disconnect as DNF', () => {
+    const authority = new HostRaceAuthority(definition);
+    authority.begin(['flying', 'gone'], 1_000);
+    authority.update('flying', snapshot(1, 1_010, -1));
+    authority.update('flying', { ...snapshot(2, 1_020, -1), armed: false });
+    authority.retainPilots(['flying']);
+    expect(authority.standings().filter((standing) => standing.dnf)).toHaveLength(2);
+  });
+
+  it('marks a pre-GO start-line crossing as DNF', () => {
+    const authority = new HostRaceAuthority(definition);
+    authority.begin(['pilot'], 1_000);
+    authority.update('pilot', snapshot(1, 900, 1));
+    expect(authority.standings()[0].dnf).toBe(true);
+  });
 });

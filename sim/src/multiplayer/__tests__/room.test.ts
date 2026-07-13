@@ -66,4 +66,17 @@ describe('authoritative multiplayer rooms', () => {
     expect(rooms.handle('guest', { type: 'join', version: 2, pilotName: 'G', roomCode: 'AAAAAA' })[0].message)
       .toMatchObject({ code: 'ROOM_FULL' });
   });
+
+  it('aborts an active race instead of silently changing authority', () => {
+    const rooms = new MultiplayerRooms(() => 10_000, () => 0);
+    rooms.handle('host', { type: 'create', version: 3, pilotName: 'H', rules });
+    rooms.handle('guest', { type: 'join', version: 3, pilotName: 'G', roomCode: 'AAAAAA' });
+    rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
+    rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
+    const messages = rooms.disconnect('host').map((delivery) => delivery.message);
+    expect(messages).toContainEqual({
+      type: 'race-aborted', reason: 'The race host disconnected. Return to the grid for a restart.',
+    });
+    expect(messages.at(-1)).toMatchObject({ type: 'roster', pilots: [{ id: 'guest', host: true, ready: true }] });
+  });
 });

@@ -1,4 +1,4 @@
-export const MULTIPLAYER_PROTOCOL_VERSION = 2;
+export const MULTIPLAYER_PROTOCOL_VERSION = 3;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
@@ -46,6 +46,7 @@ export interface PilotStanding {
   lap: number;
   nextCheckpoint: number;
   finished: boolean;
+  dnf: boolean;
   raceTimeMs: number | null;
   bestLapMs: number | null;
 }
@@ -75,6 +76,7 @@ export type ServerMessage =
   | { type: 'snapshot'; pilotId: string; snapshot: PilotSnapshot }
   | { type: 'standings'; standings: PilotStanding[] }
   | { type: 'start'; serverTimeMs: number }
+  | { type: 'race-aborted'; reason: string }
   | { type: 'pilot-left'; pilotId: string }
   | { type: 'pong'; nonce: number; clientTimeMs: number; serverTimeMs: number }
   | { type: 'error'; code: string; message: string };
@@ -151,7 +153,7 @@ export function isPilotSnapshot(value: unknown): value is PilotSnapshot {
 function isStanding(value: unknown): value is PilotStanding {
   const v = object(value);
   return Boolean(v) && text(v!.pilotId, 1, 64) && integer(v!.lap, 0, 99)
-    && integer(v!.nextCheckpoint, 0, 199) && typeof v!.finished === 'boolean'
+    && integer(v!.nextCheckpoint, 0, 199) && typeof v!.finished === 'boolean' && typeof v!.dnf === 'boolean'
     && (v!.raceTimeMs === null || finite(v!.raceTimeMs, 0, 86_400_000))
     && (v!.bestLapMs === null || finite(v!.bestLapMs, 0, 86_400_000));
 }

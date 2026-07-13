@@ -403,7 +403,9 @@ multiplayer.onState((state) => {
     const ready = document.createElement('span');
     const standing = state.standings.find((entry) => entry.pilotId === pilot.id);
     ready.textContent = standing
-      ? standing.finished
+      ? standing.dnf
+        ? 'DNF'
+        : standing.finished
         ? `FINISH ${(standing.raceTimeMs! / 1_000).toFixed(2)}s`
         : `LAP ${standing.lap} · GATE ${standing.nextCheckpoint}`
       : pilot.ready ? 'READY' : 'NOT READY';
@@ -420,6 +422,7 @@ multiplayer.onState((state) => {
   for (const id of remotePilots.keys()) {
     if (!present.has(id)) { remotePilots.delete(id); renderer.removeRemotePilot(id); }
   }
+  if (state.host && hostRaceAuthority) hostRaceAuthority.retainPilots(state.pilots.map((pilot) => pilot.id));
   void installLobbyConfiguration(state.rules);
   refreshLobbyReadyControl();
 });
@@ -472,6 +475,13 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
   const countdownAt = goAt - 3_000;
   setTimeout(() => worker.postMessage({ type: 'race-countdown-start' }), Math.max(0, countdownAt - multiplayer.serverTimeMs()));
   toast('multiplayer start locked · 3… 2… 1…', 3500);
+});
+
+window.addEventListener('fpvsim:multiplayer-aborted', (event) => {
+  hostRaceAuthority = null;
+  if (raceTimingEnabled) raceToggle.click();
+  toast((event as CustomEvent<string>).detail, 6000);
+  openMultiplayer();
 });
 
 const invitedRoom = new URL(location.href).searchParams.get('room');
