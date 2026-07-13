@@ -1,4 +1,4 @@
-export const MULTIPLAYER_PROTOCOL_VERSION = 6;
+export const MULTIPLAYER_PROTOCOL_VERSION = 7;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
@@ -67,7 +67,7 @@ export interface PilotStanding {
 
 export type ClientMessage =
   | { type: 'create'; version: number; pilotName: string; rules: LobbyRules }
-  | { type: 'join'; version: number; roomCode: string; pilotName: string }
+  | { type: 'join'; version: number; roomCode: string; pilotName: string; spectator: boolean }
   | { type: 'resume'; version: number; roomCode: string; pilotId: string; reconnectToken: string }
   | { type: 'ready'; ready: boolean; configurationHash: string }
   | { type: 'rules'; rules: LobbyRules }
@@ -83,10 +83,11 @@ export interface RoomPilot {
   ready: boolean;
   host: boolean;
   connected: boolean;
+  spectator: boolean;
 }
 
 export type ServerMessage =
-  | { type: 'welcome'; pilotId: string; reconnectToken: string; roomCode: string; host: boolean; raceActive: boolean; rules: LobbyRules; pilots: RoomPilot[] }
+  | { type: 'welcome'; pilotId: string; reconnectToken: string; roomCode: string; host: boolean; spectator: boolean; raceActive: boolean; rules: LobbyRules; pilots: RoomPilot[] }
   | { type: 'roster'; pilots: RoomPilot[] }
   | { type: 'rules'; rules: LobbyRules }
   | { type: 'snapshot'; pilotId: string; snapshot: PilotSnapshot }
@@ -203,7 +204,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const name = typeof v.pilotName === 'string' ? cleanPilotName(v.pilotName) : '';
       const code = typeof v.roomCode === 'string' ? normalizeRoomCode(v.roomCode) : '';
       return v.version === MULTIPLAYER_PROTOCOL_VERSION && name && code.length === 6
-        ? { type: 'join', version: v.version, roomCode: code, pilotName: name }
+        && typeof v.spectator === 'boolean'
+        ? { type: 'join', version: v.version, roomCode: code, pilotName: name, spectator: v.spectator }
         : null;
     }
     case 'resume': {

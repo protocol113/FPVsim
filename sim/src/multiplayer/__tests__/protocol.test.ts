@@ -41,6 +41,13 @@ describe('multiplayer protocol boundary', () => {
     expect(parseClientMessage(JSON.stringify({ ...resume, version: MULTIPLAYER_PROTOCOL_VERSION - 1 }))).toBeNull();
   });
 
+  it('requires an explicit pilot or spectator role when joining', () => {
+    const join = { type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, roomCode: 'ABC234', pilotName: 'Viewer' };
+    expect(parseClientMessage(JSON.stringify(join))).toBeNull();
+    expect(parseClientMessage(JSON.stringify({ ...join, spectator: true }))).toEqual({ ...join, spectator: true });
+    expect(parseClientMessage(JSON.stringify({ ...join, spectator: false }))).toEqual({ ...join, spectator: false });
+  });
+
   it('accepts a valid create and sanitizes the name', () => {
     expect(parseClientMessage(JSON.stringify({
       type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION,

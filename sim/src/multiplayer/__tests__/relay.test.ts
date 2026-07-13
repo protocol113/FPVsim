@@ -71,7 +71,7 @@ describe('WebSocket multiplayer relay', () => {
     const guest = await openClient();
     const guestWelcome = nextMessage(guest);
     const hostRoster = nextMessage(host);
-    guest.send(JSON.stringify({ type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Guest', roomCode: welcome.roomCode }));
+    guest.send(JSON.stringify({ type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Guest', roomCode: welcome.roomCode, spectator: false }));
     expect(await guestWelcome).toMatchObject({ type: 'welcome', host: false });
     expect(await hostRoster).toMatchObject({ type: 'roster', pilots: [{ name: 'Host' }, { name: 'Guest' }] });
 
@@ -100,7 +100,7 @@ describe('WebSocket multiplayer relay', () => {
     const guestWelcomeMessage = nextMessage(guest);
     const joinedRoster = nextMessage(host);
     guest.send(JSON.stringify({
-      type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Guest', roomCode: hostWelcome.roomCode,
+      type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Guest', roomCode: hostWelcome.roomCode, spectator: false,
     }));
     const guestWelcome = await guestWelcomeMessage;
     await joinedRoster;
@@ -127,6 +127,34 @@ describe('WebSocket multiplayer relay', () => {
     expect(await restoredRoster).toMatchObject({
       type: 'roster', pilots: [{ name: 'Host' }, { name: 'Guest', connected: true }],
     });
+  });
+
+  it('lets a viewer watch a full grid without blocking the synchronized start', async () => {
+    const host = await openClient();
+    const hostWelcomeMessage = nextMessage(host);
+    host.send(JSON.stringify({
+      type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules: { ...rules, gridSlots: 1 },
+    }));
+    const hostWelcome = await hostWelcomeMessage;
+    if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
+
+    const viewer = await openClient();
+    const viewerWelcome = nextMessage(viewer);
+    const hostRoster = nextMessage(host);
+    viewer.send(JSON.stringify({
+      type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Viewer',
+      roomCode: hostWelcome.roomCode, spectator: true,
+    }));
+    expect(await viewerWelcome).toMatchObject({ type: 'welcome', spectator: true });
+    expect(await hostRoster).toMatchObject({
+      type: 'roster', pilots: [{ name: 'Host', spectator: false }, { name: 'Viewer', spectator: true }],
+    });
+
+    const hostStart = nextMessage(host);
+    const viewerStart = nextMessage(viewer);
+    host.send(JSON.stringify({ type: 'start', serverTimeMs: Date.now() + 5_000 }));
+    expect(await hostStart).toMatchObject({ type: 'start' });
+    expect(await viewerStart).toMatchObject({ type: 'start' });
   });
 
   it('rejects unapproved browser origins', async () => {

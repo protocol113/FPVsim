@@ -8,6 +8,7 @@ export interface MultiplayerState {
   pilotId: string;
   roomCode: string;
   host: boolean;
+  spectator: boolean;
   pilots: RoomPilot[];
   rules: LobbyRules | null;
   error: string;
@@ -32,7 +33,7 @@ export class MultiplayerClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly intentionalSockets = new WeakSet<WebSocket>();
   readonly state: MultiplayerState = {
-    status: 'offline', pilotId: '', roomCode: '', host: false, pilots: [], rules: null,
+    status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false, pilots: [], rules: null,
     error: '', clockOffsetMs: 0, roundTripMs: 0, standings: [],
   };
 
@@ -54,9 +55,9 @@ export class MultiplayerClient {
     this.send({ type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName, rules });
   }
 
-  async join(roomCode: string, pilotName: string): Promise<void> {
+  async join(roomCode: string, pilotName: string, spectator = false): Promise<void> {
     await this.connect();
-    this.send({ type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, roomCode, pilotName });
+    this.send({ type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, roomCode, pilotName, spectator });
   }
 
   setReady(ready: boolean): void {
@@ -73,7 +74,7 @@ export class MultiplayerClient {
     if (this.socket?.readyState === WebSocket.OPEN) this.send({ type: 'leave' });
     this.closeSocket();
     Object.assign(this.state, {
-      status: 'offline', pilotId: '', roomCode: '', host: false, pilots: [], rules: null, error: '', standings: [],
+      status: 'offline', pilotId: '', roomCode: '', host: false, spectator: false, pilots: [], rules: null, error: '', standings: [],
     });
     this.reconnectToken = '';
     this.reconnectAttempts = 0;
@@ -124,12 +125,11 @@ export class MultiplayerClient {
     let message: ServerMessage;
     try { message = JSON.parse(raw) as ServerMessage; } catch { return; }
     switch (message.type) {
-      case 'welcome':
-        {
+      case 'welcome': {
         const resumed = this.reconnectAttempts > 0;
         Object.assign(this.state, {
           status: 'lobby', pilotId: message.pilotId, roomCode: message.roomCode,
-          host: message.host, pilots: message.pilots, rules: message.rules, error: '',
+          host: message.host, spectator: message.spectator, pilots: message.pilots, rules: message.rules, error: '',
         });
         this.reconnectToken = message.reconnectToken;
         this.reconnectAttempts = 0;
@@ -137,7 +137,7 @@ export class MultiplayerClient {
         this.reconnectTimer = null;
         if (resumed) window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-resumed', { detail: message.raceActive }));
         break;
-        }
+      }
       case 'roster':
         this.state.pilots = message.pilots;
         this.state.host = message.pilots.find((pilot) => pilot.id === this.state.pilotId)?.host ?? false;
@@ -150,9 +150,10 @@ export class MultiplayerClient {
       case 'pong': this.acceptPong(message); break;
       case 'error':
         this.state.error = message.message;
-        if (message.code === 'RESUME_FAILED') {
+        if (message.code === 'RESUME_FAILED' || message.code === 'ROOM_CLOSED') {
           this.reconnectToken = '';
           this.state.status = 'error';
+          this.state.roomCode = '';
           this.state.pilots = [];
           this.state.standings = [];
         }

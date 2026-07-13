@@ -112,6 +112,12 @@ reconnects; if the host drops, the heat is aborted and the next connected
 pilot becomes host for a clean restart. Choosing Leave always releases the
 slot immediately.
 
+Choose **Watch** instead of Join to spectate without consuming a starting-grid
+slot or blocking Ready. The camera follows the leading active pilot by
+default; click any connected pilot in the room roster to switch FPV feeds.
+Spectators receive presentation snapshots and standings, but the relay rejects
+their readiness, pose, rule, and timing authority.
+
 ## Tests
 
 ```sh

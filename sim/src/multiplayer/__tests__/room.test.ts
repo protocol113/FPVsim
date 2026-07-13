@@ -17,7 +17,7 @@ describe('authoritative multiplayer rooms', () => {
     const rooms = new MultiplayerRooms(() => now, () => 0);
     const created = rooms.handle('host', { type: 'create', version: 1, pilotName: 'Host', rules });
     expect(created[0].message).toMatchObject({ type: 'welcome', roomCode: 'AAAAAA', host: true });
-    const joined = rooms.handle('guest', { type: 'join', version: 1, pilotName: 'Guest', roomCode: 'AAAAAA' });
+    const joined = rooms.handle('guest', { type: 'join', version: 7, pilotName: 'Guest', roomCode: 'AAAAAA', spectator: false });
     expect(joined[0].message).toMatchObject({ type: 'welcome', host: false });
     expect(rooms.handle('host', { type: 'start', serverTimeMs: now + 5_000 })[0].message).toMatchObject({ code: 'NOT_READY' });
     rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
@@ -28,7 +28,7 @@ describe('authoritative multiplayer rooms', () => {
   it('prevents guests changing rules or starting', () => {
     const rooms = new MultiplayerRooms(() => 1_000, () => 0);
     rooms.handle('host', { type: 'create', version: 1, pilotName: 'H', rules });
-    rooms.handle('guest', { type: 'join', version: 1, pilotName: 'G', roomCode: 'AAAAAA' });
+    rooms.handle('guest', { type: 'join', version: 7, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
     expect(rooms.handle('guest', { type: 'rules', rules: { ...rules, laps: 8 } })[0].message).toMatchObject({ code: 'HOST_ONLY' });
     expect(rooms.handle('guest', { type: 'start', serverTimeMs: 4_000 })[0].message).toMatchObject({ code: 'HOST_ONLY' });
     expect(rooms.handle('guest', { type: 'standings', standings: [] })[0].message).toMatchObject({ code: 'HOST_ONLY' });
@@ -55,7 +55,7 @@ describe('authoritative multiplayer rooms', () => {
   it('reserves a disconnected identity, then migrates host and removes the room on expiry', () => {
     const rooms = new MultiplayerRooms(() => 0, () => 0, () => 'a'.repeat(32));
     rooms.handle('host', { type: 'create', version: 1, pilotName: 'H', rules });
-    rooms.handle('guest', { type: 'join', version: 1, pilotName: 'G', roomCode: 'AAAAAA' });
+    rooms.handle('guest', { type: 'join', version: 7, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
     const disconnected = rooms.disconnect('host')!;
     expect(disconnected.deliveries.at(-1)?.message).toMatchObject({
       type: 'roster', pilots: [{ id: 'host', host: true, connected: false }, { id: 'guest', host: false }],
@@ -71,15 +71,15 @@ describe('authoritative multiplayer rooms', () => {
 
   it('resumes the same pilot identity and grid order only with its secret token', () => {
     const rooms = new MultiplayerRooms(() => 0, () => 0, () => 'b'.repeat(32));
-    const welcome = rooms.handle('host', { type: 'create', version: 6, pilotName: 'H', rules })[0].message;
+    const welcome = rooms.handle('host', { type: 'create', version: 7, pilotName: 'H', rules })[0].message;
     if (welcome.type !== 'welcome') throw new Error('expected welcome');
-    rooms.handle('guest', { type: 'join', version: 6, pilotName: 'G', roomCode: welcome.roomCode });
+    rooms.handle('guest', { type: 'join', version: 7, pilotName: 'G', roomCode: welcome.roomCode, spectator: false });
     const disconnected = rooms.disconnect('guest')!;
     expect(rooms.handle('attacker', {
-      type: 'resume', version: 6, roomCode: welcome.roomCode, pilotId: 'guest', reconnectToken: 'c'.repeat(32),
+      type: 'resume', version: 7, roomCode: welcome.roomCode, pilotId: 'guest', reconnectToken: 'c'.repeat(32),
     })[0].message).toMatchObject({ code: 'RESUME_FAILED' });
     const resumed = rooms.handle('guest-new-socket', {
-      type: 'resume', version: 6, roomCode: welcome.roomCode,
+      type: 'resume', version: 7, roomCode: welcome.roomCode,
       pilotId: disconnected.pilotId, reconnectToken: disconnected.reconnectToken,
     });
     expect(resumed[0].message).toMatchObject({
@@ -92,14 +92,34 @@ describe('authoritative multiplayer rooms', () => {
   it('never admits more pilots than the authored starting grid', () => {
     const rooms = new MultiplayerRooms(() => 0, () => 0);
     rooms.handle('host', { type: 'create', version: 2, pilotName: 'H', rules: { ...rules, gridSlots: 1 } });
-    expect(rooms.handle('guest', { type: 'join', version: 2, pilotName: 'G', roomCode: 'AAAAAA' })[0].message)
+    expect(rooms.handle('guest', { type: 'join', version: 7, pilotName: 'G', roomCode: 'AAAAAA', spectator: false })[0].message)
       .toMatchObject({ code: 'ROOM_FULL' });
+  });
+
+  it('admits bounded spectators without consuming a grid slot or race authority', () => {
+    const rooms = new MultiplayerRooms(() => 10_000, () => 0);
+    rooms.handle('host', { type: 'create', version: 7, pilotName: 'H', rules: { ...rules, gridSlots: 1 } });
+    const watched = rooms.handle('viewer', {
+      type: 'join', version: 7, pilotName: 'Viewer', roomCode: 'AAAAAA', spectator: true,
+    });
+    expect(watched[0].message).toMatchObject({ type: 'welcome', spectator: true });
+    expect(rooms.handle('viewer', { type: 'ready', ready: true, configurationHash: rules.configurationHash })[0].message)
+      .toMatchObject({ code: 'SPECTATOR' });
+    expect(rooms.handle('viewer', { type: 'snapshot', snapshot: {
+      sequence: 1, clientTimeMs: 0, position: [0, 0, 0], rotation: [1, 0, 0, 0],
+      velocity: [0, 0, 0], angularVelocity: [0, 0, 0], armed: false, crashed: false,
+    } })).toEqual([]);
+    expect(rooms.handle('host', { type: 'start', serverTimeMs: 15_000 })[0].message)
+      .toEqual({ type: 'start', serverTimeMs: 15_000 });
+    expect(rooms.handle('pilot2', {
+      type: 'join', version: 7, pilotName: 'P2', roomCode: 'AAAAAA', spectator: false,
+    })[0].message).toMatchObject({ code: 'ROOM_FULL' });
   });
 
   it('aborts an active race instead of silently changing authority', () => {
     const rooms = new MultiplayerRooms(() => 10_000, () => 0);
     rooms.handle('host', { type: 'create', version: 3, pilotName: 'H', rules });
-    rooms.handle('guest', { type: 'join', version: 3, pilotName: 'G', roomCode: 'AAAAAA' });
+    rooms.handle('guest', { type: 'join', version: 7, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
     rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
     rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
     const messages = rooms.disconnect('host')!.deliveries.map((delivery) => delivery.message);

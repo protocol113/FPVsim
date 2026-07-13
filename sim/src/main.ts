@@ -39,7 +39,7 @@ import {
   TerrainField, type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
 } from './map/terrain';
 import { defaultMultiplayerUrl, MultiplayerClient } from './multiplayer/client';
-import { RemotePilotBuffer } from './multiplayer/interpolation';
+import { RemotePilotBuffer, type RemotePose } from './multiplayer/interpolation';
 import type { LobbyRules, PilotSnapshot } from './multiplayer/protocol';
 import { HostRaceAuthority } from './multiplayer/authority';
 import {
@@ -379,6 +379,7 @@ multiName.value = localStorage.getItem(PILOT_NAME_KEY) ?? '';
 let localReady = false;
 let multiplayerSequence = 0;
 const remotePilots = new Map<string, RemotePilotBuffer>();
+let spectatorTargetId = '';
 let hostRaceAuthority: HostRaceAuthority | null = null;
 let lastStandingsSentMs = 0;
 let appliedLobbyConfigurationHash = '';
@@ -398,6 +399,11 @@ function lobbyConfigurationReady(): boolean {
 
 function refreshLobbyReadyControl(): void {
   if (multiplayer.state.status !== 'lobby') return;
+  if (multiplayer.state.spectator) {
+    multiReady.disabled = true;
+    multiReady.textContent = 'Watching';
+    return;
+  }
   const compatible = lobbyConfigurationReady();
   multiReady.disabled = multiplayer.state.host || !compatible;
   if (!multiplayer.state.host && !compatible) {
@@ -456,7 +462,7 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
     }
     appliedLobbyConfigurationHash = rules.configurationHash;
     localReady = false;
-    multiplayer.setReady(false);
+    if (!multiplayer.state.spectator) multiplayer.setReady(false);
     Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
     multiError.textContent = confirmedAircraftId === rules.aircraft
       ? 'Room setup applied.' : 'Track applied; Betaflight is switching aircraft settings…';
@@ -534,6 +540,13 @@ document.getElementById('multi-join')!.addEventListener('click', () => {
   if (!pilotName()) { multiError.textContent = 'Enter a pilot name first.'; return; }
   void multiplayer.join(multiCode.value, pilotName()).catch(() => undefined);
 });
+document.getElementById('multi-watch')!.addEventListener('click', () => {
+  const name = multiName.value.trim();
+  const code = multiCode.value.trim();
+  if (!name || code.length !== 6) { multiError.textContent = 'Enter your name and six-character room code.'; return; }
+  localStorage.setItem('fpvsim-pilot-name', name);
+  void multiplayer.join(code, name, true);
+});
 multiReady.addEventListener('click', () => {
   if (!lobbyConfigurationReady()) { multiError.textContent = 'Wait for the room setup to finish applying.'; return; }
   localReady = !localReady;
@@ -564,11 +577,15 @@ multiplayer.onState((state) => {
   multiRoster.replaceChildren(...state.pilots.map((pilot) => {
     const row = document.createElement('li');
     const label = document.createElement('span');
-    label.textContent = `${pilot.host ? '★ ' : ''}${pilot.name}${pilot.id === state.pilotId ? ' (you)' : ''}`;
+    label.textContent = `${pilot.host ? '★ ' : ''}${pilot.name}${pilot.spectator ? ' · watching' : ''}${pilot.id === state.pilotId ? ' (you)' : ''}`;
     const ready = document.createElement('span');
     const standing = state.standings.find((entry) => entry.pilotId === pilot.id);
     ready.textContent = !pilot.connected
       ? 'RECONNECTING'
+      : pilot.spectator
+      ? 'SPECTATOR'
+      : state.spectator && pilot.id === spectatorTargetId
+      ? 'WATCHING'
       : standing
       ? standing.dnf
         ? 'DNF'
@@ -582,19 +599,36 @@ multiplayer.onState((state) => {
       : pilot.ready ? 'READY' : 'NOT READY';
     ready.style.color = pilot.connected && (standing?.finished || pilot.ready) ? '#76f59a' : '#91a9ba';
     row.append(label, ready);
+    if (state.spectator && !pilot.spectator && pilot.connected) {
+      row.style.cursor = 'pointer';
+      row.title = `Watch ${pilot.name}`;
+      row.onclick = () => {
+        spectatorTargetId = pilot.id;
+        multiToggle.textContent = `WATCH ${pilot.name.toUpperCase().slice(0, 10)}`;
+        toast(`Watching ${pilot.name}`);
+      };
+    }
     return row;
   }));
   localReady = state.pilots.find((pilot) => pilot.id === state.pilotId)?.ready ?? false;
-  multiReady.textContent = localReady ? 'Not ready' : 'Ready';
-  multiReady.disabled = state.host || !lobbyConfigurationReady();
+  multiReady.textContent = state.spectator ? 'Watching' : localReady ? 'Not ready' : 'Ready';
+  multiReady.disabled = state.spectator || state.host || !lobbyConfigurationReady();
   multiStart.style.display = state.host ? 'block' : 'none';
-  multiStart.disabled = state.pilots.some((pilot) => !pilot.ready);
+  multiStart.disabled = state.pilots.some((pilot) => !pilot.spectator && (!pilot.connected || !pilot.ready));
   const present = new Set(state.pilots.map((pilot) => pilot.id));
+  if (state.spectator && !state.pilots.some((pilot) => pilot.id === spectatorTargetId && pilot.connected && !pilot.spectator)) {
+    spectatorTargetId = state.standings.find((standing) => !standing.dnf)?.pilotId
+      ?? state.pilots.find((pilot) => pilot.connected && !pilot.spectator)?.id ?? '';
+  }
+  if (state.spectator) {
+    const target = state.pilots.find((pilot) => pilot.id === spectatorTargetId);
+    multiToggle.textContent = target ? `WATCH ${target.name.toUpperCase().slice(0, 10)}` : 'WATCHING';
+  }
   for (const id of remotePilots.keys()) {
     if (!present.has(id)) { remotePilots.delete(id); renderer.removeRemotePilot(id); }
   }
   if (state.host && hostRaceAuthority) {
-    hostRaceAuthority.retainPilots(state.pilots.filter((pilot) => pilot.connected).map((pilot) => pilot.id));
+    hostRaceAuthority.retainPilots(state.pilots.filter((pilot) => pilot.connected && !pilot.spectator).map((pilot) => pilot.id));
   }
   void installLobbyConfiguration(state.rules);
   refreshLobbyReadyControl();
@@ -616,7 +650,7 @@ setInterval(() => {
       poseB.subarray(POSE_F64.QUAT_W, POSE_F64.QUAT_W + 4),
     );
   }
-  if (multiplayer.state.status !== 'lobby') return;
+  if (multiplayer.state.status !== 'lobby' || multiplayer.state.spectator) return;
   const snapshot: PilotSnapshot = {
     sequence: ++multiplayerSequence,
     clientTimeMs: multiplayer.serverTimeMs(),
@@ -640,6 +674,11 @@ setInterval(() => {
 
 window.addEventListener('fpvsim:multiplayer-start', (event) => {
   const goAt = (event as CustomEvent<number>).detail;
+  if (multiplayer.state.spectator) {
+    closeMultiplayer();
+    toast('Heat started · watching the lead pilot', 3500);
+    return;
+  }
   const sessionMode: RaceMode = multiplayer.state.rules?.raceMode === 'qualify'
     ? 'qualifying' : (multiplayer.state.rules?.raceMode ?? 'race');
   if (multiplayer.state.host) {
@@ -650,10 +689,11 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
     hostRaceAuthority = definition
       ? new HostRaceAuthority({ ...definition, laps: multiplayer.state.rules?.laps ?? definition.laps }, sessionMode)
       : null;
-    hostRaceAuthority?.begin(multiplayer.state.pilots.map((pilot) => pilot.id), goAt);
+    hostRaceAuthority?.begin(multiplayer.state.pilots.filter((pilot) => !pilot.spectator).map((pilot) => pilot.id), goAt);
   }
   closeMultiplayer();
-  raceGridSlot = Math.max(0, multiplayer.state.pilots.findIndex((pilot) => pilot.id === multiplayer.state.pilotId));
+  raceGridSlot = Math.max(0, multiplayer.state.pilots.filter((pilot) => !pilot.spectator)
+    .findIndex((pilot) => pilot.id === multiplayer.state.pilotId));
   raceModeSelect.value = sessionMode;
   raceMode = sessionMode;
   raceTimingEnabled = true;
@@ -1554,19 +1594,32 @@ function frame(now = performance.now()): void {
   for (let i = 0; i < 4; i++) renderQuat[i] /= norm;
 
   renderer.setPoseNED(renderPos, renderQuat);
-  renderer.setCameraDamage(poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS]);
+  const remoteAircraft = multiplayer.state.rules?.aircraft ?? 'justin-5';
+  const leadPilotId = spectatorTargetId || (
+    multiplayer.state.standings.find((standing) => !standing.dnf)?.pilotId
+    ?? multiplayer.state.pilots.find((pilot) => !pilot.spectator && pilot.connected)?.id
+  );
+  let spectatorPose: RemotePose | null = null;
+  for (const [id, buffer] of remotePilots) {
+    const pose = buffer.sample(multiplayer.serverTimeMs(), now);
+    if (pose) {
+      renderer.setRemotePilotPose(id, pose.position, pose.rotation, remoteAircraft, pose.stale);
+      if (multiplayer.state.spectator && id === leadPilotId) spectatorPose = pose;
+    }
+    else { remotePilots.delete(id); renderer.removeRemotePilot(id); }
+  }
+  if (multiplayer.state.spectator && spectatorPose) {
+    renderer.setPoseNED(spectatorPose.position, spectatorPose.rotation);
+    renderer.setCameraDamage(0, 0);
+  } else {
+    renderer.setCameraDamage(poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS]);
+  }
   if (now - lastVideoLinkEvaluationMs >= 100) {
     const cameraPosition = renderer.camera.position;
     videoLinkState = videoLinkModel.evaluate([cameraPosition.x, cameraPosition.y, cameraPosition.z]);
     lastVideoLinkEvaluationMs = now;
   }
   renderer.setVideoSignal(videoLinkState.quality, now / 1_000);
-  const remoteAircraft = multiplayer.state.rules?.aircraft ?? 'justin-5';
-  for (const [id, buffer] of remotePilots) {
-    const pose = buffer.sample(multiplayer.serverTimeMs(), now);
-    if (pose) renderer.setRemotePilotPose(id, pose.position, pose.rotation, remoteAircraft, pose.stale);
-    else { remotePilots.delete(id); renderer.removeRemotePilot(id); }
-  }
   if (ghostEnabled && multiplayer.state.status !== 'lobby' && activeGhost && ghostLapStartMs > 0) {
     const ghostPose = sampleGhost(activeGhost, poseB[POSE_F64.T_VIRTUAL_US] / 1_000 - ghostLapStartMs);
     if (ghostPose) {
