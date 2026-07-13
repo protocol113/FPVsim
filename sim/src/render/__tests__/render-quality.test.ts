@@ -5,9 +5,9 @@ import {
 } from '../render-quality';
 
 describe('render quality budget', () => {
-  it('raises the default to 125% supersampling', () => {
-    expect(DEFAULT_RESOLUTION_SCALE).toBe(1.25);
-    expect(effectivePixelRatio(1920, 1080, 1, DEFAULT_RESOLUTION_SCALE)).toBe(1.25);
+  it('raises the default to 150% supersampling', () => {
+    expect(DEFAULT_RESOLUTION_SCALE).toBe(1.5);
+    expect(effectivePixelRatio(1920, 1080, 1, DEFAULT_RESOLUTION_SCALE)).toBe(1.5);
   });
 
   it('uses Retina sharpness without exceeding a 4K pixel budget', () => {

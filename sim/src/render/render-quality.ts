@@ -1,4 +1,4 @@
-export const DEFAULT_RESOLUTION_SCALE = 1.25;
+export const DEFAULT_RESOLUTION_SCALE = 1.5;
 export const MIN_RESOLUTION_SCALE = 0.5;
 export const MAX_RESOLUTION_SCALE = 2;
 export const MAX_PIXEL_RATIO = 2.5;
