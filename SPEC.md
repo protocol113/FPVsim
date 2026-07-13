@@ -173,6 +173,8 @@ Three.js, one static map (flat ground + a grid of simple gates/boxes, merged geo
 
 **2026-07-13 post-MVP correction:** Optimized flight assets must render every serialized collider primitive, including future compound additions. Decorative geometry that reads as solid may not project beyond its supporting collider silhouette; face decals may sit on the surface. Explicitly soft/non-solid fabric and painted ground markings remain pass-through. Keep the merged static/flag batches and prove every catalog primitive with a transformed Rapier surface-overlap regression.
 
+**2026-07-13 post-MVP correction:** FPV rendering defaults to 125% supersampling rather than native resolution. Expose 50–200% sharpness and the resulting internal dimensions, but bound effective DPR to 2.5 and the scene/lens/MSAA target to 3840×2160 pixels. Migrate older saved 80–100% values once while preserving lens/FOV/tilt; a 4K viewport stays native instead of allocating beyond 4K.
+
 ## Input
 
 Gamepad API on main thread, rAF-cadence polling, axes mapped AETR with a mapping/calibration UI (min/center/max per axis, invert). Write normalized [-1,1]·1000+1500 style RC channels into SAB; FC worker converts to SITL RC input (SITL RC via fdm-adjacent RC packet or MSP RX — research the cleanest path; SITL supports RC via UDP 9004 in stock form, replace with the same in-memory mechanism).

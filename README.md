@@ -25,9 +25,11 @@ npm run dev          # http://localhost:5173  (Chrome recommended)
   **Betaflight CLI paste box** (paste your own diff, `save` persists),
   blackbox `.BFL` download
 
-Rendering defaults to native device sharpness (the former 80% default migrates
-to 100%). **Render sharpness** ranges from 50–150%, with device pixel ratio
-bounded at 2.5× to prevent accidental GPU overload.
+Rendering defaults to 125% supersampling, and existing 80–100% saved settings
+migrate once to that sharper baseline. **Render sharpness** ranges from 50–200%
+and shows the actual internal pixel dimensions. Device pixel ratio is bounded
+at 2.5× and the full lens/MSAA pipeline at 8.3 megapixels, so high-DPI or 4K
+displays cannot accidentally request an unbounded render target.
 
 Damage is independently configurable from bounce/crash behavior. Choose **Off**
 (immediately repairs and prevents prop, arm, and optical failures), **Forgiving**

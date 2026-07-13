@@ -17,6 +17,7 @@ import {
 } from '../map/terrain';
 import { LENS_PROFILES, type LensProfileId } from './lensProfiles';
 import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from '../physics/wind';
+import { DEFAULT_RESOLUTION_SCALE, effectivePixelRatio } from './render-quality';
 
 export interface RenderSettings {
   fovDeg: number; // vertical FOV
@@ -29,7 +30,7 @@ export interface RenderSettings {
 export const defaultRenderSettings: RenderSettings = {
   fovDeg: 100,
   cameraTiltDeg: 25,
-  resolutionScale: 1,
+  resolutionScale: DEFAULT_RESOLUTION_SCALE,
   fisheyeStrength: 1,
   lensProfile: 'foxeer-cl1213-8mp',
 };
@@ -116,10 +117,17 @@ export class SimRenderer {
   }
 
   applyResolutionScale(): void {
-    // Native device resolution is the default. User supersampling remains
-    // bounded so a 2× Retina panel at 150% cannot accidentally request 3×.
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio * this.settings.resolutionScale, 2.5));
+    // Supersample smaller/standard-DPI displays, but never let a large Retina
+    // viewport exceed the 4K pixel budget used by the lens and MSAA passes.
+    this.renderer.setPixelRatio(effectivePixelRatio(
+      innerWidth, innerHeight, devicePixelRatio, this.settings.resolutionScale,
+    ));
     if (this.postTarget) this.resizePostTarget();
+  }
+
+  resolutionDescription(): string {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    return `${Math.round(this.settings.resolutionScale * 100)}% · ${size.x}×${size.y}`;
   }
 
   applySettings(): void {

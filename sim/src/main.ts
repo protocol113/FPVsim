@@ -12,6 +12,7 @@ import {
   type VideoLinkSettings, type VideoLinkState,
 } from './render/video-link';
 import { LENS_PROFILES, type LensProfileId } from './render/lensProfiles';
+import { DEFAULT_RESOLUTION_SCALE, sanitizeResolutionScale } from './render/render-quality';
 import { TrackEditor } from './map/editor';
 import { COURSE, cloneCourse, type CourseItem } from './map/course';
 import {
@@ -149,16 +150,21 @@ input.onArmToggle = (armed) => {
 
 // ---------------- renderer ----------------
 
-const SETTINGS_KEY = 'fpvsim-render-settings-v2';
-const LEGACY_SETTINGS_KEY = 'fpvsim-render-settings-v1';
+const SETTINGS_KEY = 'fpvsim-render-settings-v3';
+const LEGACY_SETTINGS_KEYS = ['fpvsim-render-settings-v2', 'fpvsim-render-settings-v1'];
 function loadRenderSettings(): Partial<typeof defaultRenderSettings> {
   try {
     const current = localStorage.getItem(SETTINGS_KEY);
     if (current) return JSON.parse(current);
-    const legacy = JSON.parse(localStorage.getItem(LEGACY_SETTINGS_KEY) ?? '{}');
-    // One-time quality migration: preserve the pilot's lens/tilt/FOV choices,
-    // but remove the old 80% default that made the FPV feed visibly soft.
-    if (legacy && typeof legacy === 'object') legacy.resolutionScale = Math.max(Number(legacy.resolutionScale) || 0, 1);
+    const stored = LEGACY_SETTINGS_KEYS.map((key) => localStorage.getItem(key)).find(Boolean);
+    const legacy = JSON.parse(stored ?? '{}');
+    // One-time quality migration: preserve lens/tilt/FOV, while raising old
+    // 80–100% feeds to the new supersampled default requested by the owner.
+    if (legacy && typeof legacy === 'object') {
+      legacy.resolutionScale = Math.max(
+        sanitizeResolutionScale(Number(legacy.resolutionScale)), DEFAULT_RESOLUTION_SCALE,
+      );
+    }
     return legacy;
   } catch {
     return {};
@@ -166,6 +172,7 @@ function loadRenderSettings(): Partial<typeof defaultRenderSettings> {
 }
 // owner default: 55° camera tilt (racer); saved values win
 const settings = { ...defaultRenderSettings, cameraTiltDeg: 55, ...loadRenderSettings() };
+settings.resolutionScale = sanitizeResolutionScale(settings.resolutionScale);
 function saveRenderSettings(): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
@@ -864,7 +871,7 @@ function buildPanel(): void {
     <label>crash on impact <input id="p-crash-enabled" type="checkbox"></label>
     <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
     <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
-    <label>render sharpness <input id="p-res" type="range" min="50" max="150" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${Math.round(settings.resolutionScale * 100)}%</span></label>
+    <label>render sharpness <input id="p-res" type="range" min="50" max="200" step="5" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${renderer.resolutionDescription()}</span></label>
     <label>lens <select id="p-lens">${Object.values(LENS_PROFILES).map(
       (p) => `<option value="${p.id}" ${p.id === settings.lensProfile ? 'selected' : ''}>${p.label}</option>`,
     ).join('')}</select></label>
@@ -952,15 +959,15 @@ function buildPanel(): void {
     el.addEventListener('input', () => {
       const v = Number(el.value);
       cb(v);
-      document.getElementById(`${id}-v`)!.textContent = fmt(v);
       renderer.applySettings();
+      document.getElementById(`${id}-v`)!.textContent = fmt(v);
       saveRenderSettings();
     });
     void label;
   };
   bind('p-fov', (v) => (settings.fovDeg = v), 'fov', (v) => `${v}`);
   bind('p-tilt', (v) => (settings.cameraTiltDeg = v), 'tilt', (v) => `${v}°`);
-  bind('p-res', (v) => (settings.resolutionScale = v / 100), 'res', (v) => `${v}%`);
+  bind('p-res', (v) => (settings.resolutionScale = v / 100), 'res', () => renderer.resolutionDescription());
   bind('p-fisheye', (v) => (settings.fisheyeStrength = v / 100), 'fisheye', (v) => `${v}%`);
   (document.getElementById('p-lens') as HTMLSelectElement).addEventListener('change', (e) => {
     settings.lensProfile = (e.currentTarget as HTMLSelectElement).value as LensProfileId;
