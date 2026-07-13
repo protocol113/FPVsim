@@ -21,6 +21,14 @@ export interface GhostLap {
   samples: GhostSample[];
 }
 
+export interface GhostLinePoint {
+  attemptIndex: number;
+  referenceIndex: number;
+  /** Attempt time minus PB time at the closest same-progress position. */
+  deltaMs: number;
+  distanceM: number;
+}
+
 export const MAX_GHOST_SAMPLES = 6_000;
 export const MAX_SAVED_GHOSTS = 16;
 export const MAX_GHOSTS_PER_ENVIRONMENT = 6;
@@ -128,6 +136,36 @@ export function sampleGhost(ghost: GhostLap, elapsedMs: number): GhostSample | n
       a.controls[3] + (b.controls[3] - a.controls[3]) * t,
     ] : a.controls ?? b.controls,
   };
+}
+
+/** Spatially align an attempt to a PB without jumping branches at crossovers. */
+export function compareGhostLines(reference: GhostLap, attempt: GhostLap): GhostLinePoint[] {
+  if (!validGhostLap(reference) || !validGhostLap(attempt)) return [];
+  const window = Math.max(16, Math.ceil(reference.samples.length * 0.12));
+  let previousReference = 0;
+  return attempt.samples.map((sample, attemptIndex) => {
+    const expected = Math.round(attemptIndex / Math.max(1, attempt.samples.length - 1)
+      * (reference.samples.length - 1));
+    const start = Math.max(previousReference, expected - window);
+    const end = Math.max(start, Math.min(reference.samples.length - 1, expected + window));
+    let bestIndex = start, bestDistanceSquared = Infinity;
+    for (let index = start; index <= end; index++) {
+      const candidate = reference.samples[index].position;
+      const dn = sample.position[0] - candidate[0];
+      const de = sample.position[1] - candidate[1];
+      const dd = sample.position[2] - candidate[2];
+      const distanceSquared = dn * dn + de * de + dd * dd;
+      if (distanceSquared < bestDistanceSquared) {
+        bestDistanceSquared = distanceSquared; bestIndex = index;
+      }
+    }
+    previousReference = bestIndex;
+    return {
+      attemptIndex, referenceIndex: bestIndex,
+      deltaMs: sample.tMs - reference.samples[bestIndex].tMs,
+      distanceM: Math.sqrt(bestDistanceSquared),
+    };
+  });
 }
 
 export function loadGhosts(storage: Pick<Storage, 'getItem'> = localStorage): GhostLap[] {

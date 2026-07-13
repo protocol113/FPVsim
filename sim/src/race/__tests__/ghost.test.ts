@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bestGhost, compatibleGhosts, GhostRecorder, loadGhosts, removeGhostLap, sampleGhost,
+  bestGhost, compareGhostLines, compatibleGhosts, GhostRecorder, loadGhosts, removeGhostLap, sampleGhost,
   MAX_LIBRARY_SAMPLES, storeBestGhost, storeGhostLap,
 } from '../ghost';
 
@@ -27,6 +27,17 @@ describe('best-lap ghosts', () => {
     expect(Math.hypot(...sample.rotation)).toBeCloseTo(1);
     expect(sample.controls).toEqual([0, 0, 0.5, 0.2]);
     expect(sampleGhost(ghost, 201)).toBeNull();
+  });
+
+  it('spatially aligns a slower attempt to the PB without reversing progress', () => {
+    const reference = recorded(200);
+    const slower = recorded(300);
+    slower.samples[1].tMs = 150;
+    const comparison = compareGhostLines(reference, slower);
+    expect(comparison.map((point) => point.referenceIndex)).toEqual([0, 1]);
+    expect(comparison[0].deltaMs).toBe(0);
+    expect(comparison[1].deltaMs).toBe(50);
+    expect(comparison[1].distanceM).toBe(0);
   });
 
   it('keeps only the faster compatible ghost', () => {

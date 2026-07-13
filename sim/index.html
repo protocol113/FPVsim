@@ -143,8 +143,8 @@
         padding: 8px 12px; cursor: pointer; }
       #results-clear { background: #542a2a !important; border-color: #854747 !important; }
       #replay-hud { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 40;
-        display: none; grid-template-columns: auto minmax(180px, 420px) auto auto auto; gap: 8px;
-        align-items: center; width: min(760px, calc(100vw - 32px)); box-sizing: border-box;
+        display: none; grid-template-columns: auto minmax(180px, 420px) auto auto auto auto; gap: 8px;
+        align-items: center; width: min(820px, calc(100vw - 32px)); box-sizing: border-box;
         background: #071018e8; border: 1px solid #8fd0ff77; border-radius: 8px; padding: 8px 10px;
         color: #eaf7ff; font: 11px/1.2 monospace; box-shadow: 0 6px 24px #0008; }
       #replay-hud.open { display: grid; }
@@ -157,6 +157,10 @@
         linear-gradient(90deg,#ffffff0b 49%,#ffffff25 50%,#ffffff0b 51%); }
       .replay-stick-dot { position: absolute; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%;
         background: #6ee7ff; box-shadow: 0 0 5px #6ee7ff; left: 50%; top: 50%; }
+      #replay-line-analysis { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center;
+        gap: 10px; border-top: 1px solid #ffffff16; padding-top: 7px; }
+      #replay-line-map { width: 280px; height: 120px; background: #03090d; border: 1px solid #36536b; border-radius: 5px; }
+      #replay-line-delta { min-width: 130px; font-weight: 700; font-size: 12px; }
       @media (max-width: 620px) {
         #multi-race-hud { top: 82px; width: 220px; font-size: 11px; }
         .multi-race-sub { display: none; }
@@ -164,7 +168,7 @@
         #results-summary { grid-template-columns: repeat(2, 1fr); }
         #results-table th:nth-child(2), #results-table td:nth-child(2) { display: none; }
         #replay-hud { grid-template-columns: auto 1fr auto; }
-        #replay-sticks, #replay-time { display: none; }
+        #replay-sticks, #replay-time, #replay-line-analysis { display: none; }
       }
     </style>
   </head>
@@ -184,6 +188,7 @@
       <select id="replay-speed" aria-label="replay speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option></select>
       <div id="replay-sticks"><div class="replay-stick"><i class="replay-stick-dot" id="replay-left-stick"></i></div><div class="replay-stick"><i class="replay-stick-dot" id="replay-right-stick"></i></div></div>
       <button id="replay-close" type="button">CLOSE</button>
+      <div id="replay-line-analysis"><canvas id="replay-line-map" width="280" height="120" aria-label="top-down PB line comparison"></canvas><span id="replay-line-delta">PB reference</span></div>
     </div>
     <div id="help">Enter arm/disarm · WASD+arrows or gamepad · T turtle · R reset · ` panel</div>
     <button id="config-toggle" type="button" aria-expanded="false" aria-controls="panel">CONFIG</button>

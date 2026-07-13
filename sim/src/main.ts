@@ -23,8 +23,8 @@ import {
   type RaceMode, type RaceResult,
 } from './race/results';
 import {
-  bestGhost, compatibleGhosts, GhostRecorder, loadGhosts, removeGhostLap, sampleGhost,
-  storeGhostLap, validGhostLap, type GhostLap,
+  bestGhost, compareGhostLines, compatibleGhosts, GhostRecorder, loadGhosts, removeGhostLap, sampleGhost,
+  storeGhostLap, validGhostLap, type GhostLap, type GhostLinePoint,
 } from './race/ghost';
 import {
   AIRCRAFT_PROFILE_LIST,
@@ -109,6 +109,8 @@ const replayTime = document.getElementById('replay-time')!;
 const replaySpeedSelect = document.getElementById('replay-speed') as HTMLSelectElement;
 const replayLeftStick = document.getElementById('replay-left-stick')!;
 const replayRightStick = document.getElementById('replay-right-stick')!;
+const replayLineCanvas = document.getElementById('replay-line-map') as HTMLCanvasElement;
+const replayLineDelta = document.getElementById('replay-line-delta')!;
 
 const RATE_AXES = ['roll', 'pitch', 'yaw'] as const;
 const RATE_COLS = [
@@ -283,6 +285,76 @@ let replayPaused = false;
 let replayElapsedMs = 0;
 let replayAnchorWallMs = 0;
 let replaySpeed = 1;
+let replayLineComparison: GhostLinePoint[] = [];
+let replayLineBackground: HTMLCanvasElement | null = null;
+let replayLineProject: ((position: readonly number[]) => [number, number]) | null = null;
+
+function prepareReplayLineAnalysis(): void {
+  if (!activeGhost || !replayGhost) return;
+  replayLineComparison = compareGhostLines(activeGhost, replayGhost);
+  const background = document.createElement('canvas');
+  background.width = replayLineCanvas.width; background.height = replayLineCanvas.height;
+  const context = background.getContext('2d');
+  if (!context) return;
+  const positions = [...activeGhost.samples, ...replayGhost.samples].map((sample) => sample.position);
+  const north = positions.map((position) => position[0]), east = positions.map((position) => position[1]);
+  const minNorth = Math.min(...north), maxNorth = Math.max(...north);
+  const minEast = Math.min(...east), maxEast = Math.max(...east);
+  const padding = 12;
+  const scale = Math.min(
+    (background.width - padding * 2) / Math.max(1, maxEast - minEast),
+    (background.height - padding * 2) / Math.max(1, maxNorth - minNorth),
+  );
+  replayLineProject = (position) => [
+    padding + (position[1] - minEast) * scale,
+    background.height - padding - (position[0] - minNorth) * scale,
+  ];
+  const drawPath = (ghost: GhostLap, color: string, width: number): void => {
+    context.beginPath();
+    ghost.samples.forEach((sample, index) => {
+      const [x, y] = replayLineProject!(sample.position);
+      if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+    });
+    context.strokeStyle = color; context.lineWidth = width; context.globalAlpha = 0.82; context.stroke();
+  };
+  context.fillStyle = '#03090d'; context.fillRect(0, 0, background.width, background.height);
+  drawPath(activeGhost, '#ff9b43', 3);
+  if (replayGhost !== activeGhost) drawPath(replayGhost, '#61e7ff', 2);
+  context.globalAlpha = 1; context.font = '9px monospace';
+  context.fillStyle = '#ff9b43'; context.fillText('PB', 5, 10);
+  if (replayGhost !== activeGhost) { context.fillStyle = '#61e7ff'; context.fillText('ATTEMPT', 25, 10); }
+  replayLineBackground = background;
+  updateReplayLineAnalysis();
+}
+
+function updateReplayLineAnalysis(): void {
+  if (!replayGhost || !activeGhost || !replayLineBackground || !replayLineProject || !replayLineComparison.length) return;
+  let low = 0, high = replayGhost.samples.length - 1;
+  while (low + 1 < high) {
+    const middle = (low + high) >> 1;
+    if (replayGhost.samples[middle].tMs <= replayElapsedMs) low = middle; else high = middle;
+  }
+  if (replayElapsedMs >= replayGhost.samples[high].tMs) low = high;
+  const point = replayLineComparison[low];
+  const context = replayLineCanvas.getContext('2d');
+  if (!context || !point) return;
+  context.clearRect(0, 0, replayLineCanvas.width, replayLineCanvas.height);
+  context.drawImage(replayLineBackground, 0, 0);
+  const dot = (position: readonly number[], color: string, radius: number): void => {
+    const [x, y] = replayLineProject!(position);
+    context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fillStyle = color; context.fill();
+  };
+  dot(activeGhost.samples[point.referenceIndex].position, '#ff9b43', 4);
+  dot(replayGhost.samples[point.attemptIndex].position, '#61e7ff', 3);
+  if (replayGhost === activeGhost) {
+    replayLineDelta.textContent = 'PB reference'; replayLineDelta.style.color = '#ffb36f';
+  } else {
+    const sign = point.deltaMs >= 0 ? '+' : '−';
+    replayLineDelta.textContent = `${sign}${(Math.abs(point.deltaMs) / 1_000).toFixed(3)} s vs PB · ${point.distanceM.toFixed(1)} m line offset`;
+    replayLineDelta.style.color = point.deltaMs <= 0 ? '#75e69b' : '#ff8b7b';
+  }
+}
 
 function setReplayElapsed(elapsedMs: number, now = performance.now()): void {
   replayElapsedMs = Math.max(0, Math.min(replayGhost?.lapMs ?? 0, elapsedMs));
@@ -296,6 +368,7 @@ function startReplay(): void {
   if (multiplayer.state.status === 'lobby') { toast('Leave the multiplayer room before replay analysis.'); return; }
   replayActive = true; replayPaused = false; replaySpeed = Number(replaySpeedSelect.value) || 1;
   setReplayElapsed(0);
+  prepareReplayLineAnalysis();
   replayPlay.textContent = 'PAUSE'; replayHud.classList.add('open');
   setPanelOpen(false);
 }
@@ -313,6 +386,7 @@ function updateReplayHud(sample: ReturnType<typeof sampleGhost>): void {
   replayLeftStick.style.top = `${95 - controls[2] * 90}%`;
   replayRightStick.style.left = `${50 + controls[0] * 45}%`;
   replayRightStick.style.top = `${50 - controls[1] * 45}%`;
+  updateReplayLineAnalysis();
 }
 
 replayPlay.addEventListener('click', () => {
