@@ -193,6 +193,18 @@ a live heat an unfinished racer receives a relay-owned DNF while everyone else
 continues. Completed results remain immutable and keep the pilot's name through
 the final board. Removed sockets and reconnect tokens cannot reclaim the slot.
 
+The room also shows a shared top-ten board for its **exact** configuration.
+Only terminal results emitted by the relay's own swept-aperture race authority
+can enter it; clients have no result-submission message or HTTP write route.
+Aircraft, route/package hash, terrain, damage, wind, video rules, mode, and
+lap count are bound by the configuration hash, and each display alias keeps
+only its fastest result. Names are deliberately labeled as unauthenticated
+display aliases until an account system exists. The standalone service stores
+up to 5,000 bounded records atomically in
+`~/.fpvsim-work/verified-leaderboard.json` (override with
+`FPVSIM_LEADERBOARD_PATH`); `GET /api/leaderboard?configurationHash=<sha256>`
+returns at most 100 ranked rows.
+
 CONFIG → Pilot training adds two structured Practice drills. Gate Precision
 scores 20 ordered gate passes by normalized distance from the aperture center;
 Lap Consistency scores five clean laps by fastest-to-slowest spread. Progress

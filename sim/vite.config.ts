@@ -4,6 +4,19 @@ import path from 'node:path';
 import os from 'node:os';
 import { attachMultiplayerRelay } from './multiplayer-relay';
 import { CommunityTrackCatalog, parseDifficultyFilter } from './community-catalog';
+import { parseConfigurationHash, VerifiedLeaderboard } from './verified-leaderboard';
+
+const leaderboardPath = process.env.FPVSIM_LEADERBOARD_PATH
+  ?? path.join(os.homedir(), '.fpvsim-work', 'verified-leaderboard.json');
+let storedLeaderboard: unknown = [];
+try { storedLeaderboard = JSON.parse(fs.readFileSync(leaderboardPath, 'utf8')); } catch { /* new leaderboard */ }
+const verifiedLeaderboard = new VerifiedLeaderboard(storedLeaderboard);
+function persistLeaderboard(): void {
+  fs.mkdirSync(path.dirname(leaderboardPath), { recursive: true });
+  const temporary = `${leaderboardPath}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(verifiedLeaderboard.snapshot()));
+  fs.renameSync(temporary, leaderboardPath);
+}
 
 // COOP/COEP headers are required from the first commit: SharedArrayBuffer
 // (and therefore the whole FC/physics worker architecture) is unavailable
@@ -102,7 +115,11 @@ function multiplayerRelay(): Plugin {
     name: 'fpvsim-multiplayer-relay',
     configureServer(server: ViteDevServer) {
       if (!server.httpServer) return;
-      attachMultiplayerRelay(server.httpServer);
+      attachMultiplayerRelay(server.httpServer, '/__multiplayer', {
+        onVerifiedHeat: (heat) => {
+          if (verifiedLeaderboard.recordHeat(heat)) persistLeaderboard();
+        },
+      });
       server.config.logger.info('[multiplayer] room relay available at /__multiplayer');
     },
   };
@@ -160,7 +177,18 @@ function communityCatalog(): Plugin {
         }
         res.statusCode = 404; res.end(JSON.stringify({ error: 'Not found' }));
       });
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (url.pathname !== '/api/leaderboard') { next(); return; }
+        res.setHeader('Content-Type', 'application/json');
+        const hash = parseConfigurationHash(url.searchParams.get('configurationHash'));
+        if (req.method !== 'GET' || !hash) {
+          res.statusCode = 400; res.end(JSON.stringify({ error: 'Valid configurationHash required' })); return;
+        }
+        res.end(JSON.stringify({ records: verifiedLeaderboard.list(hash) }));
+      });
       server.config.logger.info('[community] track catalog available at /api/tracks');
+      server.config.logger.info('[leaderboard] relay-verified records available at /api/leaderboard');
     },
   };
 }

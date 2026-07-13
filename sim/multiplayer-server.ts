@@ -4,11 +4,17 @@ import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { attachMultiplayerRelay } from './multiplayer-relay';
 import { CommunityTrackCatalog, parseDifficultyFilter } from './community-catalog';
+import { parseConfigurationHash, VerifiedLeaderboard } from './verified-leaderboard';
 
 const port = Number(process.env.FPVSIM_MULTIPLAYER_PORT ?? 5174);
 const catalogPath = process.env.FPVSIM_CATALOG_PATH
   ?? join(homedir(), '.fpvsim-work', 'community-tracks.json');
 const catalog = new CommunityTrackCatalog(await readFile(catalogPath, 'utf8').then(JSON.parse).catch(() => []));
+const leaderboardPath = process.env.FPVSIM_LEADERBOARD_PATH
+  ?? join(homedir(), '.fpvsim-work', 'verified-leaderboard.json');
+const verifiedLeaderboard = new VerifiedLeaderboard(
+  await readFile(leaderboardPath, 'utf8').then(JSON.parse).catch(() => []),
+);
 const publishWindows = new Map<string, { count: number; resetAt: number }>();
 function allowPublication(client: string, now = Date.now()): boolean {
   const current = publishWindows.get(client);
@@ -29,6 +35,14 @@ function persistCatalog(): void {
     await writeFile(temporary, JSON.stringify(catalog.snapshot()), 'utf8');
     await rename(temporary, catalogPath);
   }).catch((error) => console.error('[catalog] persist failed', error));
+}
+function persistLeaderboard(): void {
+  persistChain = persistChain.then(async () => {
+    await mkdir(dirname(leaderboardPath), { recursive: true });
+    const temporary = `${leaderboardPath}.tmp`;
+    await writeFile(temporary, JSON.stringify(verifiedLeaderboard.snapshot()), 'utf8');
+    await rename(temporary, leaderboardPath);
+  }).catch((error) => console.error('[leaderboard] persist failed', error));
 }
 
 const allowedOrigins = (process.env.FPVSIM_ALLOWED_ORIGINS ?? '')
@@ -57,6 +71,15 @@ const server = createServer(async (request, response) => {
     response.end(JSON.stringify({ tracks: catalog.list(
       url.searchParams.get('q') ?? '', parseDifficultyFilter(url.searchParams.get('difficulty')),
     ) }));
+    return;
+  }
+  if (request.method === 'GET' && url.pathname === '/api/leaderboard') {
+    const hash = parseConfigurationHash(url.searchParams.get('configurationHash'));
+    response.setHeader('Content-Type', 'application/json');
+    if (!hash) {
+      response.statusCode = 400; response.end(JSON.stringify({ error: 'Valid configurationHash required' })); return;
+    }
+    response.end(JSON.stringify({ records: verifiedLeaderboard.list(hash) }));
     return;
   }
   if (request.method === 'GET' && /^\/api\/tracks\/[a-f0-9]{24}$/.test(url.pathname)) {
@@ -90,11 +113,16 @@ const server = createServer(async (request, response) => {
   response.statusCode = 404;
   response.end('Not found');
 });
-const relay = attachMultiplayerRelay(server, '/__multiplayer', { allowedOrigins });
+const relay = attachMultiplayerRelay(server, '/__multiplayer', {
+  allowedOrigins,
+  onVerifiedHeat: (heat) => {
+    if (verifiedLeaderboard.recordHeat(heat)) persistLeaderboard();
+  },
+});
 server.listen(port, () => console.log(`[multiplayer] listening on :${port}/__multiplayer`));
 
 const shutdown = (): void => {
-  void relay.close().finally(() => server.close(() => process.exit(0)));
+  void relay.close().then(() => persistChain).finally(() => server.close(() => process.exit(0)));
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

@@ -126,6 +126,10 @@
       .multi-chat-line { margin: 0 0 4px; overflow-wrap: anywhere; color: #dcecf7; }
       .multi-chat-name { color: #72c9ff; font-weight: 700; }
       #multi-chat-form { margin-top: 6px; }
+      #multi-records { margin: 10px 0; padding: 8px; background: #09111a; border-radius: 5px; font-size: 12px; }
+      .multi-record-row { display: grid; grid-template-columns: 28px 1fr auto; gap: 7px; padding: 3px 0; color: #cfe3f0; }
+      .multi-record-row span:first-child { color: #72c9ff; }
+      .multi-record-note { color: #758b9a; font-size: 10px; margin-top: 5px; }
       #race-results { position: fixed; inset: 0; z-index: 65; display: none; place-items: center;
         background: #02070dc7; color: #dcecf7; font: 13px/1.45 system-ui, sans-serif; }
       #race-results.open { display: grid; }
@@ -221,11 +225,12 @@
         <div id="multi-room">
           <h2>Room <span id="multi-room-code"></span></h2>
           <div id="multi-rule"></div>
+          <div id="multi-records"><div>Relay-verified records load with the room setup.</div></div>
           <ul id="multi-roster"></ul>
           <div id="multi-chat-log" role="log" aria-live="polite" aria-label="room chat"></div>
           <form id="multi-chat-form" class="multi-row"><input id="multi-chat-input" maxlength="240" placeholder="Message the room" autocomplete="off"><button type="submit">Send</button></form>
           <div class="multi-row"><button id="multi-ready" type="button">Ready</button><button id="multi-start" type="button">Start race</button><button id="multi-abort" class="secondary" type="button">Stop heat</button><button id="multi-copy" class="secondary" type="button">Copy invite</button></div>
-          <div class="multi-row"><button id="multi-leave" class="secondary" type="button">Leave room</button></div>
+          <div class="multi-row"><button id="multi-records-refresh" class="secondary" type="button">Refresh records</button><button id="multi-leave" class="secondary" type="button">Leave room</button></div>
         </div>
         <div id="multi-error"></div>
         <button id="multi-close" class="secondary" type="button">Close</button>

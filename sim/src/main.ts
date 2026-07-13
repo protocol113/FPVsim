@@ -46,6 +46,7 @@ import { defaultMultiplayerUrl, MultiplayerClient, type MultiplayerState } from 
 import { RemotePilotBuffer, type RemotePose } from './multiplayer/interpolation';
 import type { LobbyRules, PilotSnapshot } from './multiplayer/protocol';
 import { buildLeaderboardRows, visibleLeaderboardRows } from './multiplayer/leaderboard';
+import { listVerifiedRecords, type VerifiedRecord } from './multiplayer/verified-records';
 import {
   decodeLobbyTrack, encodeLobbyTrack, hashLobbyConfiguration, verifyLobbyConfiguration,
 } from './multiplayer/configuration';
@@ -569,6 +570,8 @@ const multiAbort = document.getElementById('multi-abort') as HTMLButtonElement;
 const multiChatLog = document.getElementById('multi-chat-log')!;
 const multiChatForm = document.getElementById('multi-chat-form') as HTMLFormElement;
 const multiChatInput = document.getElementById('multi-chat-input') as HTMLInputElement;
+const multiRecords = document.getElementById('multi-records')!;
+const multiRecordsRefresh = document.getElementById('multi-records-refresh') as HTMLButtonElement;
 const PILOT_NAME_KEY = 'fpvsim-pilot-name-v1';
 multiName.value = localStorage.getItem(PILOT_NAME_KEY) ?? '';
 let localReady = false;
@@ -578,6 +581,41 @@ let spectatorTargetId = '';
 let appliedLobbyConfigurationHash = '';
 let syncingLobbyConfigurationHash = '';
 let aircraftArmReadyAtMs = 0;
+let recordsConfigurationHash = '';
+let recordsRaceWasActive = false;
+
+function verifiedRecordTime(record: VerifiedRecord): string {
+  return `${(record.metricMs / 1_000).toFixed(3)} s`;
+}
+
+async function refreshVerifiedRecords(force = false): Promise<void> {
+  const rules = multiplayer.state.rules;
+  if (!rules || (recordsConfigurationHash === rules.configurationHash && !force)) return;
+  recordsConfigurationHash = rules.configurationHash;
+  multiRecords.replaceChildren(document.createTextNode('Loading relay-verified records…'));
+  try {
+    const records = await listVerifiedRecords(rules.configurationHash);
+    if (multiplayer.state.rules?.configurationHash !== rules.configurationHash) return;
+    const title = document.createElement('strong');
+    title.textContent = `RELAY-VERIFIED ${rules.raceMode === 'qualify' ? 'BEST 3 / LAP' : 'TOTAL'} RECORDS`;
+    const rows = records.slice(0, 10).map((record, index) => {
+      const row = document.createElement('div'); row.className = 'multi-record-row';
+      const rank = document.createElement('span'); rank.textContent = String(index + 1);
+      const name = document.createElement('span'); name.textContent = record.pilotName;
+      const time = document.createElement('span'); time.textContent = verifiedRecordTime(record);
+      row.append(rank, name, time); return row;
+    });
+    const note = document.createElement('div'); note.className = 'multi-record-note';
+    note.textContent = records.length
+      ? 'Times are relay-derived for this exact setup. Names are display aliases.'
+      : 'No completed relay-authoritative heats for this exact setup yet.';
+    multiRecords.replaceChildren(title, ...rows, note);
+  } catch (error) {
+    multiRecords.textContent = error instanceof Error ? error.message : 'Records unavailable.';
+  }
+}
+
+multiRecordsRefresh.addEventListener('click', () => { void refreshVerifiedRecords(true); });
 
 function lobbyConfigurationReady(): boolean {
   const rules = multiplayer.state.rules;
@@ -819,8 +857,14 @@ multiplayer.onState((state) => {
   multiRoom.style.display = inRoom ? 'block' : 'none';
   multiError.textContent = state.error;
   multiToggle.textContent = inRoom ? `ROOM ${state.roomCode}` : 'MULTI';
-  if (!inRoom || !state.rules) return;
+  if (!inRoom || !state.rules) {
+    recordsConfigurationHash = ''; recordsRaceWasActive = false;
+    return;
+  }
   const rules = state.rules;
+  const heatJustClosed = recordsRaceWasActive && !state.raceActive && state.standings.length > 0;
+  recordsRaceWasActive = state.raceActive;
+  void refreshVerifiedRecords(heatJustClosed || recordsConfigurationHash !== rules.configurationHash);
   multiRoomCode.textContent = state.roomCode;
   const modeRule = rules.raceMode === 'qualify' ? 'QUALIFY · 2 min'
     : rules.raceMode === 'practice' ? 'PRACTICE · open laps'

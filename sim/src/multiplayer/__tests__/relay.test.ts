@@ -9,10 +9,12 @@ import { arch, gate } from '../../map/course';
 import { createTrackPackage, identifyCourse } from '../../map/track-package';
 import { encodeLobbyTrack, hashLobbyConfiguration } from '../configuration';
 import { definitionFromAuthoredRace, deriveStartGridPoses, type RaceDefinition } from '../../race/tracker';
+import type { VerifiedHeat } from '../../../verified-leaderboard';
 
 let rules: LobbyRules;
 let oneSlotRules: LobbyRules;
 let oneLapRules: LobbyRules;
+let oneSlotOneLapRules: LobbyRules;
 let raceDefinition: RaceDefinition;
 let hostGridNed: [number, number, number];
 let guestGridNed: [number, number, number];
@@ -42,6 +44,10 @@ beforeAll(async () => {
   oneSlotRules = { ...oneSlotFields, configurationHash: await hashLobbyConfiguration(oneSlotFields) };
   const oneLapFields = { ...fields, laps: 1 };
   oneLapRules = { ...oneLapFields, configurationHash: await hashLobbyConfiguration(oneLapFields) };
+  const oneSlotOneLapFields = { ...fields, laps: 1, gridSlots: 1 };
+  oneSlotOneLapRules = {
+    ...oneSlotOneLapFields, configurationHash: await hashLobbyConfiguration(oneSlotOneLapFields),
+  };
 });
 
 let server: Server | undefined;
@@ -232,6 +238,45 @@ describe('WebSocket multiplayer relay', () => {
       type: 'standings', standings: expect.arrayContaining([
         expect.objectContaining({ pilotId: guestWelcome.pilotId, finished: true, dnf: false }),
       ]),
+    });
+  });
+
+  it('emits one terminal heat sourced from relay-derived standings', async () => {
+    let now = 10_000;
+    const verified: VerifiedHeat[] = [];
+    const host = await openClient(undefined, { now: () => now, onVerifiedHeat: (heat) => verified.push(heat) });
+    const welcomeMessage = nextMessage(host);
+    host.send(JSON.stringify({
+      type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Record Pilot', rules: oneSlotOneLapRules,
+    }));
+    const welcome = await welcomeMessage;
+    if (welcome.type !== 'welcome') throw new Error('Expected host welcome');
+    const started = waitForMessage(host, (message) => message.type === 'start');
+    host.send(JSON.stringify({ type: 'start', serverTimeMs: 11_500 }));
+    await started;
+
+    let sequence = 0;
+    const pose = async (clientTimeMs: number, position: readonly [number, number, number]): Promise<void> => {
+      now = clientTimeMs;
+      host.send(JSON.stringify({ type: 'snapshot', snapshot: {
+        sequence: ++sequence, clientTimeMs, position, rotation: [1, 0, 0, 0],
+        velocity: [40, 0, 0], angularVelocity: [0, 0, 0], armed: true, crashed: false,
+      } }));
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    };
+    await pose(11_000, hostGridNed);
+    await pose(11_510, checkpointNed(0, -1));
+    await pose(11_540, checkpointNed(0, 1));
+    await pose(11_640, checkpointNed(1, -1));
+    await pose(11_670, checkpointNed(1, 1));
+    await pose(11_830, checkpointNed(0, -1));
+    await pose(11_860, checkpointNed(0, 1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(verified).toHaveLength(1);
+    expect(verified[0]).toMatchObject({
+      trackName: 'Relay Test', rules: { configurationHash: oneSlotOneLapRules.configurationHash },
+      pilots: [{ name: 'Record Pilot' }],
+      standings: [{ finished: true, dnf: false, raceTimeMs: expect.any(Number) }],
     });
   });
 

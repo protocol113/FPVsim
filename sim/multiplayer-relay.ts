@@ -12,6 +12,7 @@ import { definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses,
 import { HostRaceAuthority } from './src/multiplayer/authority';
 import type { AuthoredRace } from './src/map/track-package';
 import type { RaceMode } from './src/race/results';
+import type { VerifiedHeat } from './verified-leaderboard';
 
 interface ClientRecord {
   socket: WebSocket;
@@ -26,6 +27,7 @@ interface ClientRecord {
 interface RelayRaceConfig {
   definition: RaceDefinition;
   grid: AuthoredRace['startGrid'];
+  trackName: string;
 }
 
 export interface MultiplayerRelay {
@@ -40,6 +42,8 @@ export interface MultiplayerRelayOptions {
   heartbeatMs?: number;
   /** Deterministic server clock injection for authority tests. */
   now?: () => number;
+  /** Receives terminal results produced by relay authority, never client claims. */
+  onVerifiedHeat?: (heat: VerifiedHeat) => void;
 }
 
 export function attachMultiplayerRelay(
@@ -103,6 +107,7 @@ export function attachMultiplayerRelay(
     return {
       definition: { ...definition, laps: rules.laps, checkpoints: definition.checkpoints },
       grid: track.race?.startGrid ?? { slots: rules.gridSlots, spacingM: 1.5, setbackM: 4 },
+      trackName: track.name,
     };
   };
 
@@ -120,7 +125,19 @@ export function attachMultiplayerRelay(
     if (!force && !terminalChanged && now - (lastStandingsAtMs.get(roomCode) ?? -Infinity) < 100) return;
     lastStandingsAtMs.set(roomCode, now);
     terminalStandingCounts.set(roomCode, terminalCount);
+    const completed = standings.length > 0 && standings.every((standing) => standing.finished || standing.dnf);
     deliver('', roomCode, rooms.publishStandings(roomCode, standings));
+    if (completed) {
+      const config = raceConfigs.get(roomCode);
+      if (config) {
+        try {
+          options.onVerifiedHeat?.({
+            rules: state.rules, trackName: config.trackName,
+            pilots: state.pilots, standings, finishedAtMs: now,
+          });
+        } catch { /* persistence failure must not corrupt room lifecycle */ }
+      }
+    }
     if (!rooms.roomState(roomCode)?.started) raceAuthorities.delete(roomCode);
   };
 
