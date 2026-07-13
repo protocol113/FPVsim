@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CommunityTrackCatalog } from '../../../community-catalog';
 import { createCourseItem } from '../course';
 import { createTrackPackage } from '../track-package';
+import { encodeHeightmapLuma, HEIGHTMAP_RESOLUTION } from '../terrain';
 
 function track(name: string, id?: string) {
   const created = createTrackPackage(name, [createCourseItem('arch', 0, 0), createCourseItem('gate-5ft', 0, -10)]);
@@ -27,6 +28,17 @@ describe('community track catalog', () => {
     expect(catalog.list().map((entry) => entry.name)).toEqual(['Technical Field', 'Flow State']);
     expect(catalog.list('alice').map((entry) => entry.name)).toEqual(['Flow State']);
     expect(catalog.list()[0]).not.toHaveProperty('course');
+  });
+
+  it('keeps imported height samples out of bounded catalog metadata', () => {
+    const catalog = new CommunityTrackCatalog();
+    const heightmap = encodeHeightmapLuma(new Uint8ClampedArray(HEIGHTMAP_RESOLUTION ** 2 * 4));
+    const package_ = createTrackPackage('Heightmap GP', [createCourseItem('gate-5ft', 0, 0)], undefined, null, {
+      profile: 'heightmap', theme: 'rock', seed: 1, amplitudeScale: 1, heightmap,
+    });
+    catalog.publish(package_, 'Pilot');
+    expect(catalog.list()[0].terrain).toEqual({ profile: 'heightmap', theme: 'rock', seed: 1, amplitudeScale: 1 });
+    expect(JSON.stringify(catalog.list())).not.toContain(heightmap);
   });
 
   it('drops corrupt persisted records and rejects invalid publications', () => {

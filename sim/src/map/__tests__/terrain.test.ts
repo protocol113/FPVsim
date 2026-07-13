@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { gate, wall } from '../course';
-import { conformCourseToTerrain, DEFAULT_TERRAIN, TerrainField } from '../terrain';
+import {
+  conformCourseToTerrain, DEFAULT_TERRAIN, encodeHeightmapLuma, HEIGHTMAP_RESOLUTION,
+  isTerrainSettings, TerrainField,
+} from '../terrain';
 import { initCollision } from '../../physics/collision';
 
 describe('shared terrain heightfield', () => {
@@ -16,6 +19,25 @@ describe('shared terrain heightfield', () => {
     expect(a.heights).toEqual(b.heights);
     expect(Math.max(...a.heights) - Math.min(...a.heights)).toBeGreaterThan(5);
     expect(Math.abs(a.heightAtWorld(10, 10) - a.heightAtWorld(10.01, 10.01))).toBeLessThan(0.02);
+  });
+
+  it('decodes a bounded imported heightmap into the same continuous field', () => {
+    const pixels = new Uint8ClampedArray(HEIGHTMAP_RESOLUTION * HEIGHTMAP_RESOLUTION * 4);
+    for (let z = 0; z < HEIGHTMAP_RESOLUTION; z++) for (let x = 0; x < HEIGHTMAP_RESOLUTION; x++) {
+      const index = (z * HEIGHTMAP_RESOLUTION + x) * 4;
+      pixels[index] = pixels[index + 1] = pixels[index + 2] = Math.round(x / (HEIGHTMAP_RESOLUTION - 1) * 255);
+      pixels[index + 3] = 255;
+    }
+    const settings = {
+      profile: 'heightmap' as const, theme: 'rock' as const, seed: 1, amplitudeScale: 1,
+      heightmap: encodeHeightmapLuma(pixels),
+    };
+    expect(isTerrainSettings(settings)).toBe(true);
+    const terrain = new TerrainField(settings);
+    expect(terrain.heightAtWorld(-terrain.size / 2, 0)).toBeCloseTo(0);
+    expect(terrain.heightAtWorld(0, 0)).toBeCloseTo(128 / 255 * 30, 4);
+    expect(terrain.heightAtWorld(terrain.size / 2, 0)).toBeCloseTo(30);
+    expect(isTerrainSettings({ ...settings, heightmap: settings.heightmap.slice(1) })).toBe(false);
   });
 
   it('lifts authored visuals/colliders together without mutating source tracks', () => {

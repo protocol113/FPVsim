@@ -8,6 +8,7 @@ import {
   type LobbyRules,
   type PilotSnapshot,
 } from '../protocol';
+import { encodeHeightmapLuma, HEIGHTMAP_RESOLUTION } from '../../map/terrain';
 
 const rules: LobbyRules = {
   trackId: 'multigp-field', trackHash: 'a'.repeat(64), configurationHash: 'b'.repeat(64), trackShare: 'abcdefghijklmnop', raceMode: 'race', laps: 3, gridSlots: 8,
@@ -78,6 +79,13 @@ describe('multiplayer protocol boundary', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules }))).not.toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, laps: 100 } }))).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, terrain: { ...rules.terrain, profile: 'lava' } } }))).toBeNull();
+    const heightmap = encodeHeightmapLuma(new Uint8ClampedArray(HEIGHTMAP_RESOLUTION * HEIGHTMAP_RESOLUTION * 4));
+    expect(parseClientMessage(JSON.stringify({
+      type: 'rules', rules: { ...rules, terrain: { ...rules.terrain, profile: 'heightmap', heightmap } },
+    }))).not.toBeNull();
+    expect(parseClientMessage(JSON.stringify({
+      type: 'rules', rules: { ...rules, terrain: { ...rules.terrain, profile: 'heightmap', heightmap: 'short' } },
+    }))).toBeNull();
   });
 
   it('bounds host-published standings', () => {

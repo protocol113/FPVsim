@@ -3,7 +3,7 @@ import {
 } from './course';
 import { DEFAULT_TERRAIN, isTerrainSettings, type TerrainSettings } from './terrain';
 
-export const TRACK_PACKAGE_VERSION = 4 as const;
+export const TRACK_PACKAGE_VERSION = 5 as const;
 export const MAX_TRACK_OBJECTS = 500;
 export const MAX_TRACK_NAME_LENGTH = 80;
 
@@ -148,14 +148,14 @@ export function parseTrackPackage(value: unknown): TrackPackage {
     return createTrackPackage(cleanName(raw.name), raw.course);
   }
   if (raw.format !== 'fpvsim-track'
-    || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== TRACK_PACKAGE_VERSION)) {
+    || ![1, 2, 3, 4, TRACK_PACKAGE_VERSION].includes(raw.version as number)) {
     throw new Error('unsupported track format');
   }
   if (typeof raw.id !== 'string' || !OBJECT_ID.test(raw.id)) throw new Error('invalid track id');
   if (!validDate(raw.createdAt) || !validDate(raw.updatedAt)) throw new Error('invalid track timestamp');
   if (!validCourse(raw.course)) throw new Error('invalid track geometry');
   const course = identifyCourse(raw.course);
-  const race = (raw.version === 2 || raw.version === 3 || raw.version === TRACK_PACKAGE_VERSION)
+  const race = (typeof raw.version === 'number' && raw.version >= 2)
     && raw.race !== null && raw.race !== undefined
     ? (validAuthoredRace(raw.race, course) ? cloneRace(raw.race) : (() => { throw new Error('invalid race definition'); })())
     : null;
@@ -163,7 +163,7 @@ export function parseTrackPackage(value: unknown): TrackPackage {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION, id: raw.id,
     name: cleanName(raw.name), createdAt: raw.createdAt, updatedAt: raw.updatedAt,
     course, race,
-    terrain: raw.version === TRACK_PACKAGE_VERSION
+    terrain: typeof raw.version === 'number' && raw.version >= 4
       ? (isTerrainSettings(raw.terrain) ? { ...raw.terrain } : (() => { throw new Error('invalid terrain'); })())
       : { ...DEFAULT_TERRAIN },
   };

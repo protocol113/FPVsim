@@ -18,7 +18,8 @@ import {
 } from './track-package';
 import { itemQuaternion } from './course-transform';
 import {
-  DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES, type TerrainSettings,
+  DEFAULT_TERRAIN, encodeHeightmapLuma, HEIGHTMAP_RESOLUTION, sanitizeTerrainSettings,
+  TERRAIN_PROFILES, TERRAIN_THEMES, type TerrainSettings,
 } from './terrain';
 
 export class TrackEditor {
@@ -59,6 +60,8 @@ export class TrackEditor {
         <label>surface <select id="te-terrain-theme" style="width:150px">${TERRAIN_THEMES.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}</select></label>
         <label>relief <input id="te-terrain-relief" type="range" min="25" max="200" step="5"><span id="te-terrain-relief-v"></span></label>
         <label>seed <input id="te-terrain-seed" type="number" step="1" style="width:90px"></label>
+        <label style="display:block;margin-top:5px"><span style="display:inline-block;padding:5px 8px;background:#24394a;border:1px solid #557086">import heightmap</span><input id="te-heightmap-import" type="file" accept="image/png,image/jpeg,image/webp" style="display:none"></label>
+        <div style="color:#7393a8;font-size:10px">black = 0 m · white = 30 m at 100% relief · center-cropped</div>
         <h3>assets</h3><div style="color:#8fc8ef;font-size:11px;margin-bottom:5px">drag into the world · or click then click terrain</div>
         <div id="te-palette" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">${COURSE_ASSET_CATALOG.map((a) => `<button type="button" draggable="true" data-asset="${a.id}" title="Drag ${a.label} into the world" style="min-height:42px;padding:5px;cursor:grab;background:#172b3a;color:#d7e6ef;border:1px solid #385267;border-radius:4px;font:11px/1.2 ui-monospace,monospace">${a.label}</button>`).join('')}</div>
         <div style="margin-top:8px"><button id="te-move">move W</button><button id="te-rotate">rotate E</button><button id="te-scale">scale S</button></div>
@@ -175,11 +178,41 @@ export class TrackEditor {
         theme: q<HTMLSelectElement>('te-terrain-theme').value,
         amplitudeScale: Number(q<HTMLInputElement>('te-terrain-relief').value) / 100,
         seed: Number(q<HTMLInputElement>('te-terrain-seed').value),
+        ...(q<HTMLSelectElement>('te-terrain-profile').value === 'heightmap' && this.terrain.heightmap
+          ? { heightmap: this.terrain.heightmap } : {}),
       });
       this.viewport.setTerrain(this.terrain); this.syncTerrainFields(); this.draw();
     };
     for (const id of ['te-terrain-profile', 'te-terrain-theme', 'te-terrain-seed']) q(id).addEventListener('change', terrainChanged);
     q<HTMLInputElement>('te-terrain-relief').addEventListener('input', terrainChanged);
+    q<HTMLInputElement>('te-heightmap-import').onchange = async (event) => {
+      const input = event.currentTarget as HTMLInputElement;
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        if (file.size > 10_000_000) throw new Error('heightmap exceeds 10 MB');
+        const image = await createImageBitmap(file);
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = HEIGHTMAP_RESOLUTION;
+          const context = canvas.getContext('2d', { willReadFrequently: true });
+          if (!context) throw new Error('image conversion unavailable');
+          context.imageSmoothingEnabled = true;
+          context.imageSmoothingQuality = 'high';
+          const side = Math.min(image.width, image.height);
+          context.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side,
+            0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION);
+          this.terrain = sanitizeTerrainSettings({
+            ...this.terrain, profile: 'heightmap',
+            heightmap: encodeHeightmapLuma(context.getImageData(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION).data),
+          });
+        } finally { image.close(); }
+        this.viewport.setTerrain(this.terrain); this.syncTerrainFields(); this.draw();
+        q('te-status').textContent = `heightmap imported from ${file.name}`;
+      } catch (error) {
+        q('te-status').textContent = error instanceof Error ? error.message : 'could not read heightmap';
+      } finally { input.value = ''; }
+    };
     const update = (): void => {
       if (this.selected < 0) return;
       const euler = new THREE.Euler(

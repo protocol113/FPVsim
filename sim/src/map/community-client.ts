@@ -1,5 +1,5 @@
 import { parseTrackPackage, type TrackPackage } from './track-package';
-import { isTerrainSettings } from './terrain';
+import { TERRAIN_PROFILES, TERRAIN_THEMES, type TerrainProfileId, type TerrainThemeId } from './terrain';
 
 export interface CommunityTrackSummary {
   id: string;
@@ -8,7 +8,7 @@ export interface CommunityTrackSummary {
   publishedAt: string;
   objects: number;
   checkpoints: number;
-  terrain: TrackPackage['terrain'];
+  terrain: { profile: TerrainProfileId; theme: TerrainThemeId; seed: number; amplitudeScale: number };
 }
 
 function endpoint(path = ''): string {
@@ -36,7 +36,14 @@ function validSummary(value: unknown): value is CommunityTrackSummary {
     && typeof entry.publishedAt === 'string' && Number.isFinite(Date.parse(entry.publishedAt))
     && Number.isInteger(entry.objects) && entry.objects! >= 0 && entry.objects! <= 500
     && Number.isInteger(entry.checkpoints) && entry.checkpoints! >= 0 && entry.checkpoints! <= 200
-    && isTerrainSettings(entry.terrain);
+    && Boolean(entry.terrain)
+    && TERRAIN_PROFILES.some(({ id }) => id === entry.terrain!.profile)
+    && TERRAIN_THEMES.some(({ id }) => id === entry.terrain!.theme)
+    && Number.isInteger(entry.terrain!.seed)
+    && entry.terrain!.seed >= -0x80000000 && entry.terrain!.seed <= 0x7fffffff
+    && typeof entry.terrain!.amplitudeScale === 'number' && Number.isFinite(entry.terrain!.amplitudeScale)
+    && entry.terrain!.amplitudeScale >= 0.25 && entry.terrain!.amplitudeScale <= 2
+    && !('heightmap' in entry.terrain!);
 }
 
 export async function listCommunityTracks(query = ''): Promise<CommunityTrackSummary[]> {

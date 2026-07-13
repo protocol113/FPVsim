@@ -1,6 +1,6 @@
 import { cloneCourse, WORLD_SIZE, type CourseItem } from './course';
 
-export type TerrainProfileId = 'flat' | 'rolling' | 'alpine' | 'dunes';
+export type TerrainProfileId = 'flat' | 'rolling' | 'alpine' | 'dunes' | 'heightmap';
 export type TerrainThemeId = 'grass' | 'dry-grass' | 'rock' | 'sand';
 
 export interface TerrainSettings {
@@ -8,13 +8,21 @@ export interface TerrainSettings {
   theme: TerrainThemeId;
   seed: number;
   amplitudeScale: number;
+  /** 129×129 unsigned 8-bit heights, base64url encoded. Present only for heightmap. */
+  heightmap?: string;
 }
+
+export const HEIGHTMAP_RESOLUTION = 129;
+export const HEIGHTMAP_BASE_AMPLITUDE_M = 30;
+const HEIGHTMAP_SAMPLE_COUNT = HEIGHTMAP_RESOLUTION * HEIGHTMAP_RESOLUTION;
+const HEIGHTMAP_ENCODED_LENGTH = HEIGHTMAP_SAMPLE_COUNT / 3 * 4;
 
 export const TERRAIN_PROFILES: ReadonlyArray<{ id: TerrainProfileId; label: string; amplitudeM: number }> = [
   { id: 'flat', label: 'Flat racing field', amplitudeM: 0 },
   { id: 'rolling', label: 'Rolling meadow', amplitudeM: 9 },
   { id: 'alpine', label: 'Alpine landscape', amplitudeM: 38 },
   { id: 'dunes', label: 'Desert dunes', amplitudeM: 14 },
+  { id: 'heightmap', label: 'Imported heightmap', amplitudeM: HEIGHTMAP_BASE_AMPLITUDE_M },
 ];
 
 export const TERRAIN_THEMES: ReadonlyArray<{ id: TerrainThemeId; label: string }> = [
@@ -28,6 +36,29 @@ export const DEFAULT_TERRAIN: TerrainSettings = {
   profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1,
 };
 
+export function isHeightmapSamples(value: unknown): value is string {
+  return typeof value === 'string' && value.length === HEIGHTMAP_ENCODED_LENGTH
+    && /^[a-zA-Z0-9_-]+$/.test(value);
+}
+
+export function encodeHeightmapLuma(rgba: Uint8ClampedArray): string {
+  if (rgba.length !== HEIGHTMAP_SAMPLE_COUNT * 4) throw new Error('heightmap must be 129×129 RGBA');
+  let binary = '';
+  for (let i = 0; i < HEIGHTMAP_SAMPLE_COUNT; i++) {
+    const p = i * 4;
+    const alpha = rgba[p + 3] / 255;
+    const luma = Math.round((rgba[p] * 0.2126 + rgba[p + 1] * 0.7152 + rgba[p + 2] * 0.0722) * alpha);
+    binary += String.fromCharCode(luma);
+  }
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_');
+}
+
+export function decodeHeightmapSamples(encoded: string): Uint8Array {
+  if (!isHeightmapSamples(encoded)) throw new Error('invalid heightmap samples');
+  const binary = atob(encoded.replaceAll('-', '+').replaceAll('_', '/'));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
 export function isTerrainSettings(value: unknown): value is TerrainSettings {
   if (!value || typeof value !== 'object') return false;
   const raw = value as Partial<TerrainSettings>;
@@ -36,19 +67,23 @@ export function isTerrainSettings(value: unknown): value is TerrainSettings {
     && typeof raw.seed === 'number' && Number.isInteger(raw.seed)
     && raw.seed >= -0x80000000 && raw.seed <= 0x7fffffff
     && typeof raw.amplitudeScale === 'number' && Number.isFinite(raw.amplitudeScale)
-    && raw.amplitudeScale >= 0.25 && raw.amplitudeScale <= 2;
+    && raw.amplitudeScale >= 0.25 && raw.amplitudeScale <= 2
+    && (raw.profile === 'heightmap' ? isHeightmapSamples(raw.heightmap) : raw.heightmap === undefined);
 }
 
 export function sanitizeTerrainSettings(value: unknown): TerrainSettings {
   const raw = value && typeof value === 'object' ? value as Partial<TerrainSettings> : {};
   const profiles = new Set(TERRAIN_PROFILES.map((profile) => profile.id));
   const themes = new Set(TERRAIN_THEMES.map((theme) => theme.id));
+  const requestedProfile = profiles.has(raw.profile as TerrainProfileId) ? raw.profile as TerrainProfileId : 'flat';
+  const profile = requestedProfile === 'heightmap' && !isHeightmapSamples(raw.heightmap) ? 'flat' : requestedProfile;
   return {
-    profile: profiles.has(raw.profile as TerrainProfileId) ? raw.profile as TerrainProfileId : 'flat',
+    profile,
     theme: themes.has(raw.theme as TerrainThemeId) ? raw.theme as TerrainThemeId : 'grass',
     seed: typeof raw.seed === 'number' && Number.isFinite(raw.seed) ? Math.round(raw.seed) | 0 : DEFAULT_TERRAIN.seed,
     amplitudeScale: typeof raw.amplitudeScale === 'number' && Number.isFinite(raw.amplitudeScale)
       ? Math.max(0.25, Math.min(2, raw.amplitudeScale)) : 1,
+    ...(profile === 'heightmap' ? { heightmap: raw.heightmap } : {}),
   };
 }
 
@@ -94,12 +129,24 @@ export class TerrainField {
     this.heights = new Float32Array(this.resolution * this.resolution);
     const amplitude = (TERRAIN_PROFILES.find((profile) => profile.id === this.settings.profile)?.amplitudeM ?? 0)
       * this.settings.amplitudeScale;
+    const imported = this.settings.profile === 'heightmap'
+      ? decodeHeightmapSamples(this.settings.heightmap!) : null;
     for (let iz = 0; iz < this.resolution; iz++) {
       const z = -size / 2 + iz * this.spacing;
       for (let ix = 0; ix < this.resolution; ix++) {
         const x = -size / 2 + ix * this.spacing;
         let h = 0;
-        if (this.settings.profile === 'rolling') {
+        if (imported) {
+          const sourceX = ix / (this.resolution - 1) * (HEIGHTMAP_RESOLUTION - 1);
+          const sourceZ = iz / (this.resolution - 1) * (HEIGHTMAP_RESOLUTION - 1);
+          const x0 = Math.min(Math.floor(sourceX), HEIGHTMAP_RESOLUTION - 2);
+          const z0 = Math.min(Math.floor(sourceZ), HEIGHTMAP_RESOLUTION - 2);
+          const tx = sourceX - x0, tz = sourceZ - z0;
+          const index = z0 * HEIGHTMAP_RESOLUTION + x0;
+          const a = imported[index], b = imported[index + 1];
+          const c = imported[index + HEIGHTMAP_RESOLUTION], d = imported[index + HEIGHTMAP_RESOLUTION + 1];
+          h = amplitude * ((a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * tz) / 255;
+        } else if (this.settings.profile === 'rolling') {
           h = amplitude * (0.78 * fbm(x / 190, z / 190, this.settings.seed)
             + 0.22 * fbm(x / 70, z / 70, this.settings.seed ^ 0x35a1));
         } else if (this.settings.profile === 'alpine') {

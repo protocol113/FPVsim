@@ -16,7 +16,7 @@ import { DEFAULT_RESOLUTION_SCALE, sanitizeResolutionScale } from './render/rend
 import { TrackEditor } from './map/editor';
 import { COURSE, cloneCourse, type CourseItem } from './map/course';
 import {
-  createTrackPackage, inferRaceCheckpointIds, type AuthoredRace, type TrackPackage,
+  createTrackPackage, inferRaceCheckpointIds, TRACK_PACKAGE_VERSION, type AuthoredRace, type TrackPackage,
 } from './map/track-package';
 import {
   clearRaceResults, loadRaceResults, personalBests, RaceScorer, storeRaceResult, summarizeRaceHistory,
@@ -571,7 +571,7 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
 async function lobbyRules(): Promise<LobbyRules> {
   const timestamp = new Date().toISOString();
   const previous: TrackPackage = {
-    format: 'fpvsim-track', version: 4, id: currentRaceTrackId, name: currentRaceTrackName,
+    format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION, id: currentRaceTrackId, name: currentRaceTrackName,
     createdAt: timestamp, updatedAt: timestamp, course: cloneCourse(currentCourse), race: currentAuthoredRace,
     terrain: { ...terrainSettings },
   };
@@ -1145,12 +1145,20 @@ function buildPanel(): void {
   const terrainTheme = document.getElementById('p-terrain-theme') as HTMLSelectElement;
   const terrainAmplitude = document.getElementById('p-terrain-amplitude') as HTMLInputElement;
   const terrainSeed = document.getElementById('p-terrain-seed') as HTMLInputElement;
-  const updateTerrain = (): void => applyTerrainSettings({
-    profile: terrainProfile.value as TerrainProfileId,
-    theme: terrainTheme.value as TerrainThemeId,
-    amplitudeScale: Number(terrainAmplitude.value) / 100,
-    seed: Number(terrainSeed.value),
-  });
+  const updateTerrain = (): void => {
+    if (terrainProfile.value === 'heightmap' && !terrainSettings.heightmap) {
+      terrainProfile.value = terrainSettings.profile;
+      toast('import a heightmap in the Track Editor first');
+      return;
+    }
+    applyTerrainSettings({
+      profile: terrainProfile.value as TerrainProfileId,
+      theme: terrainTheme.value as TerrainThemeId,
+      amplitudeScale: Number(terrainAmplitude.value) / 100,
+      seed: Number(terrainSeed.value),
+      ...(terrainProfile.value === 'heightmap' ? { heightmap: terrainSettings.heightmap } : {}),
+    });
+  };
   terrainProfile.addEventListener('change', updateTerrain);
   terrainTheme.addEventListener('change', updateTerrain);
   terrainAmplitude.addEventListener('input', () => {

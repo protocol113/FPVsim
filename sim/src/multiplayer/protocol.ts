@@ -1,4 +1,6 @@
-export const MULTIPLAYER_PROTOCOL_VERSION = 7;
+import { isTerrainSettings, type TerrainSettings } from '../map/terrain';
+
+export const MULTIPLAYER_PROTOCOL_VERSION = 8;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
@@ -16,12 +18,7 @@ export interface LobbyRules {
   laps: number;
   gridSlots: number;
   aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11';
-  terrain: {
-    profile: 'flat' | 'rolling' | 'alpine' | 'dunes';
-    theme: 'grass' | 'dry-grass' | 'rock' | 'sand';
-    seed: number;
-    amplitudeScale: number;
-  };
+  terrain: TerrainSettings;
   damage: {
     enabled: boolean;
     thresholdScale: number;
@@ -146,11 +143,7 @@ export function isLobbyRules(value: unknown): value is LobbyRules {
     && integer(v.laps, 1, 99)
     && integer(v.gridSlots, 1, MAX_ROOM_PILOTS)
     && ['justin-5', 'multigp-pro-7', 'aer-elite-11'].includes(String(v.aircraft))
-    && Boolean(terrain)
-    && ['flat', 'rolling', 'alpine', 'dunes'].includes(String(terrain!.profile))
-    && ['grass', 'dry-grass', 'rock', 'sand'].includes(String(terrain!.theme))
-    && integer(terrain!.seed, -0x80000000, 0x7fffffff)
-    && finite(terrain!.amplitudeScale, 0.25, 2)
+    && Boolean(terrain) && isTerrainSettings(terrain)
     && Boolean(damage) && typeof damage!.enabled === 'boolean'
     && finite(damage!.thresholdScale, 1, 4)
     && finite(damage!.severityScale, 0, 1)

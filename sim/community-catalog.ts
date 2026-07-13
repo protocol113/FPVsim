@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parseTrackPackage, type TrackPackage } from './src/map/track-package';
+import type { TerrainProfileId, TerrainThemeId } from './src/map/terrain';
 
 export const MAX_COMMUNITY_TRACKS = 500;
 export const MAX_COMMUNITY_RESULTS = 100;
@@ -18,7 +19,7 @@ export interface CommunityTrackSummary {
   publishedAt: string;
   objects: number;
   checkpoints: number;
-  terrain: TrackPackage['terrain'];
+  terrain: { profile: TerrainProfileId; theme: TerrainThemeId; seed: number; amplitudeScale: number };
 }
 
 function cleanAuthor(value: unknown): string {
@@ -37,7 +38,10 @@ function summary(record: CommunityTrackRecord): CommunityTrackSummary {
   return {
     id: record.id, name: record.track.name, author: record.author, publishedAt: record.publishedAt,
     objects: record.track.course.length, checkpoints: record.track.race?.checkpointIds.length ?? 0,
-    terrain: { ...record.track.terrain },
+    terrain: {
+      profile: record.track.terrain.profile, theme: record.track.terrain.theme,
+      seed: record.track.terrain.seed, amplitudeScale: record.track.terrain.amplitudeScale,
+    },
   };
 }
 

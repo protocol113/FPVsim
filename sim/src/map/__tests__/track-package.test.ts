@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arch, createCourseItem, gate, wall } from '../course';
+import { encodeHeightmapLuma, HEIGHTMAP_RESOLUTION } from '../terrain';
 import {
   createTrackPackage, decodeTrackShare, encodeTrackShare, parseTrackPackage, trackDownloadName, validCourse,
 } from '../track-package';
@@ -22,7 +23,7 @@ describe('portable track packages', () => {
     expect(migrated.format).toBe('fpvsim-track');
     expect(migrated.name).toBe('Old Track');
     expect(migrated.course.map(({ id: _id, ...item }) => item)).toEqual(course);
-    expect(migrated.version).toBe(4);
+    expect(migrated.version).toBe(5);
     expect(migrated.terrain).toMatchObject({ profile: 'flat', theme: 'grass' });
     expect(migrated.race).toBeNull();
   });
@@ -45,7 +46,7 @@ describe('portable track packages', () => {
     const track = createTrackPackage('Dive', [item]);
     expect(parseTrackPackage(track).course[0].rotation).toEqual(item.rotation);
     const v2 = { ...track, version: 2, course: track.course.map(({ rotation: _rotation, ...entry }) => entry) };
-    expect(parseTrackPackage(v2).version).toBe(4);
+    expect(parseTrackPackage(v2).version).toBe(5);
     expect(parseTrackPackage(v2).terrain.profile).toBe('flat');
     const invalid = structuredClone(track);
     invalid.course[0].rotation = [0, 0, 0, 2];
@@ -57,6 +58,18 @@ describe('portable track packages', () => {
     const track = createTrackPackage('Mountain GP', [gate(0, 0, 0)], undefined, null, terrain);
     expect((await decodeTrackShare(await encodeTrackShare(track))).terrain).toEqual(terrain);
     expect(() => parseTrackPackage({ ...track, terrain: { ...terrain, amplitudeScale: 9 } })).toThrow('invalid terrain');
+  });
+
+  it('round-trips compact imported height samples and migrates v4 landscapes', async () => {
+    const pixels = new Uint8ClampedArray(HEIGHTMAP_RESOLUTION * HEIGHTMAP_RESOLUTION * 4).fill(255);
+    const terrain = {
+      profile: 'heightmap' as const, theme: 'grass' as const, seed: 0, amplitudeScale: 0.75,
+      heightmap: encodeHeightmapLuma(pixels),
+    };
+    const track = createTrackPackage('Imported Valley', [gate(0, 0, 0)], undefined, null, terrain);
+    expect((await decodeTrackShare(await encodeTrackShare(track))).terrain).toEqual(terrain);
+    const v4 = { ...track, version: 4, terrain: { profile: 'rolling', theme: 'dry-grass', seed: 5, amplitudeScale: 1 } };
+    expect(parseTrackPackage(v4).terrain.profile).toBe('rolling');
   });
 
   it('rejects malformed or pathological collider data', () => {
