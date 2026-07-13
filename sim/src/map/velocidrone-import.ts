@@ -197,25 +197,49 @@ function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: numbe
   return poseItem(gate(0, 0, 0, aperture, hCenter), entry);
 }
 
+/** Scale a manifest's measured colliders by a uniform instance factor. */
+function scaledColliders(colliders: readonly CourseItem['colliders'][number][], s: number): CourseItem['colliders'] {
+  return colliders.map((c) => c.kind === 'box'
+    ? { kind: 'box', center: [c.center[0] * s, c.center[1] * s, c.center[2] * s], size: [c.size[0] * s, c.size[1] * s, c.size[2] * s] }
+    : { kind: 'cylinder', center: [c.center[0] * s, c.center[1] * s, c.center[2] * s], radius: c.radius * s, height: c.height * s });
+}
+
 function barrierItem(entry: VelocidroneObject, skip: (reason: string) => void): CourseItem | null {
   const prefab = VELOCIDRONE_PREFABS.get(entry.prefab);
   if (!prefab) { skip('unknown prefab id'); return null; }
   if (entry.curve !== undefined || prefab.type === 'Tools') { skip('spline barrier'); return null; }
   const [sx, sy, sz] = entry.trans.scale.map((value) => value / 100);
 
+  // Blocks are 1 m cubes stretched per-axis into walls/platforms — the exact
+  // scaled primitive is authentic, so they never take the mesh path.
+  if (/^Block/.test(prefab.name)) {
+    return poseItem({
+      type: 'box', position: [0, 0, 0], yaw: 0, size: Math.max(0.06, Math.max(sx, sy, sz)),
+      colliders: [{ kind: 'box', center: [0, sy / 2, 0], size: [Math.max(0.05, sx), Math.max(0.05, sy), Math.max(0.05, sz)] }],
+    }, entry);
+  }
+
+  // Real asset with measured colliders, placed at a near-uniform instance
+  // scale: draw the authentic mesh and scale its baked colliders to match.
+  const meshSpec = VELOCIDRONE_MESHES[prefab.name];
+  const uniform = Math.min(sx, sy, sz) > 0.01 && Math.max(sx, sy, sz) / Math.min(sx, sy, sz) < 1.15;
+  if (meshSpec?.colliders.length && uniform) {
+    const s = (sx + sy + sz) / 3;
+    const colliders = scaledColliders(meshSpec.colliders, s);
+    if (colliders.length > 32) colliders.length = 32;
+    return poseItem({
+      type: prefab.type === 'Cones' ? 'pylon' : 'box',
+      position: [0, 0, 0], yaw: 0, size: Math.max(0.06, meshSpec.sizeM * s),
+      mesh: prefab.name, meshScale: s, colliders,
+    }, entry);
+  }
+
+  // No usable mesh: fall back to primitives for the shapes we can size.
   if (prefab.type === 'Cones') {
     const height = Math.max(0.1, 0.5 * sy);
     return poseItem({
       type: 'pylon', position: [0, 0, 0], yaw: 0, size: height,
       colliders: [{ kind: 'cylinder', center: [0, height / 2, 0], radius: Math.max(0.06, 0.18 * sx), height }],
-    }, entry);
-  }
-  if (/^Block/.test(prefab.name)) {
-    // 1 m base cube with its origin at the base centre; per-axis scale turns
-    // it into walls and platforms, so the collider carries the raw scale.
-    return poseItem({
-      type: 'box', position: [0, 0, 0], yaw: 0, size: Math.max(0.06, Math.max(sx, sy, sz)),
-      colliders: [{ kind: 'box', center: [0, sy / 2, 0], size: [Math.max(0.05, sx), Math.max(0.05, sy), Math.max(0.05, sz)] }],
     }, entry);
   }
   if (/Flag/i.test(prefab.name)) {
@@ -225,7 +249,7 @@ function barrierItem(entry: VelocidroneObject, skip: (reason: string) => void): 
       colliders: [{ kind: 'cylinder', center: [0, height / 2, 0], radius: 0.04, height }],
     }, entry);
   }
-  skip(`no base dimensions for ${prefab.type} prefab`);
+  skip(`no usable mesh or dimensions for ${prefab.type} prefab (scale ${sx.toFixed(1)}/${sy.toFixed(1)}/${sz.toFixed(1)})`);
   return null;
 }
 

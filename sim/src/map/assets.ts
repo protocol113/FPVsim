@@ -571,10 +571,18 @@ export function buildCourseAssets(
     const veloSpec = item.mesh ? VELOCIDRONE_MESHES[item.mesh] : undefined;
     if (veloSpec) {
       if (item.type === 'gate' || item.type === 'arch') gateNo++;
+      // Visual-only local fix: the manifest's rotateX aligns a Z-up GLB to the
+      // collider (Y-up) frame, and meshScale reproduces the VelociDrone
+      // instance scale. Colliders/aperture are already baked in that frame, so
+      // physics and race timing ignore both. Order (m · Rx · S) puts the local
+      // fixes innermost, under the item pose.
+      const local = m.clone();
+      if (veloSpec.rotateX) local.multiply(new THREE.Matrix4().makeRotationX(veloSpec.rotateX));
+      if (item.meshScale && item.meshScale !== 1) local.multiply(new THREE.Matrix4().makeScale(item.meshScale, item.meshScale, item.meshScale));
       void loadVeloTemplate(veloSpec.file).then((template) => {
         if (!template || disposed) return;
         const instance = template.clone(true);
-        instance.applyMatrix4(m);
+        instance.applyMatrix4(local);
         veloGroup.add(instance);
       });
       continue;

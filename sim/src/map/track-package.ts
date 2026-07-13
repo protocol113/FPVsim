@@ -76,7 +76,7 @@ function validRotation(value: unknown): value is [number, number, number, number
   return validVector(value, 4) && Math.abs(Math.hypot(...value) - 1) <= 0.01;
 }
 
-const MESH_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const MESH_NAME = /^[A-Za-z0-9 _-]{1,64}$/;
 
 function validAperture(value: unknown): value is NonNullable<CourseItem['aperture']> {
   if (!value || typeof value !== 'object') return false;
@@ -108,6 +108,7 @@ export function validCourse(value: unknown): value is CourseItem[] {
       && (item.rotation === undefined || validRotation(item.rotation))
       && finite(item.size, 200) && item.size > 0.05
       && (item.mesh === undefined || (typeof item.mesh === 'string' && MESH_NAME.test(item.mesh)))
+      && (item.meshScale === undefined || (finite(item.meshScale, 200) && item.meshScale > 0.01))
       && (item.aperture === undefined || validAperture(item.aperture))
       && Array.isArray(item.colliders) && item.colliders.length > 0 && item.colliders.length <= 32
       && item.colliders.every(validCollider);

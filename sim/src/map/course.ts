@@ -59,6 +59,13 @@ export interface CourseItem {
    */
   mesh?: string;
   /**
+   * Uniform multiplier applied to the drawn `mesh` (VelociDrone instance
+   * scale). Colliders and aperture are pre-scaled at import time, so this is a
+   * visual-only factor; the manifest's `rotateX` is likewise visual-only, as
+   * colliders are already stored in the item's physics frame.
+   */
+  meshScale?: number;
+  /**
    * Explicit race aperture in item-local space for gates whose crossing zone
    * is not centred on the item (e.g. flag gates). Overrides the collider
    * heuristics in race/tracker.ts.
