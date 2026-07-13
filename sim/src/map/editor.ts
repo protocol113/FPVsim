@@ -52,7 +52,9 @@ export class TrackEditor {
   private race: AuthoredRace | null = null;
   private routeMode = false;
 
-  constructor(private readonly onApply: (course: CourseItem[], name: string, race: AuthoredRace | null) => void) {
+  constructor(private readonly onApply: (
+    course: CourseItem[], name: string, race: AuthoredRace | null, trackId: string,
+  ) => void) {
     this.root = document.createElement('div');
     this.root.style.cssText = 'display:none;position:fixed;inset:0;z-index:30;background:#071018ee;color:#d7e6ef;font:13px ui-monospace,monospace;';
     this.root.innerHTML = `<div style="height:100%;display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:10px;padding:10px;box-sizing:border-box">
@@ -148,7 +150,17 @@ export class TrackEditor {
     q('te-share').onclick = () => void this.copyShareLink();
     q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
     q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { this.loadTrack(parseTrackPackage(JSON.parse(await file.text())), 'imported — save to keep it in this browser'); } catch { q('te-status').textContent = 'invalid or unsupported track file'; } finally { (e.currentTarget as HTMLInputElement).value = ''; } };
-    q('te-fly').onclick = () => { this.onApply(cloneCourse(this.course), this.name, this.cloneRace()); this.close(); };
+    q('te-fly').onclick = () => {
+      try {
+        this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race);
+        this.course = cloneCourse(this.currentTrack.course);
+        this.race = this.currentTrack.race ? this.cloneRace() : null;
+        this.onApply(cloneCourse(this.course), this.name, this.cloneRace(), this.currentTrack.id);
+        this.close();
+      } catch {
+        q('te-status').textContent = 'finish or fix the race route before flying';
+      }
+    };
     q('te-close').onclick = () => this.close();
     window.addEventListener('keydown', (e) => {
       if (this.root.style.display === 'none' || (e.target as HTMLElement)?.tagName === 'INPUT') return;

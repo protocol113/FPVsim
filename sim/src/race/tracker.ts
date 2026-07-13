@@ -20,6 +20,8 @@ export interface RaceDefinition {
 
 export type RaceEvent =
   | { type: 'start'; atUs: number; lap: 1; nextCheckpoint: number }
+  | { type: 'tone'; atUs: number; lap: 1; nextCheckpoint: 0 }
+  | { type: 'holeshot'; atUs: number; lap: 1; reactionUs: number; nextCheckpoint: number }
   | { type: 'checkpoint'; atUs: number; lap: number; checkpoint: number; splitUs: number; nextCheckpoint: number }
   | { type: 'lap'; atUs: number; lap: number; lapUs: number; raceUs: number; bestLapUs: number; nextCheckpoint: number }
   | { type: 'finish'; atUs: number; laps: number; raceUs: number; bestLapUs: number };
@@ -114,6 +116,7 @@ export class RaceTracker {
   private raceStartUs = 0;
   private lapStartUs = 0;
   private bestLapUs = Number.POSITIVE_INFINITY;
+  private awaitingStartLine = false;
 
   constructor(private definition: RaceDefinition | null, private readonly emit: (event: RaceEvent) => void) {}
 
@@ -121,6 +124,22 @@ export class RaceTracker {
     this.definition = definition;
     this.reset();
   }
+
+  /** Begin a standing-start session at an authoritative start tone. */
+  beginAt(atUs: number): void {
+    if (!this.definition || this.definition.checkpoints.length < 2) return;
+    this.running = true;
+    this.finished = false;
+    this.awaitingStartLine = true;
+    this.nextCheckpoint = 0;
+    this.lap = 1;
+    this.raceStartUs = atUs;
+    this.lapStartUs = 0;
+    this.bestLapUs = Number.POSITIVE_INFINITY;
+    this.emit({ type: 'tone', atUs, lap: 1, nextCheckpoint: 0 });
+  }
+
+  stop(): void { this.finished = true; }
 
   reset(): void {
     this.hasPrevious = false;
@@ -131,6 +150,7 @@ export class RaceTracker {
     this.raceStartUs = 0;
     this.lapStartUs = 0;
     this.bestLapUs = Number.POSITIVE_INFINITY;
+    this.awaitingStartLine = false;
   }
 
   /** Called at physics rate with NED position and deterministic virtual time. */
@@ -163,6 +183,17 @@ export class RaceTracker {
       this.raceStartUs = this.lapStartUs = atUs;
       this.nextCheckpoint = definition.checkpoints.length === 1 ? 0 : 1;
       this.emit({ type: 'start', atUs, lap: 1, nextCheckpoint: this.nextCheckpoint });
+      return;
+    }
+
+    if (this.awaitingStartLine && this.nextCheckpoint === 0) {
+      this.awaitingStartLine = false;
+      this.lapStartUs = atUs;
+      this.nextCheckpoint = 1;
+      this.emit({
+        type: 'holeshot', atUs, lap: 1, reactionUs: atUs - this.raceStartUs,
+        nextCheckpoint: this.nextCheckpoint,
+      });
       return;
     }
 
@@ -217,4 +248,12 @@ export class RaceTracker {
     this.previousUs = virtualUs;
     this.hasPrevious = true;
   }
+}
+
+/** Signed gate-plane progress: negative behind, positive past forward. */
+export function checkpointProgressNed(positionNed: ArrayLike<number>, checkpoint: RaceCheckpoint): number {
+  const worldX = positionNed[1];
+  const worldZ = -positionNed[0];
+  return (worldX - checkpoint.position[0]) * -Math.sin(checkpoint.yaw)
+    + (worldZ - checkpoint.position[2]) * -Math.cos(checkpoint.yaw);
 }

@@ -21,8 +21,10 @@ import {
 import { COURSE } from '../map/course';
 import { validAuthoredRace, validCourse, type RaceStartGrid } from '../map/track-package';
 import {
-  definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses, RaceTracker, type RaceDefinition,
+  checkpointProgressNed, definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses,
+  RaceTracker, type RaceDefinition, type RaceEvent,
 } from '../race/tracker';
+import type { RaceMode } from '../race/results';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
@@ -44,7 +46,12 @@ let crashEnabled = true;
 let raceEnabled = false;
 let raceDefinition: RaceDefinition | null = deriveRaceDefinition(COURSE, 'Default GP');
 let raceStartGrid: RaceStartGrid = { slots: 1, spacingM: 1.5, setbackM: 4 };
-const raceTracker = new RaceTracker(raceDefinition, (event) => post({ type: 'race-event', event }));
+let raceTrackId = 'default-course-v1';
+let raceMode: RaceMode = 'practice';
+let raceSessionRunning = false;
+let qualifyingEndUs = 0;
+let countdown: { goUs: number; nextCount: number } | null = null;
+const raceTracker = new RaceTracker(raceDefinition, handleRaceTrackerEvent);
 type FcTuneSnapshot = Record<string, string | number>;
 
 const rcScratch = new Float32Array(RC_CHANNELS);
@@ -104,6 +111,19 @@ async function idbSetValue(key: string, value: unknown): Promise<void> {
 
 function post(msg: object): void {
   (self as unknown as Worker).postMessage(msg);
+}
+
+function handleRaceTrackerEvent(event: RaceEvent): void {
+  if (event.type === 'start') {
+    raceSessionRunning = true;
+    if (raceMode === 'qualifying') {
+      qualifyingEndUs = event.atUs + 120_000_000;
+      post({ type: 'race-session-started', mode: raceMode, atUs: event.atUs, endUs: qualifyingEndUs });
+    }
+  } else if (event.type === 'finish') {
+    raceSessionRunning = false;
+  }
+  post({ type: 'race-event', event });
 }
 
 /** Apply the sim's default config on a factory-fresh FC and save. */
@@ -290,6 +310,69 @@ function placeOnRaceGrid(slot = 0): void {
   q.quat[3] = Math.sin(nedYaw / 2);
 }
 
+function activeDefinitionForMode(): RaceDefinition | null {
+  if (!raceDefinition) return null;
+  return {
+    ...raceDefinition,
+    laps: raceMode === 'practice' || raceMode === 'qualifying' ? 9_999 : raceDefinition.laps,
+    checkpoints: raceDefinition.checkpoints,
+  };
+}
+
+function cancelStandingStart(text: string, falseStart = false): void {
+  countdown = null;
+  raceSessionRunning = false;
+  raceTracker.reset();
+  placeOnRaceGrid(0);
+  post({ type: falseStart ? 'race-false-start' : 'race-countdown-cancelled', text });
+}
+
+function updateRaceSessionAfterStep(): void {
+  if (!loop) return;
+  const armed = loop.bf.armed;
+  if (countdown) {
+    if (!armed) {
+      cancelStandingStart('start cancelled — arm switch went low');
+    } else if (raceDefinition
+      && checkpointProgressNed(loop.quad.s.position, raceDefinition.checkpoints[0]) > 0.08) {
+      cancelStandingStart('FALSE START — reset to grid and try again', true);
+    } else if (loop.virtualUs >= countdown.goUs) {
+      const goUs = countdown.goUs;
+      countdown = null;
+      raceSessionRunning = true;
+      raceTracker.beginAt(goUs);
+    } else {
+      const remaining = Math.ceil((countdown.goUs - loop.virtualUs) / 1_000_000);
+      if (remaining <= countdown.nextCount) {
+        post({ type: 'race-countdown', count: countdown.nextCount });
+        countdown.nextCount--;
+      }
+    }
+  }
+
+  if (!countdown && raceSessionRunning && !armed) {
+    raceSessionRunning = false;
+    qualifyingEndUs = 0;
+    raceTracker.stop();
+    post({
+      type: 'race-session-ended', mode: raceMode,
+      status: raceMode === 'race' || raceMode === 'time-trial' ? 'dnf' : 'timed',
+      atUs: loop.virtualUs,
+    });
+  }
+
+  const flyingStart = raceMode === 'practice' || raceMode === 'qualifying';
+  raceTracker.update(loop.quad.s.position, loop.virtualUs,
+    raceEnabled && armed && (flyingStart || raceSessionRunning));
+
+  if (raceMode === 'qualifying' && qualifyingEndUs > 0 && loop.virtualUs >= qualifyingEndUs) {
+    qualifyingEndUs = 0;
+    raceSessionRunning = false;
+    raceTracker.stop();
+    post({ type: 'race-session-ended', mode: raceMode, status: 'timed', atUs: loop.virtualUs });
+  }
+}
+
 function sessionSummary(): object {
   const hover = session.throttleSamplesNearHover;
   const hoverThrottle =
@@ -348,7 +431,7 @@ function tick(): void {
   const steps = Math.round((wallDtMs / 1000) * params.physicsRateHz);
   for (let i = 0; i < steps; i++) {
     loop.stepPhysics();
-    raceTracker.update(loop.quad.s.position, loop.virtualUs, raceEnabled && loop.bf.armed);
+    updateRaceSessionAfterStep();
     Atomics.add(ctrl, CTRL_I32.PHYS_STEP_COUNT, 1);
   }
   statSteps += steps;
@@ -530,7 +613,7 @@ self.onmessage = async (e: MessageEvent) => {
       lastWall = performance.now();
       timer = setInterval(tick, 4);
       post({ type: 'sim-ready' });
-      post({ type: 'race-config', enabled: Boolean(raceDefinition), authored: false, name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0, startSlots: 1 });
+      post({ type: 'race-config', enabled: Boolean(raceDefinition), authored: false, trackId: raceTrackId, name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0, startSlots: 1 });
     } catch (err) {
       post({ type: 'sim-error', error: String(err) });
       console.error(err);
@@ -587,13 +670,31 @@ self.onmessage = async (e: MessageEvent) => {
       text: msg.enabled ? 'crashing enabled' : 'debug bounce mode — motor kill disabled',
     });
   } else if (msg?.type === 'race-enabled' && typeof msg.enabled === 'boolean') {
+    if (['practice', 'qualifying', 'time-trial', 'race'].includes(msg.mode)) raceMode = msg.mode as RaceMode;
+    if (!msg.enabled && raceSessionRunning) {
+      post({ type: 'race-session-ended', mode: raceMode, status: raceMode === 'practice' ? 'timed' : 'dnf', atUs: loop?.virtualUs ?? 0 });
+    }
     raceEnabled = msg.enabled && Boolean(raceDefinition);
-    raceTracker.reset();
+    countdown = null; qualifyingEndUs = 0; raceSessionRunning = false;
+    raceTracker.setDefinition(activeDefinitionForMode());
     if (raceEnabled) placeOnRaceGrid(0);
     post({
-      type: 'race-status', enabled: raceEnabled,
-      text: raceEnabled ? 'race ready — arm and cross start / finish' : 'race timing off',
+      type: 'race-status', enabled: raceEnabled, mode: raceMode,
+      text: !raceEnabled ? 'race timing off'
+        : raceMode === 'practice' || raceMode === 'qualifying'
+          ? `${raceMode} ready — arm and cross start / finish`
+          : `${raceMode === 'race' ? 'race' : 'time trial'} grid ready — arm, then press START`,
     });
+  } else if (msg?.type === 'race-countdown-start' && loop) {
+    if (!raceEnabled || (raceMode !== 'race' && raceMode !== 'time-trial')) {
+      post({ type: 'race-countdown-cancelled', text: 'select Race or Time Trial mode first' });
+    } else if (!loop.bf.armed) {
+      post({ type: 'race-countdown-cancelled', text: 'arm before starting the countdown' });
+    } else if (!countdown && !raceSessionRunning) {
+      countdown = { goUs: loop.virtualUs + 3_000_000, nextCount: 2 };
+      raceTracker.reset();
+      post({ type: 'race-countdown', count: 3 });
+    }
   } else if (msg?.type === 'impact-playback' && loop
     && ['forward', 'lateral', 'diagonal'].includes(msg.direction)) {
     const q = loop.quad.s;
@@ -697,9 +798,12 @@ self.onmessage = async (e: MessageEvent) => {
         ? definitionFromAuthoredRace(msg.course, authored, typeof msg.name === 'string' ? msg.name : 'Custom Race')
         : deriveRaceDefinition(msg.course, typeof msg.name === 'string' ? msg.name : 'Custom Race');
       raceStartGrid = authored?.startGrid ?? { slots: 1, spacingM: 1.5, setbackM: 4 };
-      raceTracker.setDefinition(raceDefinition);
+      raceTrackId = typeof msg.trackId === 'string' && /^[a-zA-Z0-9_-]{6,80}$/.test(msg.trackId)
+        ? msg.trackId : 'local-track';
+      raceTracker.setDefinition(activeDefinitionForMode());
+      countdown = null; qualifyingEndUs = 0; raceSessionRunning = false;
       if (!raceDefinition) raceEnabled = false;
-      post({ type: 'race-config', enabled: Boolean(raceDefinition), authored: Boolean(authored), name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0, startSlots: raceStartGrid.slots });
+      post({ type: 'race-config', enabled: Boolean(raceDefinition), authored: Boolean(authored), trackId: raceTrackId, name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0, startSlots: raceStartGrid.slots });
       post({ type: 'status', text: `track applied — ${msg.course.length} objects, visuals/colliders synced` });
     }
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {

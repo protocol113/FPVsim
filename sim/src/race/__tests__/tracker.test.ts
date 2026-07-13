@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arch, gate } from '../../map/course';
-import { definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses, RaceTracker, type RaceDefinition, type RaceEvent } from '../tracker';
+import { checkpointProgressNed, definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses, RaceTracker, type RaceDefinition, type RaceEvent } from '../tracker';
 
 const definition: RaceDefinition = {
   name: 'Test', laps: 2,
@@ -48,6 +48,22 @@ describe('deterministic race tracker', () => {
     expect(events.at(-1)).toMatchObject({ type: 'finish', raceUs: 7_500, bestLapUs: 3_500 });
   });
 
+  it('supports standing starts with tone-to-finish time and a separate holeshot reaction', () => {
+    const events: RaceEvent[] = [];
+    const tracker = new RaceTracker({ ...definition, laps: 1 }, (event) => events.push(event));
+    tracker.update(ned(0, 2, -5), 9_000, true);
+    tracker.beginAt(10_000);
+    tracker.update(ned(0, 2, -15), 12_000, true); // start line at 10_500
+    tracker.update(ned(0, 2, -25), 14_000, true);
+    tracker.update(ned(0, 2, -35), 16_000, true); // gate at 15_000
+    tracker.update(ned(0, 2, -5), 20_000, true);
+    tracker.update(ned(0, 2, -15), 22_000, true); // finish at 21_000
+    expect(events.map((event) => event.type)).toEqual(['tone', 'holeshot', 'checkpoint', 'lap', 'finish']);
+    expect(events[1]).toMatchObject({ type: 'holeshot', reactionUs: 500 });
+    expect(events.at(-1)).toMatchObject({ type: 'finish', raceUs: 11_000 });
+    expect(events.at(-2)).toMatchObject({ type: 'lap', lapUs: 10_500 });
+  });
+
   it('derives the default circuit only up to the second start arch', () => {
     const course = [arch(0, 0, 0), gate(0, -10, 0), gate(0, -20, 0), arch(100, 0, 0), gate(100, -10, 0)];
     expect(deriveRaceDefinition(course)?.checkpoints).toHaveLength(3);
@@ -64,5 +80,6 @@ describe('deterministic race tracker', () => {
     expect(grid).toHaveLength(4);
     expect(grid[0].position[0]).toBeCloseTo(16); // yaw 90°: setback along +X
     expect((grid[0].position[2] + grid[3].position[2]) / 2).toBeCloseTo(-5);
+    expect(checkpointProgressNed(ned(...grid[0].position), resolved.checkpoints[0])).toBeLessThan(0);
   });
 });

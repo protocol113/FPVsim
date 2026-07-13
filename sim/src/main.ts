@@ -10,6 +10,9 @@ import { SimRenderer, defaultRenderSettings } from './render/scene';
 import { LENS_PROFILES, type LensProfileId } from './render/lensProfiles';
 import { TrackEditor } from './map/editor';
 import {
+  loadRaceResults, personalBests, RaceScorer, storeRaceResult, type RaceMode, type RaceResult,
+} from './race/results';
+import {
   AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
   AircraftProfileId,
@@ -52,6 +55,8 @@ const panel = document.getElementById('panel')!;
 const configToggle = document.getElementById('config-toggle') as HTMLButtonElement;
 const trackToggle = document.getElementById('track-toggle') as HTMLButtonElement;
 const raceToggle = document.getElementById('race-toggle') as HTMLButtonElement;
+const raceModeSelect = document.getElementById('race-mode') as HTMLSelectElement;
+const raceStart = document.getElementById('race-start') as HTMLButtonElement;
 const raceHud = document.getElementById('race-hud')!;
 
 const RATE_AXES = ['roll', 'pitch', 'yaw'] as const;
@@ -108,9 +113,9 @@ function saveRenderSettings(): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
-const trackEditor = new TrackEditor((course, name, race) => {
+const trackEditor = new TrackEditor((course, name, race, trackId) => {
   renderer.setCourse(course);
-  worker.postMessage({ type: 'course-update', course, name, race });
+  worker.postMessage({ type: 'course-update', course, name, race, trackId });
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   toast(`track applied: ${name} · ${course.length} objects`);
 });
@@ -118,6 +123,7 @@ trackToggle.addEventListener('click', () => trackEditor.open());
 
 let raceTimingEnabled = false;
 let raceAvailable = false;
+let raceMode: RaceMode = 'practice';
 let raceLaps = 0;
 let raceCheckpoints = 0;
 let raceStartUs = 0;
@@ -126,6 +132,12 @@ let raceNextCheckpoint = 0;
 let raceLastLapUs = 0;
 let raceBestLapUs = 0;
 let raceFinishedUs = 0;
+let raceQualifyingEndUs = 0;
+let raceReactionUs = 0;
+let currentRaceTrackId = 'default-course-v1';
+let currentRaceTrackName = 'Default GP';
+let raceScorer: RaceScorer | null = null;
+let racePersonalBestLapUs = 0;
 
 const formatRaceTime = (us: number): string => {
   const totalMs = Math.max(0, Math.round(us / 1_000));
@@ -137,13 +149,36 @@ raceToggle.addEventListener('click', () => {
   if (!raceAvailable) { toast('this track needs a start arch and at least one gate'); return; }
   if (!raceTimingEnabled && Atomics.load(ctrl, CTRL_I32.ARMED) === 1) { toast('disarm before entering race mode'); return; }
   raceTimingEnabled = !raceTimingEnabled;
-  raceStartUs = raceFinishedUs = 0; raceLap = raceNextCheckpoint = 0;
+  raceMode = raceModeSelect.value as RaceMode;
+  raceStartUs = raceFinishedUs = raceQualifyingEndUs = raceReactionUs = 0;
+  raceLap = raceNextCheckpoint = 0;
+  if (raceTimingEnabled) {
+    raceScorer = new RaceScorer();
+    const bests = personalBests(loadRaceResults(), currentRaceTrackId, activeAircraftId, raceMode);
+    racePersonalBestLapUs = bests.lapUs ?? 0;
+  }
   raceToggle.textContent = raceTimingEnabled ? 'RACE ON' : 'RACE';
   raceToggle.setAttribute('aria-pressed', String(raceTimingEnabled));
   raceHud.style.display = raceTimingEnabled ? 'block' : 'none';
-  raceHud.textContent = raceTimingEnabled ? 'RACE READY\narm and cross start / finish' : '';
-  worker.postMessage({ type: 'race-enabled', enabled: raceTimingEnabled });
+  raceModeSelect.disabled = raceTimingEnabled;
+  const standing = raceMode === 'time-trial' || raceMode === 'race';
+  raceStart.style.display = raceTimingEnabled && standing ? 'block' : 'none';
+  raceHud.textContent = !raceTimingEnabled ? '' : standing
+    ? 'GRID READY\narm, then press START'
+    : `${raceMode === 'qualifying' ? 'QUALIFY' : 'PRACTICE'} READY\narm and cross start / finish`;
+  worker.postMessage({ type: 'race-enabled', enabled: raceTimingEnabled, mode: raceMode });
 });
+raceStart.addEventListener('click', () => worker.postMessage({ type: 'race-countdown-start' }));
+
+function persistRaceResult(status: RaceResult['status'], raceUs: number | null): void {
+  if (!raceScorer || (!raceScorer.laps.length && status !== 'dnf')) return;
+  const result = raceScorer.result(
+    currentRaceTrackId, currentRaceTrackName, activeAircraftId, raceMode, status, raceUs,
+  );
+  const results = storeRaceResult(result);
+  const bests = personalBests(results, currentRaceTrackId, activeAircraftId, raceMode);
+  racePersonalBestLapUs = bests.lapUs ?? 0;
+}
 
 function armingBlockText(flags: number): string {
   const reasons: string[] = [];
@@ -515,6 +550,8 @@ worker.onmessage = (e) => {
     raceAvailable = Boolean(msg.enabled);
     raceLaps = Number(msg.laps) || 0;
     raceCheckpoints = Number(msg.checkpoints) || 0;
+    currentRaceTrackId = typeof msg.trackId === 'string' ? msg.trackId : 'local-track';
+    currentRaceTrackName = typeof msg.name === 'string' ? msg.name : 'Race';
     raceToggle.disabled = !raceAvailable;
     raceToggle.title = raceAvailable
       ? `${msg.name} · ${raceLaps} laps · ${raceCheckpoints - 1} gates · ${Number(msg.startSlots) || 1} start slot${Number(msg.startSlots) === 1 ? '' : 's'}${msg.authored ? ' · authored route' : ' · automatic route'}`
@@ -529,24 +566,56 @@ worker.onmessage = (e) => {
         raceToggle.textContent = 'RACE';
         raceToggle.setAttribute('aria-pressed', 'false');
         raceHud.style.display = 'none';
+        raceModeSelect.disabled = false;
+        raceStart.style.display = 'none';
       }
     }
   } else if (msg?.type === 'race-status') {
     toast(msg.text);
+  } else if (msg?.type === 'race-countdown') {
+    raceStartUs = raceFinishedUs = raceReactionUs = 0;
+    raceHud.textContent = String(msg.count);
+    toast(String(msg.count), 700);
+  } else if (msg?.type === 'race-countdown-cancelled') {
+    raceStartUs = 0;
+    raceHud.textContent = 'GRID READY\narm, then press START';
+    toast(msg.text, 4200);
+  } else if (msg?.type === 'race-false-start') {
+    raceStartUs = 0;
+    raceHud.textContent = 'FALSE START\nreset to grid';
+    toast(msg.text, 5000);
+  } else if (msg?.type === 'race-session-started') {
+    raceQualifyingEndUs = Number(msg.endUs) || 0;
+  } else if (msg?.type === 'race-session-ended') {
+    persistRaceResult(msg.status === 'dnf' ? 'dnf' : 'timed', null);
+    if (msg.mode === 'qualifying') {
+      raceFinishedUs = Math.max(0, Number(msg.atUs) - raceStartUs);
+      toast(`QUALIFY COMPLETE${raceScorer?.bestThreeUs !== Infinity ? ` · best 3 ${formatRaceTime(raceScorer!.bestThreeUs)}` : ''}`, 7000);
+    }
   } else if (msg?.type === 'race-event') {
     const event = msg.event;
     if (!raceTimingEnabled) return;
     if (event.type === 'start') {
       raceStartUs = event.atUs; raceLap = 1; raceNextCheckpoint = event.nextCheckpoint;
       toast('GO!');
+    } else if (event.type === 'tone') {
+      raceStartUs = event.atUs; raceLap = 1; raceNextCheckpoint = 0;
+      raceStart.style.display = 'none';
+      toast('GO!', 1200);
+    } else if (event.type === 'holeshot') {
+      raceReactionUs = event.reactionUs; raceNextCheckpoint = event.nextCheckpoint;
+      toast(`holeshot ${formatRaceTime(event.reactionUs)}`, 2600);
     } else if (event.type === 'checkpoint') {
       raceLap = event.lap; raceNextCheckpoint = event.nextCheckpoint;
     } else if (event.type === 'lap') {
       raceLastLapUs = event.lapUs; raceBestLapUs = event.bestLapUs;
+      raceScorer?.addLap(event.lapUs);
+      if (raceMode === 'practice' || raceMode === 'qualifying') persistRaceResult('timed', null);
       raceLap = Math.min(event.lap + 1, raceLaps); raceNextCheckpoint = event.nextCheckpoint;
       toast(`lap ${event.lap}: ${formatRaceTime(event.lapUs)}${event.lapUs === event.bestLapUs ? ' · BEST' : ''}`, 4200);
     } else if (event.type === 'finish') {
       raceFinishedUs = event.raceUs; raceBestLapUs = event.bestLapUs;
+      persistRaceResult('complete', event.raceUs);
       toast(`FINISH ${formatRaceTime(event.raceUs)} · best ${formatRaceTime(event.bestLapUs)}`, 7000);
     }
   } else if (msg?.type === 'params-applied') {
@@ -788,9 +857,15 @@ function frame(now = performance.now()): void {
   if (raceTimingEnabled && raceStartUs) {
     const elapsedUs = raceFinishedUs || Math.max(0, poseB[POSE_F64.T_VIRTUAL_US] - raceStartUs);
     const target = raceNextCheckpoint === 0 ? 'START / FINISH' : `GATE ${raceNextCheckpoint}/${raceCheckpoints - 1}`;
+    const modeLap = raceMode === 'practice' ? `PRACTICE · LAP ${raceLap}`
+      : raceMode === 'qualifying' ? `QUALIFY · LAP ${raceLap}` : `LAP ${raceLap}/${raceLaps}`;
+    const qualifyingLeft = raceQualifyingEndUs
+      ? ` · ${formatRaceTime(Math.max(0, raceQualifyingEndUs - poseB[POSE_F64.T_VIRTUAL_US]))} LEFT` : '';
+    const comparison = racePersonalBestLapUs && raceLastLapUs
+      ? ` · ${raceLastLapUs <= racePersonalBestLapUs ? 'PB' : '+' + ((raceLastLapUs - racePersonalBestLapUs) / 1e6).toFixed(2)}` : '';
     raceHud.textContent = raceFinishedUs
       ? `FINISH  ${formatRaceTime(raceFinishedUs)}\nBEST  ${formatRaceTime(raceBestLapUs)}`
-      : `LAP ${raceLap}/${raceLaps}  ${target}\n${formatRaceTime(elapsedUs)}${raceLastLapUs ? `  LAST ${formatRaceTime(raceLastLapUs)}` : ''}`;
+      : `${modeLap} · ${target}${qualifyingLeft}\n${formatRaceTime(elapsedUs)}${raceReactionUs ? ` · HOLESHOT ${formatRaceTime(raceReactionUs)}` : ''}${raceLastLapUs ? ` · LAST ${formatRaceTime(raceLastLapUs)}${comparison}` : ''}`;
   }
 
   throttleFill.style.height = `${input.throttlePct}%`;

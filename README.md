@@ -105,11 +105,18 @@ an aperture is easy even though only the visible frame collides during flight.
 
 ## Race timing
 
-Press **RACE** to enable the worker-authoritative timer. The quad is placed in
-grid slot one, facing the authored start direction; arm behind
-the start arch and fly through it in the marked course direction. The HUD shows
+Choose **Practice**, **Qualify**, **Time Trial**, or **Race**, then press
+**RACE**. Practice is an open flying-start session. Qualifying is a two-minute
+flying-start window scored by best lap and fastest consecutive three. Time Trial
+and Race place the quad in grid slot one, require arming, and use an authoritative
+3–2–1 start tone; moving through the line early is a false start and resets the
+quad to the grid. Tone-to-finish time includes the holeshot reaction, while lap
+timing begins at the start-line crossing. The HUD shows
 the current lap, required next gate, running time, last lap, best lap, and final
-result. Timing uses the 8 kHz physics trajectory rather than render frames: each
+result. Disarming an active fixed-lap session records a DNF. Results are retained
+per exact track, aircraft, and mode; the HUD compares against the matching PB,
+and qualifying tracks fastest consecutive-three pace. Timing uses the 8 kHz
+physics trajectory rather than render frames: each
 gate is a directional aperture and crossings are swept/interpolated within the
 physics step, so fast passes cannot skip a checkpoint and backward or out-of-
 opening passes do not count. Legacy tracks without authored race metadata still
