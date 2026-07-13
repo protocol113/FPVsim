@@ -48,6 +48,17 @@ function nextMessage(socket: WebSocket): Promise<ServerMessage> {
   return new Promise((resolve) => socket.once('message', (data) => resolve(JSON.parse(data.toString()) as ServerMessage)));
 }
 
+function nextMessages(socket: WebSocket, count: number): Promise<ServerMessage[]> {
+  return new Promise((resolve) => {
+    const messages: ServerMessage[] = [];
+    const receive = (data: WebSocket.RawData): void => {
+      messages.push(JSON.parse(data.toString()) as ServerMessage);
+      if (messages.length === count) { socket.off('message', receive); resolve(messages); }
+    };
+    socket.on('message', receive);
+  });
+}
+
 describe('WebSocket multiplayer relay', () => {
   it('creates and joins a real room, then broadcasts readiness', async () => {
     const host = await openClient();
@@ -76,6 +87,46 @@ describe('WebSocket multiplayer relay', () => {
     const response = nextMessage(client);
     client.send('{bad');
     expect(await response).toEqual({ type: 'error', code: 'BAD_MESSAGE', message: 'Invalid multiplayer message.' });
+  });
+
+  it('reclaims a dropped pilot identity and roster slot with the welcome secret', async () => {
+    const host = await openClient();
+    const hostWelcomeMessage = nextMessage(host);
+    host.send(JSON.stringify({ type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules }));
+    const hostWelcome = await hostWelcomeMessage;
+    if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
+
+    const guest = await openClient();
+    const guestWelcomeMessage = nextMessage(guest);
+    const joinedRoster = nextMessage(host);
+    guest.send(JSON.stringify({
+      type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Guest', roomCode: hostWelcome.roomCode,
+    }));
+    const guestWelcome = await guestWelcomeMessage;
+    await joinedRoster;
+    if (guestWelcome.type !== 'welcome') throw new Error('Expected guest welcome');
+
+    const departure = nextMessages(host, 2);
+    guest.close();
+    const [left, disconnectedRoster] = await departure;
+    expect(left).toEqual({ type: 'pilot-left', pilotId: guestWelcome.pilotId });
+    expect(disconnectedRoster).toMatchObject({
+      type: 'roster', pilots: [{ name: 'Host', connected: true }, { name: 'Guest', connected: false }],
+    });
+
+    const resumed = await openClient();
+    const resumeWelcome = nextMessage(resumed);
+    const restoredRoster = nextMessage(host);
+    resumed.send(JSON.stringify({
+      type: 'resume', version: MULTIPLAYER_PROTOCOL_VERSION, roomCode: hostWelcome.roomCode,
+      pilotId: guestWelcome.pilotId, reconnectToken: guestWelcome.reconnectToken,
+    }));
+    expect(await resumeWelcome).toMatchObject({
+      type: 'welcome', pilotId: guestWelcome.pilotId, reconnectToken: guestWelcome.reconnectToken,
+    });
+    expect(await restoredRoster).toMatchObject({
+      type: 'roster', pilots: [{ name: 'Host' }, { name: 'Guest', connected: true }],
+    });
   });
 
   it('rejects unapproved browser origins', async () => {

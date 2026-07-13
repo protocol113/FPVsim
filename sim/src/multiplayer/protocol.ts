@@ -1,4 +1,4 @@
-export const MULTIPLAYER_PROTOCOL_VERSION = 5;
+export const MULTIPLAYER_PROTOCOL_VERSION = 6;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
@@ -68,6 +68,7 @@ export interface PilotStanding {
 export type ClientMessage =
   | { type: 'create'; version: number; pilotName: string; rules: LobbyRules }
   | { type: 'join'; version: number; roomCode: string; pilotName: string }
+  | { type: 'resume'; version: number; roomCode: string; pilotId: string; reconnectToken: string }
   | { type: 'ready'; ready: boolean; configurationHash: string }
   | { type: 'rules'; rules: LobbyRules }
   | { type: 'snapshot'; snapshot: PilotSnapshot }
@@ -81,10 +82,11 @@ export interface RoomPilot {
   name: string;
   ready: boolean;
   host: boolean;
+  connected: boolean;
 }
 
 export type ServerMessage =
-  | { type: 'welcome'; pilotId: string; roomCode: string; host: boolean; rules: LobbyRules; pilots: RoomPilot[] }
+  | { type: 'welcome'; pilotId: string; reconnectToken: string; roomCode: string; host: boolean; raceActive: boolean; rules: LobbyRules; pilots: RoomPilot[] }
   | { type: 'roster'; pilots: RoomPilot[] }
   | { type: 'rules'; rules: LobbyRules }
   | { type: 'snapshot'; pilotId: string; snapshot: PilotSnapshot }
@@ -203,6 +205,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return v.version === MULTIPLAYER_PROTOCOL_VERSION && name && code.length === 6
         ? { type: 'join', version: v.version, roomCode: code, pilotName: name }
         : null;
+    }
+    case 'resume': {
+      const code = typeof v.roomCode === 'string' ? normalizeRoomCode(v.roomCode) : '';
+      return v.version === MULTIPLAYER_PROTOCOL_VERSION && code.length === 6
+        && text(v.pilotId, 8, 80) && typeof v.reconnectToken === 'string'
+        && /^[a-f0-9]{32,128}$/.test(v.reconnectToken)
+        ? {
+          type: 'resume', version: v.version, roomCode: code,
+          pilotId: v.pilotId, reconnectToken: v.reconnectToken,
+        } : null;
     }
     case 'ready': return typeof v.ready === 'boolean' && typeof v.configurationHash === 'string'
       && /^[a-f0-9]{64}$/.test(v.configurationHash)

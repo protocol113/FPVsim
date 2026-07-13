@@ -567,7 +567,9 @@ multiplayer.onState((state) => {
     label.textContent = `${pilot.host ? '★ ' : ''}${pilot.name}${pilot.id === state.pilotId ? ' (you)' : ''}`;
     const ready = document.createElement('span');
     const standing = state.standings.find((entry) => entry.pilotId === pilot.id);
-    ready.textContent = standing
+    ready.textContent = !pilot.connected
+      ? 'RECONNECTING'
+      : standing
       ? standing.dnf
         ? 'DNF'
         : standing.finished && standing.raceTimeMs !== null
@@ -578,7 +580,7 @@ multiplayer.onState((state) => {
               ? `BEST ${standing.bestLapMs === null ? '—' : (standing.bestLapMs / 1_000).toFixed(2) + 's'}`
               : `LAP ${standing.lap} · GATE ${standing.nextCheckpoint}`
       : pilot.ready ? 'READY' : 'NOT READY';
-    ready.style.color = standing?.finished || pilot.ready ? '#76f59a' : '#91a9ba';
+    ready.style.color = pilot.connected && (standing?.finished || pilot.ready) ? '#76f59a' : '#91a9ba';
     row.append(label, ready);
     return row;
   }));
@@ -591,7 +593,9 @@ multiplayer.onState((state) => {
   for (const id of remotePilots.keys()) {
     if (!present.has(id)) { remotePilots.delete(id); renderer.removeRemotePilot(id); }
   }
-  if (state.host && hostRaceAuthority) hostRaceAuthority.retainPilots(state.pilots.map((pilot) => pilot.id));
+  if (state.host && hostRaceAuthority) {
+    hostRaceAuthority.retainPilots(state.pilots.filter((pilot) => pilot.connected).map((pilot) => pilot.id));
+  }
   void installLobbyConfiguration(state.rules);
   refreshLobbyReadyControl();
 });
@@ -675,6 +679,15 @@ window.addEventListener('fpvsim:multiplayer-aborted', (event) => {
   hostRaceAuthority = null;
   if (raceTimingEnabled) raceToggle.click();
   toast((event as CustomEvent<string>).detail, 6000);
+  openMultiplayer();
+});
+
+window.addEventListener('fpvsim:multiplayer-resumed', (event) => {
+  const raceStillActive = (event as CustomEvent<boolean>).detail;
+  if (!raceTimingEnabled || raceStillActive) return;
+  hostRaceAuthority = null;
+  raceToggle.click();
+  toast('Room reconnected · the interrupted heat was ended safely.', 6000);
   openMultiplayer();
 });
 

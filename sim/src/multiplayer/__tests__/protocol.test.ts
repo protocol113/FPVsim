@@ -31,6 +31,16 @@ describe('multiplayer protocol boundary', () => {
     expect(cleanPilotName('  Justin\n   FPV  ')).toBe('Justin FPV');
   });
 
+  it('accepts only authenticated protocol-current room resumes', () => {
+    const resume = {
+      type: 'resume', version: MULTIPLAYER_PROTOCOL_VERSION, roomCode: 'abc234',
+      pilotId: 'pilot_identity', reconnectToken: 'a'.repeat(32),
+    };
+    expect(parseClientMessage(JSON.stringify(resume))).toMatchObject({ type: 'resume', roomCode: 'ABC234' });
+    expect(parseClientMessage(JSON.stringify({ ...resume, reconnectToken: 'guess' }))).toBeNull();
+    expect(parseClientMessage(JSON.stringify({ ...resume, version: MULTIPLAYER_PROTOCOL_VERSION - 1 }))).toBeNull();
+  });
+
   it('accepts a valid create and sanitizes the name', () => {
     expect(parseClientMessage(JSON.stringify({
       type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION,

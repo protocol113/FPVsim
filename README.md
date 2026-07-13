@@ -105,6 +105,13 @@ grid. Joining pilots verify and install that package before Ready is enabled;
 the room is rejected if its landscape differs from the landscape embedded in
 the track. Roster order assigns a distinct grid slot to every admitted pilot.
 
+Unexpected connection loss reserves that pilot's identity and grid slot for
+30 seconds and the client reconnects automatically with a private resume
+token. A disconnect during a live heat remains a DNF, even if the pilot
+reconnects; if the host drops, the heat is aborted and the next connected
+pilot becomes host for a clean restart. Choosing Leave always releases the
+slot immediately.
+
 ## Tests
 
 ```sh

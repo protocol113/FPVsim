@@ -161,6 +161,8 @@ Three.js, one static map (flat ground + a grid of simple gates/boxes, merged geo
 
 **2026-07-13 post-MVP correction:** Landscape is authored track data. Portable track packages carry the validated terrain profile, surface theme, relief scale, and deterministic seed. The editor preview, renderer, terrain collision, object conformance, RF obstruction, timing, ghosts, and multiplayer configuration must refer to that exact landscape. Authored object Y means clearance above local terrain; legacy packages migrate to flat grass.
 
+**2026-07-13 post-MVP correction:** Private-room membership survives short transport interruptions. The relay reserves a disconnected pilot's stable identity and grid order for 30 seconds and only an unguessable reconnect token may reclaim it. Rejoining never erases a live-heat DNF. A host disconnect aborts the heat immediately; host migration is only authority for a fresh lobby start.
+
 ## Input
 
 Gamepad API on main thread, rAF-cadence polling, axes mapped AETR with a mapping/calibration UI (min/center/max per axis, invert). Write normalized [-1,1]·1000+1500 style RC channels into SAB; FC worker converts to SITL RC input (SITL RC via fdm-adjacent RC packet or MSP RX — research the cleanest path; SITL supports RC via UDP 9004 in stock form, replace with the same in-memory mechanism).

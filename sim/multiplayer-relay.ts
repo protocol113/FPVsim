@@ -10,6 +10,7 @@ interface ClientRecord {
   messages: number[];
   address: string;
   alive: boolean;
+  pilotId?: string;
 }
 
 export interface MultiplayerRelay {
@@ -30,6 +31,7 @@ export function attachMultiplayerRelay(
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MULTIPLAYER_MESSAGE_BYTES });
   const rooms = new MultiplayerRooms();
   const clients = new Map<string, ClientRecord>();
+  const reconnectExpiry = new Map<string, ReturnType<typeof setTimeout>>();
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
   const maxClients = Math.max(1, options.maxClients ?? 512);
   const maxClientsPerAddress = Math.max(1, options.maxClientsPerAddress ?? 8);
@@ -42,8 +44,14 @@ export function attachMultiplayerRelay(
     let effectiveRoom = roomCode;
     for (const delivery of deliveries) {
       if (delivery.message.type === 'welcome') {
-        const recipient = clients.get(delivery.message.pilotId);
-        if (recipient) recipient.roomCode = delivery.message.roomCode;
+        const recipient = clients.get(senderId);
+        if (recipient) {
+          recipient.roomCode = delivery.message.roomCode;
+          recipient.pilotId = delivery.message.pilotId;
+        }
+        const expiry = reconnectExpiry.get(delivery.message.pilotId);
+        if (expiry) clearTimeout(expiry);
+        reconnectExpiry.delete(delivery.message.pilotId);
         effectiveRoom = delivery.message.roomCode;
       }
       if (delivery.recipients === 'room') {
@@ -106,9 +114,17 @@ export function attachMultiplayerRelay(
     socket.on('close', () => {
       const record = clients.get(id);
       const roomCode = record?.roomCode;
-      const deliveries = rooms.disconnect(id);
+      const disconnected = rooms.disconnect(id);
       clients.delete(id);
-      deliver(id, roomCode, deliveries);
+      if (!disconnected) return;
+      deliver(id, roomCode, disconnected.deliveries);
+      const expiry = setTimeout(() => {
+        reconnectExpiry.delete(disconnected.pilotId);
+        const expired = rooms.expireDisconnected(disconnected.pilotId, disconnected.reconnectToken);
+        if (expired) deliver('', expired.roomCode, expired.deliveries);
+      }, 30_000);
+      expiry.unref();
+      reconnectExpiry.set(disconnected.pilotId, expiry);
     });
   });
 
@@ -124,6 +140,7 @@ export function attachMultiplayerRelay(
   return {
     close: () => new Promise((resolve) => {
       clearInterval(heartbeat);
+      for (const expiry of reconnectExpiry.values()) clearTimeout(expiry);
       for (const { socket } of clients.values()) socket.close(1001, 'Server shutting down');
       wss.close(() => resolve());
     }),

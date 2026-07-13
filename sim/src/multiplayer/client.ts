@@ -27,6 +27,10 @@ export class MultiplayerClient {
   private nonce = 0;
   private pings = new Map<number, number>();
   private offsetSamples: Array<{ offset: number; rtt: number }> = [];
+  private reconnectToken = '';
+  private reconnectAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly intentionalSockets = new WeakSet<WebSocket>();
   readonly state: MultiplayerState = {
     status: 'offline', pilotId: '', roomCode: '', host: false, pilots: [], rules: null,
     error: '', clockOffsetMs: 0, roundTripMs: 0, standings: [],
@@ -71,6 +75,8 @@ export class MultiplayerClient {
     Object.assign(this.state, {
       status: 'offline', pilotId: '', roomCode: '', host: false, pilots: [], rules: null, error: '', standings: [],
     });
+    this.reconnectToken = '';
+    this.reconnectAttempts = 0;
     this.emit();
   }
 
@@ -80,21 +86,36 @@ export class MultiplayerClient {
     this.state.status = 'connecting';
     this.state.error = '';
     this.emit();
+    return this.openSocket().catch((error) => {
+      this.fail('Could not reach the multiplayer relay.');
+      throw error;
+    });
+  }
+
+  private openSocket(): Promise<void> {
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(this.url);
       this.socket = socket;
+      let opened = false;
       socket.addEventListener('open', () => {
+        opened = true;
         this.ping();
         this.pingTimer = setInterval(() => this.ping(), 2_000);
         resolve();
       }, { once: true });
       socket.addEventListener('message', (event) => this.receive(String(event.data)));
       socket.addEventListener('error', () => {
-        this.fail('Could not reach the multiplayer relay.');
-        reject(new Error(this.state.error));
+        if (!opened) reject(new Error('Could not reach the multiplayer relay.'));
       }, { once: true });
       socket.addEventListener('close', () => {
-        if (this.state.status !== 'offline') this.fail('Disconnected from the multiplayer relay.');
+        if (this.socket === socket) this.socket = null;
+        if (this.pingTimer) clearInterval(this.pingTimer);
+        this.pingTimer = null;
+        if (!this.intentionalSockets.has(socket) && this.state.roomCode && this.reconnectToken) {
+          this.scheduleReconnect();
+        } else if (!this.intentionalSockets.has(socket) && this.state.status !== 'offline') {
+          this.fail('Disconnected from the multiplayer relay.');
+        }
       });
     });
   }
@@ -104,11 +125,19 @@ export class MultiplayerClient {
     try { message = JSON.parse(raw) as ServerMessage; } catch { return; }
     switch (message.type) {
       case 'welcome':
+        {
+        const resumed = this.reconnectAttempts > 0;
         Object.assign(this.state, {
           status: 'lobby', pilotId: message.pilotId, roomCode: message.roomCode,
           host: message.host, pilots: message.pilots, rules: message.rules, error: '',
         });
+        this.reconnectToken = message.reconnectToken;
+        this.reconnectAttempts = 0;
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        if (resumed) window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-resumed', { detail: message.raceActive }));
         break;
+        }
       case 'roster':
         this.state.pilots = message.pilots;
         this.state.host = message.pilots.find((pilot) => pilot.id === this.state.pilotId)?.host ?? false;
@@ -119,7 +148,15 @@ export class MultiplayerClient {
         return;
       case 'standings': this.state.standings = message.standings; break;
       case 'pong': this.acceptPong(message); break;
-      case 'error': this.state.error = message.message; break;
+      case 'error':
+        this.state.error = message.message;
+        if (message.code === 'RESUME_FAILED') {
+          this.reconnectToken = '';
+          this.state.status = 'error';
+          this.state.pilots = [];
+          this.state.standings = [];
+        }
+        break;
       case 'start': window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-start', { detail: message.serverTimeMs })); break;
       case 'race-aborted': window.dispatchEvent(new CustomEvent('fpvsim:multiplayer-aborted', { detail: message.reason })); break;
       case 'pilot-left': return;
@@ -160,10 +197,38 @@ export class MultiplayerClient {
     this.emit();
   }
 
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer) return;
+    if (this.reconnectAttempts >= 7) {
+      this.reconnectToken = '';
+      this.fail('Could not reconnect to the multiplayer room.');
+      return;
+    }
+    const delays = [0, 250, 500, 1_000, 2_000, 4_000, 8_000];
+    const delay = delays[this.reconnectAttempts++];
+    this.state.error = 'Connection interrupted — reclaiming your room place…';
+    this.emit();
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.openSocket().then(() => {
+        this.send({
+          type: 'resume', version: MULTIPLAYER_PROTOCOL_VERSION,
+          roomCode: this.state.roomCode, pilotId: this.state.pilotId,
+          reconnectToken: this.reconnectToken,
+        });
+      }).catch(() => this.scheduleReconnect());
+    }, delay);
+  }
+
   private closeSocket(): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = null;
-    this.socket?.close();
+    if (this.socket) {
+      this.intentionalSockets.add(this.socket);
+      this.socket.close();
+    }
     this.socket = null;
     this.pings.clear();
   }

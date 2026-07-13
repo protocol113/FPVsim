@@ -52,14 +52,41 @@ describe('authoritative multiplayer rooms', () => {
     expect(rooms.handle('host', { type: 'snapshot', snapshot: { ...base, sequence: 3 } })).toHaveLength(1);
   });
 
-  it('migrates host and removes empty rooms', () => {
-    const rooms = new MultiplayerRooms(() => 0, () => 0);
+  it('reserves a disconnected identity, then migrates host and removes the room on expiry', () => {
+    const rooms = new MultiplayerRooms(() => 0, () => 0, () => 'a'.repeat(32));
     rooms.handle('host', { type: 'create', version: 1, pilotName: 'H', rules });
     rooms.handle('guest', { type: 'join', version: 1, pilotName: 'G', roomCode: 'AAAAAA' });
-    const deliveries = rooms.disconnect('host');
-    expect(deliveries[1].message).toMatchObject({ type: 'roster', pilots: [{ id: 'guest', host: true }] });
-    rooms.disconnect('guest');
+    const disconnected = rooms.disconnect('host')!;
+    expect(disconnected.deliveries.at(-1)?.message).toMatchObject({
+      type: 'roster', pilots: [{ id: 'host', host: true, connected: false }, { id: 'guest', host: false }],
+    });
+    const expiredHost = rooms.expireDisconnected('host', disconnected.reconnectToken)!;
+    expect(expiredHost.deliveries.at(-1)?.message).toMatchObject({
+      type: 'roster', pilots: [{ id: 'guest', host: true, connected: true }],
+    });
+    const guest = rooms.disconnect('guest')!;
+    rooms.expireDisconnected('guest', guest.reconnectToken);
     expect(rooms.roomCount()).toBe(0);
+  });
+
+  it('resumes the same pilot identity and grid order only with its secret token', () => {
+    const rooms = new MultiplayerRooms(() => 0, () => 0, () => 'b'.repeat(32));
+    const welcome = rooms.handle('host', { type: 'create', version: 6, pilotName: 'H', rules })[0].message;
+    if (welcome.type !== 'welcome') throw new Error('expected welcome');
+    rooms.handle('guest', { type: 'join', version: 6, pilotName: 'G', roomCode: welcome.roomCode });
+    const disconnected = rooms.disconnect('guest')!;
+    expect(rooms.handle('attacker', {
+      type: 'resume', version: 6, roomCode: welcome.roomCode, pilotId: 'guest', reconnectToken: 'c'.repeat(32),
+    })[0].message).toMatchObject({ code: 'RESUME_FAILED' });
+    const resumed = rooms.handle('guest-new-socket', {
+      type: 'resume', version: 6, roomCode: welcome.roomCode,
+      pilotId: disconnected.pilotId, reconnectToken: disconnected.reconnectToken,
+    });
+    expect(resumed[0].message).toMatchObject({
+      type: 'welcome', pilotId: 'guest', reconnectToken: 'b'.repeat(32),
+      pilots: [{ id: 'host' }, { id: 'guest', connected: true }],
+    });
+    expect(rooms.expireDisconnected('guest', disconnected.reconnectToken)).toBeNull();
   });
 
   it('never admits more pilots than the authored starting grid', () => {
@@ -75,10 +102,12 @@ describe('authoritative multiplayer rooms', () => {
     rooms.handle('guest', { type: 'join', version: 3, pilotName: 'G', roomCode: 'AAAAAA' });
     rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
     rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
-    const messages = rooms.disconnect('host').map((delivery) => delivery.message);
+    const messages = rooms.disconnect('host')!.deliveries.map((delivery) => delivery.message);
     expect(messages).toContainEqual({
       type: 'race-aborted', reason: 'The race host disconnected. Return to the grid for a restart.',
     });
-    expect(messages.at(-1)).toMatchObject({ type: 'roster', pilots: [{ id: 'guest', host: true, ready: true }] });
+    expect(messages.at(-1)).toMatchObject({
+      type: 'roster', pilots: [{ id: 'host', host: false, connected: false }, { id: 'guest', host: true, ready: true }],
+    });
   });
 });
