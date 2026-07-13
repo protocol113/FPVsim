@@ -74,6 +74,32 @@ export function radioPresetProfile(id: string): DeviceProfile {
   };
 }
 
+/**
+ * RadioMaster Boxer: field-measured owner calibration (2026-07-12) baked in
+ * as the preset. The generic radio guess reads this gimbal's pitch and
+ * throttle inverted, so measured endpoints are the correct default; values
+ * are rounded from a real calibration pass. calibratedAt stays null so any
+ * user recalibration always outranks this preset in the sync merge.
+ */
+export function boxerPresetProfile(id: string): DeviceProfile {
+  return {
+    id,
+    roll: { axis: 0, plus: 0.9902, minus: -0.9795, center: -0.0103 },
+    pitch: { axis: 1, plus: 0.998, minus: -0.998, center: 0.0034 },
+    throttle: { axis: 2, plus: 0.9912, minus: -0.9863, center: -0.0103 },
+    yaw: { axis: 3, plus: 1, minus: -1, center: 0.0015 },
+    arm: { type: 'axis', axis: 4, onRaw: 1, offRaw: -1 },
+    reset: { type: 'axis', axis: 6, onRaw: 1, offRaw: -1 },
+    calibratedAt: null,
+  };
+}
+
+/** Preset fallback for a device with no stored profile. */
+export function presetProfileFor(id: string): DeviceProfile {
+  if (/boxer/i.test(id)) return boxerPresetProfile(id);
+  return RADIO_ID_RE.test(id) ? radioPresetProfile(id) : xboxPresetProfile(id);
+}
+
 /** Xbox-style dual-stick pad, Mode 2. */
 export function xboxPresetProfile(id: string): DeviceProfile {
   return {
@@ -214,10 +240,7 @@ export class InputManager {
   }
 
   profileFor(id: string): DeviceProfile {
-    return (
-      this.profiles[id] ??
-      (RADIO_ID_RE.test(id) ? radioPresetProfile(id) : xboxPresetProfile(id))
-    );
+    return this.profiles[id] ?? presetProfileFor(id);
   }
 
   isCalibrated(id: string): boolean {

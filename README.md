@@ -100,6 +100,10 @@ preset guesses never beat a real calibration) and every calibration save,
 preset, or device selection pushes back to it. Calibrate once on any port;
 every other dev server on the machine inherits it. Static builds have no
 endpoint and keep plain per-origin behavior.
+The RadioMaster Boxer additionally ships with a field-measured built-in
+profile (sticks, arm switch on axis 4, reset on axis 6), so it flies
+correctly even in a fresh browser with no calibration anywhere; running the
+wizard still overrides it.
 
 ### Tuning by feel (the agent bridge)
 
