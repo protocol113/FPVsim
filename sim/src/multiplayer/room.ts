@@ -39,6 +39,12 @@ interface Room {
 }
 
 export interface ExpiredPilotDeliveries { roomCode: string; deliveries: RoomDelivery[] }
+export interface PublicRoomState {
+  code: string;
+  rules: LobbyRules;
+  pilots: RoomPilot[];
+  started: boolean;
+}
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -114,13 +120,7 @@ export class MultiplayerRooms {
         }];
       }
       case 'standings': {
-        if (!member!.host || member!.spectator) return [this.error(id, 'HOST_ONLY', 'Only the host can publish standings.')];
-        const room = this.rooms.get(member!.roomCode)!;
-        if (message.standings.length > 0 && message.standings.every((standing) => standing.finished || standing.dnf)) {
-          room.started = false;
-        }
-        room.standings = message.standings.map((standing) => ({ ...standing }));
-        return [{ recipients: 'room', message: { type: 'standings', standings: message.standings } }];
+        return [this.error(id, 'SERVER_AUTHORITY', 'Race standings are derived by the relay.')];
       }
       case 'chat': {
         const room = this.rooms.get(member!.roomCode)!;
@@ -183,6 +183,23 @@ export class MultiplayerRooms {
   }
 
   roomCount(): number { return this.rooms.size; }
+
+  roomState(code: string): PublicRoomState | null {
+    const room = this.rooms.get(code);
+    return room ? { code, rules: room.rules, pilots: this.publicRoster(room), started: room.started } : null;
+  }
+
+  /** Server-only publication path after relay-owned checkpoint derivation. */
+  publishStandings(code: string, standings: readonly PilotStanding[]): RoomDelivery[] {
+    const room = this.rooms.get(code);
+    if (!room || !room.started) return [];
+    const pilotIds = new Set([...room.members.values()].filter((pilot) => !pilot.spectator).map((pilot) => pilot.id));
+    if (standings.length !== pilotIds.size || new Set(standings.map((standing) => standing.pilotId)).size !== standings.length
+      || standings.some((standing) => !pilotIds.has(standing.pilotId))) return [];
+    room.standings = standings.map((standing) => ({ ...standing }));
+    if (room.standings.every((standing) => standing.finished || standing.dnf)) room.started = false;
+    return [{ recipients: 'room', message: { type: 'standings', standings: room.standings } }];
+  }
 
   private create(id: string, name: string, rules: LobbyRules): RoomDelivery[] {
     if (this.connections.has(id)) return [this.error(id, 'ALREADY_IN_ROOM', 'Leave the current room first.')];
@@ -303,14 +320,17 @@ export class MultiplayerRooms {
   }
 
   private plausibleSnapshot(member: Member, snapshot: PilotSnapshot, now: number): boolean {
+    if (Math.abs(snapshot.clientTimeMs - now) > 2_000) return false;
     const previous = member.lastSnapshot;
-    if (!previous || !previous.armed || !snapshot.armed || previous.crashed || snapshot.crashed) return true;
+    if (!previous) return true;
     const clientDt = (snapshot.clientTimeMs - previous.clientTimeMs) / 1_000;
     const serverDt = Math.max(0, (now - member.lastSnapshotAtMs) / 1_000);
     // A full-page reconnect may reset performance.now(), but reconnect must
     // not reset the position envelope. Only the first resumed sequence may
     // use server elapsed time as its clock baseline.
     if (!(clientDt > 0) && member.lastSnapshotSequence !== -1) return false;
+    if (clientDt > serverDt + 1) return false;
+    if (!previous.armed || !snapshot.armed || previous.crashed || snapshot.crashed) return true;
     const elapsed = Math.min(2, Math.max(clientDt > 0 ? clientDt : 0, serverDt));
     const distance = Math.hypot(
       snapshot.position[0] - previous.position[0],

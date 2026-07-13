@@ -1,19 +1,44 @@
 import { createServer, type Server } from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import {
   attachMultiplayerRelay, type MultiplayerRelay, type MultiplayerRelayOptions,
 } from '../../../multiplayer-relay';
 import { MULTIPLAYER_PROTOCOL_VERSION, type LobbyRules, type ServerMessage } from '../protocol';
+import { arch, gate } from '../../map/course';
+import { createTrackPackage, identifyCourse } from '../../map/track-package';
+import { encodeLobbyTrack, hashLobbyConfiguration } from '../configuration';
+import { definitionFromAuthoredRace, deriveStartGridPoses, type RaceDefinition } from '../../race/tracker';
 
-const rules: LobbyRules = {
-  trackId: 'field-track', trackHash: 'a'.repeat(64), configurationHash: 'b'.repeat(64), trackShare: 'abcdefghijklmnop', raceMode: 'race', laps: 3, gridSlots: 8,
-  aircraft: 'justin-5',
-  terrain: { profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1 },
-  damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
-  wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0.25, seed: 4815 },
-  videoLink: { enabled: false, powerMw: 25, rangeScale: 1, interference: 0 },
-};
+let rules: LobbyRules;
+let oneSlotRules: LobbyRules;
+let oneLapRules: LobbyRules;
+let raceDefinition: RaceDefinition;
+let guestGridNed: [number, number, number];
+
+beforeAll(async () => {
+  const course = identifyCourse([arch(0, 0, 0), gate(0, -10, 0)]);
+  const terrain = { profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1 } as const;
+  const track = createTrackPackage('Relay Test', course, undefined, {
+    laps: 3, checkpointIds: [course[0].id!, course[1].id!],
+    startGrid: { slots: 8, spacingM: 1.5, setbackM: 4 },
+  }, terrain);
+  raceDefinition = definitionFromAuthoredRace(track.course, track.race!, track.name)!;
+  const guestGrid = deriveStartGridPoses(raceDefinition, track.race!.startGrid)[1].position;
+  guestGridNed = [-guestGrid[2], guestGrid[0], -guestGrid[1]];
+  const trackFields = await encodeLobbyTrack(track);
+  const fields: Omit<LobbyRules, 'configurationHash'> = {
+    ...trackFields, raceMode: 'race', laps: 3, gridSlots: 8, aircraft: 'justin-5', terrain,
+    damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
+    wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0.25, seed: 4815 },
+    videoLink: { enabled: false, powerMw: 25, rangeScale: 1, interference: 0 },
+  };
+  rules = { ...fields, configurationHash: await hashLobbyConfiguration(fields) };
+  const oneSlotFields = { ...fields, gridSlots: 1 };
+  oneSlotRules = { ...oneSlotFields, configurationHash: await hashLobbyConfiguration(oneSlotFields) };
+  const oneLapFields = { ...fields, laps: 1 };
+  oneLapRules = { ...oneLapFields, configurationHash: await hashLobbyConfiguration(oneLapFields) };
+});
 
 let server: Server | undefined;
 let relay: MultiplayerRelay | undefined;
@@ -54,6 +79,16 @@ function nextMessages(socket: WebSocket, count: number): Promise<ServerMessage[]
     const receive = (data: WebSocket.RawData): void => {
       messages.push(JSON.parse(data.toString()) as ServerMessage);
       if (messages.length === count) { socket.off('message', receive); resolve(messages); }
+    };
+    socket.on('message', receive);
+  });
+}
+
+function waitForMessage(socket: WebSocket, accept: (message: ServerMessage) => boolean): Promise<ServerMessage> {
+  return new Promise((resolve) => {
+    const receive = (data: WebSocket.RawData): void => {
+      const message = JSON.parse(data.toString()) as ServerMessage;
+      if (accept(message)) { socket.off('message', receive); resolve(message); }
     };
     socket.on('message', receive);
   });
@@ -115,6 +150,84 @@ describe('WebSocket multiplayer relay', () => {
     expect(await response).toEqual({ type: 'error', code: 'BAD_MESSAGE', message: 'Invalid multiplayer message.' });
   });
 
+  it('rejects a room whose portable track integrity does not match its rules', async () => {
+    const client = await openClient();
+    const response = nextMessage(client);
+    client.send(JSON.stringify({
+      type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host',
+      rules: { ...rules, trackHash: 'f'.repeat(64) },
+    }));
+    expect(await response).toMatchObject({ type: 'error', code: 'INVALID_CONFIGURATION' });
+  });
+
+  it('derives standings from accepted poses and rejects forged host results', async () => {
+    let now = 10_000;
+    const host = await openClient(undefined, { now: () => now });
+    const hostWelcomeMessage = nextMessage(host);
+    host.send(JSON.stringify({ type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules: oneLapRules }));
+    const hostWelcome = await hostWelcomeMessage;
+    if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
+
+    const guest = await openClient();
+    const guestWelcomeMessage = nextMessage(guest);
+    const joinedRoster = nextMessage(host);
+    guest.send(JSON.stringify({
+      type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Guest',
+      roomCode: hostWelcome.roomCode, spectator: false,
+    }));
+    const guestWelcome = await guestWelcomeMessage;
+    await joinedRoster;
+    if (guestWelcome.type !== 'welcome') throw new Error('Expected guest welcome');
+    const hostReady = nextMessage(host), guestReady = nextMessage(guest);
+    guest.send(JSON.stringify({ type: 'ready', ready: true, configurationHash: oneLapRules.configurationHash }));
+    await hostReady; await guestReady;
+
+    const hostStart = nextMessage(host), guestStart = nextMessage(guest);
+    host.send(JSON.stringify({ type: 'start', serverTimeMs: 11_500 }));
+    expect(await hostStart).toEqual({ type: 'start', serverTimeMs: 11_500 });
+    expect(await guestStart).toEqual({ type: 'start', serverTimeMs: 11_500 });
+
+    const forged = nextMessage(host);
+    host.send(JSON.stringify({ type: 'standings', standings: [{
+      pilotId: guestWelcome.pilotId, lap: 3, nextCheckpoint: 0, finished: true, dnf: false,
+      raceTimeMs: 1, bestLapMs: 1, bestThreeMs: 3,
+    }] }));
+    expect(await forged).toMatchObject({ type: 'error', code: 'SERVER_AUTHORITY' });
+
+    let sequence = 0;
+    const sendPose = async (clientTimeMs: number, position: readonly [number, number, number]): Promise<void> => {
+      now = clientTimeMs;
+      guest.send(JSON.stringify({ type: 'snapshot', snapshot: {
+        sequence: ++sequence, clientTimeMs, position, rotation: [1, 0, 0, 0],
+        velocity: [40, 0, 0], angularVelocity: [0, 0, 0], armed: true, crashed: false,
+      } }));
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    };
+    const checkpointNed = (index: number, distance: number): [number, number, number] => {
+      const checkpoint = raceDefinition.checkpoints[index];
+      const world = checkpoint.position.map((value, axis) => value + checkpoint.forward![axis] * distance);
+      return [-world[2], world[0], -world[1]];
+    };
+    const observed: ServerMessage[] = [];
+    const observe = (data: WebSocket.RawData): void => { observed.push(JSON.parse(data.toString()) as ServerMessage); };
+    guest.on('message', observe);
+    await sendPose(11_000, guestGridNed);
+    await sendPose(11_510, checkpointNed(0, -1));
+    await sendPose(11_540, checkpointNed(0, 1));
+    await sendPose(11_640, checkpointNed(1, -1));
+    await sendPose(11_670, checkpointNed(1, 1));
+    await sendPose(11_830, checkpointNed(0, -1));
+    await sendPose(11_860, checkpointNed(0, 1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    guest.off('message', observe);
+    expect(observed.find((message) => message.type === 'standings'
+      && message.standings.some((standing) => standing.pilotId === guestWelcome.pilotId && standing.finished))).toMatchObject({
+      type: 'standings', standings: expect.arrayContaining([
+        expect.objectContaining({ pilotId: guestWelcome.pilotId, finished: true, dnf: false }),
+      ]),
+    });
+  });
+
   it('reclaims a dropped pilot identity and roster slot with the welcome secret', async () => {
     const host = await openClient();
     const hostWelcomeMessage = nextMessage(host);
@@ -159,7 +272,7 @@ describe('WebSocket multiplayer relay', () => {
     const host = await openClient();
     const hostWelcomeMessage = nextMessage(host);
     host.send(JSON.stringify({
-      type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules: { ...rules, gridSlots: 1 },
+      type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules: oneSlotRules,
     }));
     const hostWelcome = await hostWelcomeMessage;
     if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
@@ -176,8 +289,8 @@ describe('WebSocket multiplayer relay', () => {
       type: 'roster', pilots: [{ name: 'Host', spectator: false }, { name: 'Viewer', spectator: true }],
     });
 
-    const hostStart = nextMessage(host);
-    const viewerStart = nextMessage(viewer);
+    const hostStart = waitForMessage(host, (message) => message.type === 'start');
+    const viewerStart = waitForMessage(viewer, (message) => message.type === 'start');
     host.send(JSON.stringify({ type: 'start', serverTimeMs: Date.now() + 5_000 }));
     expect(await hostStart).toMatchObject({ type: 'start' });
     expect(await viewerStart).toMatchObject({ type: 'start' });

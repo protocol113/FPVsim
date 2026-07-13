@@ -1,8 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import { encodeMessage, MAX_MULTIPLAYER_MESSAGE_BYTES, parseClientMessage, type ServerMessage } from './src/multiplayer/protocol';
+import {
+  encodeMessage, MAX_MULTIPLAYER_MESSAGE_BYTES, parseClientMessage,
+  type ClientMessage, type LobbyRules, type ServerMessage,
+} from './src/multiplayer/protocol';
 import { MultiplayerRooms, type RoomDelivery } from './src/multiplayer/room';
+import { decodeLobbyTrack, verifyLobbyConfiguration } from './src/multiplayer/configuration';
+import { conformCourseToTerrain, TerrainField } from './src/map/terrain';
+import { definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses, type RaceDefinition } from './src/race/tracker';
+import { HostRaceAuthority } from './src/multiplayer/authority';
+import type { AuthoredRace } from './src/map/track-package';
+import type { RaceMode } from './src/race/results';
 
 interface ClientRecord {
   socket: WebSocket;
@@ -11,6 +20,12 @@ interface ClientRecord {
   address: string;
   alive: boolean;
   pilotId?: string;
+  queue: Promise<void>;
+}
+
+interface RelayRaceConfig {
+  definition: RaceDefinition;
+  grid: AuthoredRace['startGrid'];
 }
 
 export interface MultiplayerRelay {
@@ -23,15 +38,22 @@ export interface MultiplayerRelayOptions {
   maxClients?: number;
   maxClientsPerAddress?: number;
   heartbeatMs?: number;
+  /** Deterministic server clock injection for authority tests. */
+  now?: () => number;
 }
 
 export function attachMultiplayerRelay(
   server: HttpServer, path = '/__multiplayer', options: MultiplayerRelayOptions = {},
 ): MultiplayerRelay {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MULTIPLAYER_MESSAGE_BYTES });
-  const rooms = new MultiplayerRooms();
+  const nowMs = options.now ?? (() => Date.now());
+  const rooms = new MultiplayerRooms(nowMs);
   const clients = new Map<string, ClientRecord>();
   const reconnectExpiry = new Map<string, ReturnType<typeof setTimeout>>();
+  const raceConfigs = new Map<string, RelayRaceConfig>();
+  const raceAuthorities = new Map<string, HostRaceAuthority>();
+  const lastStandingsAtMs = new Map<string, number>();
+  const terminalStandingCounts = new Map<string, number>();
   const allowedOrigins = new Set(options.allowedOrigins ?? []);
   const maxClients = Math.max(1, options.maxClients ?? 512);
   const maxClientsPerAddress = Math.max(1, options.maxClientsPerAddress ?? 8);
@@ -70,6 +92,104 @@ export function attachMultiplayerRelay(
     }
   };
 
+  const validateRaceConfig = async (rules: LobbyRules): Promise<RelayRaceConfig> => {
+    await verifyLobbyConfiguration(rules);
+    const track = await decodeLobbyTrack(rules);
+    const course = conformCourseToTerrain(track.course, new TerrainField(track.terrain));
+    const definition = track.race
+      ? definitionFromAuthoredRace(course, track.race, track.name)
+      : deriveRaceDefinition(course, track.name);
+    if (!definition) throw new Error('The shared track has no valid race route.');
+    return {
+      definition: { ...definition, laps: rules.laps, checkpoints: definition.checkpoints },
+      grid: track.race?.startGrid ?? { slots: rules.gridSlots, spacingM: 1.5, setbackM: 4 },
+    };
+  };
+
+  const publishAuthority = (roomCode: string, force = false): void => {
+    const authority = raceAuthorities.get(roomCode);
+    const state = rooms.roomState(roomCode);
+    if (!authority || !state) return;
+    authority.retainPilots(state.pilots.filter((pilot) => pilot.connected && !pilot.spectator).map((pilot) => pilot.id));
+    const standings = authority.standings();
+    const terminalCount = standings.filter((standing) => standing.finished || standing.dnf).length;
+    const terminalChanged = terminalCount > (terminalStandingCounts.get(roomCode) ?? 0);
+    const now = nowMs();
+    if (!force && !terminalChanged && now - (lastStandingsAtMs.get(roomCode) ?? -Infinity) < 100) return;
+    lastStandingsAtMs.set(roomCode, now);
+    terminalStandingCounts.set(roomCode, terminalCount);
+    deliver('', roomCode, rooms.publishStandings(roomCode, standings));
+    if (!rooms.roomState(roomCode)?.started) raceAuthorities.delete(roomCode);
+  };
+
+  const cleanupClosedRoom = (roomCode: string): void => {
+    if (rooms.roomState(roomCode)) return;
+    raceConfigs.delete(roomCode);
+    raceAuthorities.delete(roomCode);
+    lastStandingsAtMs.delete(roomCode);
+    terminalStandingCounts.delete(roomCode);
+  };
+
+  const processMessage = async (id: string, record: ClientRecord, message: ClientMessage): Promise<void> => {
+    let validatedConfig: RelayRaceConfig | null = null;
+    const currentState = record.roomCode ? rooms.roomState(record.roomCode) : null;
+    const mayChangeRules = message.type === 'rules'
+      && currentState?.pilots.some((pilot) => pilot.id === record.pilotId && pilot.host && !pilot.spectator)
+      && !currentState.started;
+    if ((message.type === 'create' && !record.roomCode) || mayChangeRules) {
+      try { validatedConfig = await validateRaceConfig(message.rules); }
+      catch (error) {
+        send(record, {
+          type: 'error', code: 'INVALID_CONFIGURATION',
+          message: error instanceof Error ? error.message : 'Room configuration is invalid.',
+        });
+        return;
+      }
+    }
+    const priorRoom = record.roomCode;
+    const deliveries = rooms.handle(id, message);
+    deliver(id, priorRoom ?? record.roomCode, deliveries);
+    const welcome = deliveries.find((delivery) => delivery.message.type === 'welcome')?.message;
+    const acceptedRules = deliveries.some((delivery) => delivery.message.type === 'rules');
+    const roomCode = welcome?.type === 'welcome' ? welcome.roomCode : priorRoom ?? record.roomCode;
+    if (validatedConfig && roomCode && (message.type === 'create' || acceptedRules)) {
+      raceConfigs.set(roomCode, validatedConfig);
+      raceAuthorities.delete(roomCode);
+    }
+    const start = deliveries.find((delivery) => delivery.message.type === 'start')?.message;
+    if (roomCode && start?.type === 'start') {
+      const state = rooms.roomState(roomCode);
+      const config = raceConfigs.get(roomCode);
+      if (state && config) {
+        const mode: RaceMode = state.rules.raceMode === 'qualify' ? 'qualifying' : state.rules.raceMode;
+        const authority = new HostRaceAuthority(config.definition, mode);
+        const pilotIds = state.pilots.filter((pilot) => !pilot.spectator).map((pilot) => pilot.id);
+        const poses = deriveStartGridPoses(config.definition, config.grid).slice(0, pilotIds.length);
+        authority.begin(pilotIds, start.serverTimeMs, poses.map((pose) => [
+          -pose.position[2], pose.position[0], -pose.position[1],
+        ]));
+        raceAuthorities.set(roomCode, authority);
+        lastStandingsAtMs.set(roomCode, -Infinity);
+        terminalStandingCounts.set(roomCode, 0);
+      }
+    }
+    if (roomCode && message.type === 'snapshot'
+      && deliveries.some((delivery) => delivery.message.type === 'snapshot') && record.pilotId) {
+      raceAuthorities.get(roomCode)?.update(record.pilotId, message.snapshot);
+      publishAuthority(roomCode);
+    }
+    if (roomCode && message.type === 'leave') {
+      publishAuthority(roomCode, true);
+      record.roomCode = undefined;
+      cleanupClosedRoom(roomCode);
+    }
+    if (roomCode && deliveries.some((delivery) => delivery.message.type === 'race-aborted')) {
+      raceAuthorities.delete(roomCode);
+      lastStandingsAtMs.delete(roomCode);
+      terminalStandingCounts.delete(roomCode);
+    }
+  };
+
   server.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
     if (url.pathname !== path) return;
@@ -92,39 +212,48 @@ export function attachMultiplayerRelay(
   wss.on('connection', (socket, request) => {
     const id = randomUUID().replaceAll('-', '');
     clients.set(id, {
-      socket, messages: [], address: request.socket.remoteAddress ?? 'unknown', alive: true,
+      socket, messages: [], address: request.socket.remoteAddress ?? 'unknown', alive: true, queue: Promise.resolve(),
     });
     socket.on('pong', () => { const record = clients.get(id); if (record) record.alive = true; });
 
     socket.on('message', (data, binary) => {
       const record = clients.get(id);
       if (!record || binary) return socket.close(1003, 'Text messages only');
-      const now = Date.now();
+      const now = nowMs();
       record.messages = record.messages.filter((time) => now - time < 1_000);
       if (record.messages.length >= 90) return socket.close(1008, 'Rate limit exceeded');
       record.messages.push(now);
       const message = parseClientMessage(data.toString());
       if (!message) return send(record, { type: 'error', code: 'BAD_MESSAGE', message: 'Invalid multiplayer message.' });
-      const priorRoom = record.roomCode;
-      const deliveries = rooms.handle(id, message);
-      deliver(id, priorRoom ?? record.roomCode, deliveries);
-      if (message.type === 'leave') record.roomCode = undefined;
+      record.queue = record.queue.then(() => processMessage(id, record, message)).catch(() => {
+        send(record, { type: 'error', code: 'SERVER_ERROR', message: 'The multiplayer relay could not process that message.' });
+      });
     });
 
     socket.on('close', () => {
       const record = clients.get(id);
-      const roomCode = record?.roomCode;
-      const disconnected = rooms.disconnect(id);
-      clients.delete(id);
-      if (!disconnected) return;
-      deliver(id, roomCode, disconnected.deliveries);
-      const expiry = setTimeout(() => {
-        reconnectExpiry.delete(disconnected.pilotId);
-        const expired = rooms.expireDisconnected(disconnected.pilotId, disconnected.reconnectToken);
-        if (expired) deliver('', expired.roomCode, expired.deliveries);
-      }, 30_000);
-      expiry.unref();
-      reconnectExpiry.set(disconnected.pilotId, expiry);
+      if (!record) return;
+      void record.queue.finally(() => {
+        const roomCode = record.roomCode;
+        const disconnected = rooms.disconnect(id);
+        clients.delete(id);
+        if (!disconnected) return;
+        deliver(id, roomCode, disconnected.deliveries);
+        if (roomCode) publishAuthority(roomCode, true);
+        if (disconnected.deliveries.some((delivery) => delivery.message.type === 'race-aborted')) {
+          raceAuthorities.delete(disconnected.roomCode);
+        }
+        const expiry = setTimeout(() => {
+          reconnectExpiry.delete(disconnected.pilotId);
+          const expired = rooms.expireDisconnected(disconnected.pilotId, disconnected.reconnectToken);
+          if (expired) {
+            deliver('', expired.roomCode, expired.deliveries);
+            cleanupClosedRoom(expired.roomCode);
+          }
+        }, 30_000);
+        expiry.unref();
+        reconnectExpiry.set(disconnected.pilotId, expiry);
+      });
     });
   });
 

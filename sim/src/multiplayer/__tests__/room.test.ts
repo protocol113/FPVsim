@@ -31,7 +31,7 @@ describe('authoritative multiplayer rooms', () => {
     rooms.handle('guest', { type: 'join', version: 7, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
     expect(rooms.handle('guest', { type: 'rules', rules: { ...rules, laps: 8 } })[0].message).toMatchObject({ code: 'HOST_ONLY' });
     expect(rooms.handle('guest', { type: 'start', serverTimeMs: 4_000 })[0].message).toMatchObject({ code: 'HOST_ONLY' });
-    expect(rooms.handle('guest', { type: 'standings', standings: [] })[0].message).toMatchObject({ code: 'HOST_ONLY' });
+    expect(rooms.handle('guest', { type: 'standings', standings: [] })[0].message).toMatchObject({ code: 'SERVER_AUTHORITY' });
     expect(rooms.handle('guest', { type: 'ready', ready: true, configurationHash: 'c'.repeat(64) })[0].message)
       .toMatchObject({ code: 'CONFIG_MISMATCH' });
   });
@@ -149,6 +149,25 @@ describe('authoritative multiplayer rooms', () => {
     } })).toEqual([]);
   });
 
+  it('rejects snapshot clocks that diverge from relay time', () => {
+    let now = 10_000;
+    const rooms = new MultiplayerRooms(() => now, () => 0);
+    rooms.handle('host', { type: 'create', version: 9, pilotName: 'H', rules });
+    const base = {
+      sequence: 1, clientTimeMs: now, position: [0, 0, 0] as const, rotation: [1, 0, 0, 0] as const,
+      velocity: [0, 0, 0] as const, angularVelocity: [0, 0, 0] as const, armed: true, crashed: false,
+    };
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: base })).toHaveLength(1);
+    now += 20;
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: {
+      ...base, sequence: 2, clientTimeMs: now + 10_000,
+    } })).toEqual([]);
+    now += 20;
+    expect(rooms.handle('host', { type: 'snapshot', snapshot: {
+      ...base, sequence: 3, clientTimeMs: now,
+    } })).toHaveLength(1);
+  });
+
   it('reserves a disconnected identity, then migrates host and removes the room on expiry', () => {
     const rooms = new MultiplayerRooms(() => 0, () => 0, () => 'a'.repeat(32));
     rooms.handle('host', { type: 'create', version: 1, pilotName: 'H', rules });
@@ -208,10 +227,10 @@ describe('authoritative multiplayer rooms', () => {
     } })).toEqual([]);
     expect(rooms.handle('host', { type: 'start', serverTimeMs: 15_000 })[0].message)
       .toEqual({ type: 'start', serverTimeMs: 15_000 });
-    rooms.handle('host', { type: 'standings', standings: [{
+    rooms.publishStandings('AAAAAA', [{
       pilotId: 'host', lap: 2, nextCheckpoint: 4, finished: false, dnf: false,
       raceTimeMs: null, bestLapMs: 28_000, bestThreeMs: null,
-    }] });
+    }]);
     expect(rooms.handle('viewer2', {
       type: 'join', version: 7, pilotName: 'Viewer 2', roomCode: 'AAAAAA', spectator: true,
     })[0].message).toMatchObject({

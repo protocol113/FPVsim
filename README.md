@@ -121,10 +121,17 @@ Betaflight's 8 kHz loop.
 Race snapshots are constrained to the modeled fleet's physical speed and body
 rate envelope. During armed flight the relay rejects impossible position jumps
 using both server and client elapsed time, including across reconnects. For
-standing starts, the host timing authority also verifies each roster slot
+standing starts, the relay timing authority also verifies each roster slot
 against the exact authored grid during the final two seconds before GO; a
 reported crash, false start, off-grid start, disarm, or disconnect becomes a
 DNF. These checks protect timing/presentation without steering local flight.
+
+The relay validates the configuration hash, decompresses and parses the exact
+portable track package, conforms it to the shared terrain, and runs the same
+ordered swept-aperture tracker used by solo timing. It derives standings from
+accepted pilot poses at 10 Hz; finish and DNF transitions publish immediately.
+Host-published result arrays are rejected, so lobby ownership is not timing
+authority. The browser still runs Betaflight and physics locally.
 
 The same service exposes the community track catalog at `/api/tracks`; the Vite
 development server embeds an equivalent local catalog. Standalone persistence

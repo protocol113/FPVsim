@@ -39,18 +39,16 @@ import {
 } from './physics/damage-policy';
 import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from './physics/wind';
 import {
-  conformCourseToTerrain, DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
-  TerrainField, type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
+  DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
+  type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
 } from './map/terrain';
 import { defaultMultiplayerUrl, MultiplayerClient, type MultiplayerState } from './multiplayer/client';
 import { RemotePilotBuffer, type RemotePose } from './multiplayer/interpolation';
 import type { LobbyRules, PilotSnapshot } from './multiplayer/protocol';
-import { HostRaceAuthority } from './multiplayer/authority';
 import { buildLeaderboardRows, visibleLeaderboardRows } from './multiplayer/leaderboard';
 import {
   decodeLobbyTrack, encodeLobbyTrack, hashLobbyConfiguration, verifyLobbyConfiguration,
 } from './multiplayer/configuration';
-import { definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses } from './race/tracker';
 import {
   loadTrainingRecords, storeTrainingRecord, TrainingSession, trainingRecordKey,
   type TrainingMode, type TrainingProgress,
@@ -576,8 +574,6 @@ let localReady = false;
 let multiplayerSequence = 0;
 const remotePilots = new Map<string, RemotePilotBuffer>();
 let spectatorTargetId = '';
-let hostRaceAuthority: HostRaceAuthority | null = null;
-let lastStandingsSentMs = 0;
 let appliedLobbyConfigurationHash = '';
 let syncingLobbyConfigurationHash = '';
 let aircraftArmReadyAtMs = 0;
@@ -890,9 +886,6 @@ multiplayer.onState((state) => {
   for (const id of remotePilots.keys()) {
     if (!present.has(id)) { remotePilots.delete(id); renderer.removeRemotePilot(id); }
   }
-  if (state.host && hostRaceAuthority) {
-    hostRaceAuthority.retainPilots(state.pilots.filter((pilot) => pilot.connected && !pilot.spectator).map((pilot) => pilot.id));
-  }
   void installLobbyConfiguration(state.rules);
   refreshLobbyReadyControl();
 });
@@ -901,7 +894,6 @@ multiplayer.onSnapshot((pilotId, snapshot) => {
   let buffer = remotePilots.get(pilotId);
   if (!buffer) { buffer = new RemotePilotBuffer(); remotePilots.set(pilotId, buffer); }
   buffer.push(snapshot, performance.now());
-  if (multiplayer.state.host && hostRaceAuthority) hostRaceAuthority.update(pilotId, snapshot);
 });
 
 setInterval(() => {
@@ -926,14 +918,6 @@ setInterval(() => {
     crashed: Atomics.load(ctrl, CTRL_I32.CRASHED) === 1,
   };
   multiplayer.sendSnapshot(snapshot);
-  if (multiplayer.state.host && hostRaceAuthority) {
-    hostRaceAuthority.update(multiplayer.state.pilotId, snapshot);
-    const now = performance.now();
-    if (now - lastStandingsSentMs >= 100) {
-      multiplayer.sendStandings(hostRaceAuthority.standings());
-      lastStandingsSentMs = now;
-    }
-  }
 }, 1_000 / 30);
 
 window.addEventListener('fpvsim:multiplayer-start', (event) => {
@@ -945,22 +929,6 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
   }
   const sessionMode: RaceMode = multiplayer.state.rules?.raceMode === 'qualify'
     ? 'qualifying' : (multiplayer.state.rules?.raceMode ?? 'race');
-  if (multiplayer.state.host) {
-    const terrainCourse = conformCourseToTerrain(currentCourse, new TerrainField(terrainSettings));
-    const definition = currentAuthoredRace
-      ? definitionFromAuthoredRace(terrainCourse, currentAuthoredRace, currentRaceTrackName)
-      : deriveRaceDefinition(terrainCourse, currentRaceTrackName);
-    hostRaceAuthority = definition
-      ? new HostRaceAuthority({ ...definition, laps: multiplayer.state.rules?.laps ?? definition.laps }, sessionMode)
-      : null;
-    const pilotIds = multiplayer.state.pilots.filter((pilot) => !pilot.spectator).map((pilot) => pilot.id);
-    const grid = definition ? deriveStartGridPoses(definition, currentAuthoredRace?.startGrid ?? {
-      slots: multiplayer.state.rules?.gridSlots ?? pilotIds.length, spacingM: 1.5, setbackM: 4,
-    }) : [];
-    hostRaceAuthority?.begin(pilotIds, goAt, grid.slice(0, pilotIds.length).map((pose) => [
-      -pose.position[2], pose.position[0], -pose.position[1],
-    ]));
-  }
   closeMultiplayer();
   raceGridSlot = Math.max(0, multiplayer.state.pilots.filter((pilot) => !pilot.spectator)
     .findIndex((pilot) => pilot.id === multiplayer.state.pilotId));
@@ -986,7 +954,6 @@ window.addEventListener('fpvsim:multiplayer-start', (event) => {
 });
 
 window.addEventListener('fpvsim:multiplayer-aborted', (event) => {
-  hostRaceAuthority = null;
   if (raceTimingEnabled) raceToggle.click();
   toast((event as CustomEvent<string>).detail, 6000);
   openMultiplayer();
@@ -995,7 +962,6 @@ window.addEventListener('fpvsim:multiplayer-aborted', (event) => {
 window.addEventListener('fpvsim:multiplayer-resumed', (event) => {
   const raceStillActive = (event as CustomEvent<boolean>).detail;
   if (!raceTimingEnabled || raceStillActive) return;
-  hostRaceAuthority = null;
   raceToggle.click();
   toast('Room reconnected · the interrupted heat was ended safely.', 6000);
   openMultiplayer();
