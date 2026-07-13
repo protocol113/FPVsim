@@ -6,7 +6,7 @@ import { MULTIPLAYER_PROTOCOL_VERSION, type LobbyRules, type ServerMessage } fro
 
 const rules: LobbyRules = {
   trackId: 'field', trackHash: 'hash', raceMode: 'race', laps: 3,
-  aircraft: 'open-5', terrain: 'flat', damage: 'realistic',
+  aircraft: 'justin-5', terrain: 'flat', damage: 'realistic',
 };
 
 let server: Server | undefined;

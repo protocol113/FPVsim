@@ -25,6 +25,8 @@ import {
   DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
   type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
 } from './map/terrain';
+import { defaultMultiplayerUrl, MultiplayerClient } from './multiplayer/client';
+import type { LobbyRules } from './multiplayer/protocol';
 
 function fatal(message: string): never {
   const el = document.getElementById('fatal')!;
@@ -65,6 +67,8 @@ const raceToggle = document.getElementById('race-toggle') as HTMLButtonElement;
 const raceModeSelect = document.getElementById('race-mode') as HTMLSelectElement;
 const raceStart = document.getElementById('race-start') as HTMLButtonElement;
 const raceHud = document.getElementById('race-hud')!;
+const multiToggle = document.getElementById('multi-toggle') as HTMLButtonElement;
+const multiplayerEl = document.getElementById('multiplayer')!;
 
 const RATE_AXES = ['roll', 'pitch', 'yaw'] as const;
 const RATE_COLS = [
@@ -180,6 +184,110 @@ const formatRaceTime = (us: number): string => {
   const minutes = Math.floor(totalMs / 60_000);
   return `${minutes}:${String(Math.floor(totalMs / 1_000) % 60).padStart(2, '0')}.${String(totalMs % 1_000).padStart(3, '0')}`;
 };
+
+// ---------------- multiplayer lobby ----------------
+
+const multiplayer = new MultiplayerClient(defaultMultiplayerUrl());
+const multiEntry = document.getElementById('multi-entry')!;
+const multiRoom = document.getElementById('multi-room')!;
+const multiName = document.getElementById('multi-name') as HTMLInputElement;
+const multiCode = document.getElementById('multi-code') as HTMLInputElement;
+const multiRoomCode = document.getElementById('multi-room-code')!;
+const multiRule = document.getElementById('multi-rule')!;
+const multiRoster = document.getElementById('multi-roster')!;
+const multiError = document.getElementById('multi-error')!;
+const multiReady = document.getElementById('multi-ready') as HTMLButtonElement;
+const multiStart = document.getElementById('multi-start') as HTMLButtonElement;
+const PILOT_NAME_KEY = 'fpvsim-pilot-name-v1';
+multiName.value = localStorage.getItem(PILOT_NAME_KEY) ?? '';
+let localReady = false;
+
+function lobbyRules(): LobbyRules {
+  const preset = damagePresetFor(damagePolicy);
+  return {
+    trackId: currentRaceTrackId,
+    trackHash: currentRaceTrackId,
+    raceMode: raceMode === 'qualifying' ? 'qualify' : raceMode,
+    laps: Math.max(1, raceLaps || 3),
+    aircraft: activeAircraftId,
+    terrain: terrainSettings.profile,
+    damage: preset,
+  };
+}
+
+function pilotName(): string {
+  const name = multiName.value.trim().slice(0, 24);
+  if (name) localStorage.setItem(PILOT_NAME_KEY, name);
+  return name;
+}
+
+function openMultiplayer(): void {
+  multiplayerEl.classList.add('open');
+  multiName.focus();
+}
+function closeMultiplayer(): void { multiplayerEl.classList.remove('open'); }
+multiToggle.addEventListener('click', openMultiplayer);
+document.getElementById('multi-close')!.addEventListener('click', closeMultiplayer);
+multiplayerEl.addEventListener('click', (event) => { if (event.target === multiplayerEl) closeMultiplayer(); });
+
+document.getElementById('multi-create')!.addEventListener('click', () => {
+  if (!pilotName()) { multiError.textContent = 'Enter a pilot name first.'; return; }
+  void multiplayer.create(pilotName(), lobbyRules()).catch(() => undefined);
+});
+document.getElementById('multi-join')!.addEventListener('click', () => {
+  if (!pilotName()) { multiError.textContent = 'Enter a pilot name first.'; return; }
+  void multiplayer.join(multiCode.value, pilotName()).catch(() => undefined);
+});
+multiReady.addEventListener('click', () => { localReady = !localReady; multiplayer.setReady(localReady); });
+multiStart.addEventListener('click', () => multiplayer.start());
+document.getElementById('multi-leave')!.addEventListener('click', () => { multiplayer.leave(); localReady = false; });
+document.getElementById('multi-copy')!.addEventListener('click', () => {
+  const url = new URL(location.href);
+  url.searchParams.set('room', multiplayer.state.roomCode);
+  void navigator.clipboard.writeText(url.toString()).then(() => toast('multiplayer invite copied'));
+});
+
+multiplayer.onState((state) => {
+  const inRoom = state.status === 'lobby';
+  multiEntry.style.display = inRoom ? 'none' : 'block';
+  multiRoom.style.display = inRoom ? 'block' : 'none';
+  multiError.textContent = state.error;
+  multiToggle.textContent = inRoom ? `ROOM ${state.roomCode}` : 'MULTI';
+  if (!inRoom || !state.rules) return;
+  multiRoomCode.textContent = state.roomCode;
+  multiRule.textContent = `${state.rules.raceMode.toUpperCase()} · ${state.rules.laps} laps · ${state.rules.aircraft} · ${state.rules.terrain} · ${state.rules.damage} damage · ${state.roundTripMs.toFixed(0)} ms`;
+  multiRoster.replaceChildren(...state.pilots.map((pilot) => {
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = `${pilot.host ? '★ ' : ''}${pilot.name}${pilot.id === state.pilotId ? ' (you)' : ''}`;
+    const ready = document.createElement('span');
+    ready.textContent = pilot.ready ? 'READY' : 'NOT READY';
+    ready.style.color = pilot.ready ? '#76f59a' : '#91a9ba';
+    row.append(label, ready);
+    return row;
+  }));
+  localReady = state.pilots.find((pilot) => pilot.id === state.pilotId)?.ready ?? false;
+  multiReady.textContent = localReady ? 'Not ready' : 'Ready';
+  multiReady.disabled = state.host;
+  multiStart.style.display = state.host ? 'block' : 'none';
+  multiStart.disabled = state.pilots.some((pilot) => !pilot.ready);
+});
+
+window.addEventListener('fpvsim:multiplayer-start', (event) => {
+  const goAt = (event as CustomEvent<number>).detail;
+  closeMultiplayer();
+  raceModeSelect.value = 'race';
+  if (!raceTimingEnabled) raceToggle.click();
+  const countdownAt = goAt - 3_000;
+  setTimeout(() => worker.postMessage({ type: 'race-countdown-start' }), Math.max(0, countdownAt - multiplayer.serverTimeMs()));
+  toast('multiplayer start locked · 3… 2… 1…', 3500);
+});
+
+const invitedRoom = new URL(location.href).searchParams.get('room');
+if (invitedRoom) {
+  multiCode.value = invitedRoom.toUpperCase().slice(0, 6);
+  openMultiplayer();
+}
 
 raceToggle.addEventListener('click', () => {
   if (!raceAvailable) { toast('this track needs a start arch and at least one gate'); return; }

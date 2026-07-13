@@ -10,7 +10,7 @@ export interface LobbyRules {
   trackHash: string;
   raceMode: 'practice' | 'qualify' | 'time-trial' | 'race';
   laps: number;
-  aircraft: 'open-5' | 'pro-spec' | 'aer';
+  aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11';
   terrain: 'flat' | 'rolling' | 'alpine' | 'dunes';
   damage: 'off' | 'forgiving' | 'realistic' | 'custom';
 }
@@ -92,7 +92,7 @@ export function isLobbyRules(value: unknown): value is LobbyRules {
     && text(v.trackHash, 1, 128)
     && ['practice', 'qualify', 'time-trial', 'race'].includes(String(v.raceMode))
     && integer(v.laps, 1, 99)
-    && ['open-5', 'pro-spec', 'aer'].includes(String(v.aircraft))
+    && ['justin-5', 'multigp-pro-7', 'aer-elite-11'].includes(String(v.aircraft))
     && ['flat', 'rolling', 'alpine', 'dunes'].includes(String(v.terrain))
     && ['off', 'forgiving', 'realistic', 'custom'].includes(String(v.damage));
 }

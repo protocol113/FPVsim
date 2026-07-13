@@ -4,7 +4,7 @@ import type { LobbyRules } from '../protocol';
 
 const rules: LobbyRules = {
   trackId: 'field', trackHash: 'hash', raceMode: 'race', laps: 3,
-  aircraft: 'open-5', terrain: 'flat', damage: 'realistic',
+  aircraft: 'justin-5', terrain: 'flat', damage: 'realistic',
 };
 
 describe('authoritative multiplayer rooms', () => {

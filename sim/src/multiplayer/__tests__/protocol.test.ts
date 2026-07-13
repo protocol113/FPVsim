@@ -11,7 +11,7 @@ import {
 
 const rules: LobbyRules = {
   trackId: 'multigp-field', trackHash: 'sha256-test', raceMode: 'race', laps: 3,
-  aircraft: 'aer', terrain: 'flat', damage: 'realistic',
+  aircraft: 'aer-elite-11', terrain: 'flat', damage: 'realistic',
 };
 
 const snapshot: PilotSnapshot = {
