@@ -2,8 +2,9 @@
  * Main thread: orchestration, input polling, rendering, HUD, debug panel,
  * tuning-bridge client. Physics/FC live in the sim worker.
  */
-import { createSAB, CTRL_I32, REGION, POSE_F64, TELEM_F32 } from './sab/layout';
+import { createSAB, CTRL_I32, REGION, POSE_F64, TELEM_F32, OSD_GRID_BYTES } from './sab/layout';
 import { SeqlockWriter, SeqlockReader } from './sab/seqlock';
+import { OsdOverlay } from './render/osd';
 import { InputManager } from './input/input';
 import { startCalibration } from './input/wizard';
 import { SimRenderer, defaultRenderSettings } from './render/scene';
@@ -77,6 +78,7 @@ const ctrl = new Int32Array(sab, REGION.CONTROL.byteOffset, 16);
 const rcWriter = new SeqlockWriter(sab, REGION.RC_INPUT.byteOffset, REGION.RC_INPUT.byteLength);
 const poseReader = new SeqlockReader(sab, REGION.POSE.byteOffset, REGION.POSE.byteLength);
 const telemReader = new SeqlockReader(sab, REGION.TELEMETRY.byteOffset, REGION.TELEMETRY.byteLength);
+const osdReader = new SeqlockReader(sab, REGION.OSD.byteOffset, REGION.OSD.byteLength);
 
 const worker = new Worker(new URL('./workers/sim.worker.ts', import.meta.url), { type: 'module' });
 
@@ -251,6 +253,23 @@ function applyWindSettings(next: WindSettings): void {
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
 const adaptiveResolution = new AdaptiveResolutionController(settings.resolutionScale);
+
+// Betaflight OSD overlay: genuine MAX7456 font (GPL asset served with the
+// firmware in /bf/), drawn by render/osd.ts from the SAB character grid.
+let osdOverlay: OsdOverlay | null = null;
+const osdScratch = new Uint8Array(OSD_GRID_BYTES);
+const osdHeader = new Uint32Array(2);
+void (async () => {
+  try {
+    const res = await fetch('/bf/osd_font_default.mcm');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    osdOverlay = new OsdOverlay(await res.text());
+    renderer.setOsdCanvas(osdOverlay.canvas);
+    renderer.setOsdEnabled(settings.osdEnabled !== false);
+  } catch (err) {
+    console.warn('[osd] font unavailable, OSD overlay disabled:', err);
+  }
+})();
 renderer.setTerrain(terrainSettings);
 renderer.setWind(windSettings);
 let currentCourse: CourseItem[] = cloneCourse(COURSE);
@@ -1133,6 +1152,7 @@ function buildPanel(): void {
       (p) => `<option value="${p.id}" ${p.id === settings.lensProfile ? 'selected' : ''}>${p.label}</option>`,
     ).join('')}</select></label>
     <label>lens effect <input id="p-fisheye" type="range" min="0" max="100" value="${Math.round(settings.fisheyeStrength * 100)}"><span id="p-fisheye-v">${Math.round(settings.fisheyeStrength * 100)}%</span></label>
+    <label>Betaflight OSD <input id="p-osd" type="checkbox" ${settings.osdEnabled !== false ? 'checked' : ''}><span>real osd.c overlay</span></label>
     <label>practice reset <button id="p-reset-set">Set here (L)</button><button id="p-reset-clear">Clear</button><span id="p-reset-status">default</span></label>
     <h3>damage</h3>
     <label>preset <select id="p-damage-preset" style="width:110px"><option value="off">Off</option><option value="forgiving">Forgiving</option><option value="realistic">Realistic</option><option value="custom">Custom</option></select></label>
@@ -1243,6 +1263,11 @@ function buildPanel(): void {
   (document.getElementById('p-lens') as HTMLSelectElement).addEventListener('change', (e) => {
     settings.lensProfile = (e.currentTarget as HTMLSelectElement).value as LensProfileId;
     renderer.applySettings();
+    saveRenderSettings();
+  });
+  (document.getElementById('p-osd') as HTMLInputElement).addEventListener('change', (event) => {
+    settings.osdEnabled = (event.currentTarget as HTMLInputElement).checked;
+    renderer.setOsdEnabled(settings.osdEnabled);
     saveRenderSettings();
   });
   (document.getElementById('p-auto-quality') as HTMLInputElement).addEventListener('change', (event) => {
@@ -2067,6 +2092,18 @@ function frame(now = performance.now()): void {
     lastVideoLinkEvaluationMs = now;
   }
   renderer.setVideoSignal(videoLinkState.quality, now / 1_000);
+  if (osdOverlay && settings.osdEnabled !== false) {
+    osdReader.read(() => {
+      osdHeader[0] = osdReader.payloadU32[0];
+      osdHeader[1] = osdReader.payloadU32[1];
+      osdScratch.set(osdReader.payloadU8.subarray(8, 8 + OSD_GRID_BYTES));
+    });
+    const rows = (osdHeader[1] >> 8) & 0xff;
+    const cols = osdHeader[1] & 0xff;
+    if (rows && cols && osdOverlay.update(osdHeader[0], osdScratch, rows, cols)) {
+      renderer.osdCanvasUpdated();
+    }
+  }
   if (ghostEnabled && multiplayer.state.status !== 'lobby' && activeGhost && ghostLapStartMs > 0) {
     const ghostPose = sampleGhost(activeGhost, poseB[POSE_F64.T_VIRTUAL_US] / 1_000 - ghostLapStartMs);
     if (ghostPose) {

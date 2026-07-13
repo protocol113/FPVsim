@@ -334,6 +334,9 @@ or physics. The translucent race ghost always remains the fastest compatible lap
 - The `sim/` app communicates with the firmware only through exported C
   functions / typed-array buffers and contains no Betaflight code.
 - Betaflight is © the Betaflight team, GPLv3, github.com/betaflight/betaflight.
+- The OSD character set `sim/public/bf/osd_font_default.mcm` is the default
+  MAX7456 font from betaflight-configurator (GPLv3, © the Betaflight team):
+  https://github.com/betaflight/betaflight-configurator (resources/osd/1/).
 - Calibrated FPV lens coefficients in `sim/src/render/lensProfiles.ts` are from
   Gyroflow's `lens_profiles` database, CC0-1.0:
   https://github.com/gyroflow/lens_profiles.
