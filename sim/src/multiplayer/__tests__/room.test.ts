@@ -326,4 +326,31 @@ describe('authoritative multiplayer rooms', () => {
       type: 'resume', version: 10, roomCode: 'AAAAAA', pilotId: 'guest', reconnectToken: disconnected.reconnectToken,
     })[0].message).toMatchObject({ type: 'error', code: 'RESUME_FAILED' });
   });
+
+  it('lets only the host abort a heat and requires a fresh guest ready state', () => {
+    const rooms = new MultiplayerRooms(() => 10_000, () => 0);
+    rooms.handle('host', { type: 'create', version: 11, pilotName: 'H', rules });
+    rooms.handle('guest', { type: 'join', version: 11, pilotName: 'G', roomCode: 'AAAAAA', spectator: false });
+    expect(rooms.handle('host', { type: 'abort' })[0].message).toMatchObject({ code: 'NO_ACTIVE_RACE' });
+    rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
+    rooms.handle('host', { type: 'start', serverTimeMs: 15_000 });
+    expect(rooms.handle('guest', { type: 'abort' })[0].message).toMatchObject({ code: 'HOST_ONLY' });
+
+    const aborted = rooms.handle('host', { type: 'abort' }).map((delivery) => delivery.message);
+    expect(aborted).toEqual([
+      { type: 'race-aborted', reason: 'The host stopped the heat. Return to the grid for a restart.' },
+      expect.objectContaining({
+        type: 'roster', pilots: [
+          expect.objectContaining({ id: 'host', ready: true }),
+          expect.objectContaining({ id: 'guest', ready: false }),
+        ],
+      }),
+    ]);
+    expect(rooms.roomState('AAAAAA')?.started).toBe(false);
+    expect(rooms.handle('host', { type: 'start', serverTimeMs: 15_000 })[0].message).toMatchObject({ code: 'NOT_READY' });
+    rooms.handle('guest', { type: 'ready', ready: true, configurationHash: rules.configurationHash });
+    expect(rooms.handle('host', { type: 'start', serverTimeMs: 15_000 })[0].message).toEqual({
+      type: 'start', serverTimeMs: 15_000,
+    });
+  });
 });

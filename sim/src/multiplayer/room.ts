@@ -113,6 +113,22 @@ export class MultiplayerRooms {
           ...(removedRetired ? [this.roster(room.code)] : []),
         ];
       }
+      case 'abort': {
+        if (!member!.host) return [this.error(id, 'HOST_ONLY', 'Only the host can stop the current heat.')];
+        const room = this.rooms.get(member!.roomCode)!;
+        if (!room.started) return [this.error(id, 'NO_ACTIVE_RACE', 'There is no active heat to stop.')];
+        room.started = false;
+        room.standings = [];
+        this.discardRetired(room);
+        for (const pilot of room.members.values()) {
+          pilot.raceParticipant = false;
+          pilot.ready = pilot.host && pilot.connected;
+        }
+        return [
+          { recipients: 'room', message: { type: 'race-aborted', reason: 'The host stopped the heat. Return to the grid for a restart.' } },
+          this.roster(room.code),
+        ];
+      }
       case 'snapshot': {
         if (member!.spectator) return [];
         const now = this.now();

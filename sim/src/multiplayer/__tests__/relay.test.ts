@@ -274,6 +274,51 @@ describe('WebSocket multiplayer relay', () => {
     now += 100;
   });
 
+  it('lets the host abort a live relay heat and restart only after fresh readiness', async () => {
+    const host = await openClient();
+    const hostWelcomeMessage = nextMessage(host);
+    host.send(JSON.stringify({
+      type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules,
+    }));
+    const hostWelcome = await hostWelcomeMessage;
+    if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
+
+    const guest = await openClient();
+    const guestWelcome = nextMessage(guest), joinedRoster = nextMessage(host);
+    guest.send(JSON.stringify({
+      type: 'join', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Guest',
+      roomCode: hostWelcome.roomCode, spectator: false,
+    }));
+    await guestWelcome; await joinedRoster;
+    const hostReady = nextMessage(host), guestReady = nextMessage(guest);
+    guest.send(JSON.stringify({ type: 'ready', ready: true, configurationHash: rules.configurationHash }));
+    await hostReady; await guestReady;
+    const hostStart = nextMessage(host), guestStart = nextMessage(guest);
+    host.send(JSON.stringify({ type: 'start', serverTimeMs: Date.now() + 5_000 }));
+    await hostStart; await guestStart;
+
+    const hostAbort = nextMessages(host, 2), guestAbort = nextMessages(guest, 2);
+    host.send(JSON.stringify({ type: 'abort' }));
+    expect(await hostAbort).toEqual([
+      { type: 'race-aborted', reason: 'The host stopped the heat. Return to the grid for a restart.' },
+      expect.objectContaining({
+        type: 'roster', pilots: expect.arrayContaining([expect.objectContaining({ name: 'Guest', ready: false })]),
+      }),
+    ]);
+    expect((await guestAbort)[0]).toMatchObject({ type: 'race-aborted' });
+
+    const refusedRestart = nextMessage(host);
+    host.send(JSON.stringify({ type: 'start', serverTimeMs: Date.now() + 5_000 }));
+    expect(await refusedRestart).toMatchObject({ type: 'error', code: 'NOT_READY' });
+    const hostReReady = nextMessage(host), guestReReady = nextMessage(guest);
+    guest.send(JSON.stringify({ type: 'ready', ready: true, configurationHash: rules.configurationHash }));
+    await hostReReady; await guestReReady;
+    const restartedHost = nextMessage(host), restartedGuest = nextMessage(guest);
+    host.send(JSON.stringify({ type: 'start', serverTimeMs: Date.now() + 5_000 }));
+    expect(await restartedHost).toMatchObject({ type: 'start' });
+    expect(await restartedGuest).toMatchObject({ type: 'start' });
+  });
+
   it('reclaims a dropped pilot identity and roster slot with the welcome secret', async () => {
     const host = await openClient();
     const hostWelcomeMessage = nextMessage(host);

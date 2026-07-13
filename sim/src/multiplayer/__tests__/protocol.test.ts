@@ -77,6 +77,10 @@ describe('multiplayer protocol boundary', () => {
     expect(isPilotSnapshot({ ...snapshot, angularVelocity: [31, 0, 0] })).toBe(false);
   });
 
+  it('accepts the bounded host heat-control command', () => {
+    expect(parseClientMessage(JSON.stringify({ type: 'abort' }))).toEqual({ type: 'abort' });
+  });
+
   it('rejects malformed, oversized, and unsupported messages', () => {
     expect(parseClientMessage('{nope')).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'create', version: 99, pilotName: 'J', rules }))).toBeNull();

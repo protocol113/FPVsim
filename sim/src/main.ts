@@ -565,6 +565,7 @@ const multiRoster = document.getElementById('multi-roster')!;
 const multiError = document.getElementById('multi-error')!;
 const multiReady = document.getElementById('multi-ready') as HTMLButtonElement;
 const multiStart = document.getElementById('multi-start') as HTMLButtonElement;
+const multiAbort = document.getElementById('multi-abort') as HTMLButtonElement;
 const multiChatLog = document.getElementById('multi-chat-log')!;
 const multiChatForm = document.getElementById('multi-chat-form') as HTMLFormElement;
 const multiChatInput = document.getElementById('multi-chat-input') as HTMLInputElement;
@@ -745,6 +746,9 @@ multiReady.addEventListener('click', () => {
   multiplayer.setReady(localReady);
 });
 multiStart.addEventListener('click', () => multiplayer.start());
+multiAbort.addEventListener('click', () => {
+  if (window.confirm('Stop the current heat for everyone and return to the grid?')) multiplayer.abort();
+});
 document.getElementById('multi-leave')!.addEventListener('click', () => { multiplayer.leave(); localReady = false; });
 document.getElementById('multi-copy')!.addEventListener('click', () => {
   const url = new URL(location.href);
@@ -873,9 +877,10 @@ multiplayer.onState((state) => {
   if (pinnedToBottom) multiChatLog.scrollTop = multiChatLog.scrollHeight;
   localReady = state.pilots.find((pilot) => pilot.id === state.pilotId)?.ready ?? false;
   multiReady.textContent = state.spectator ? 'Watching' : localReady ? 'Not ready' : 'Ready';
-  multiReady.disabled = state.spectator || state.host || !lobbyConfigurationReady();
-  multiStart.style.display = state.host ? 'block' : 'none';
+  multiReady.disabled = state.raceActive || state.spectator || state.host || !lobbyConfigurationReady();
+  multiStart.style.display = state.host && !state.raceActive ? 'block' : 'none';
   multiStart.disabled = state.pilots.some((pilot) => !pilot.spectator && !pilot.retired && (!pilot.connected || !pilot.ready));
+  multiAbort.style.display = state.host && state.raceActive ? 'block' : 'none';
   const present = new Set(state.pilots.map((pilot) => pilot.id));
   if (state.spectator && !state.pilots.some((pilot) => pilot.id === spectatorTargetId && pilot.connected && !pilot.spectator)) {
     spectatorTargetId = state.standings.find((standing) => !standing.dnf)?.pilotId

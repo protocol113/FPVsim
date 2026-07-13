@@ -68,6 +68,7 @@ export class MultiplayerClient {
   }
   setRules(rules: LobbyRules): void { this.send({ type: 'rules', rules }); }
   start(serverTimeMs = this.serverTimeMs() + 5_000): void { this.send({ type: 'start', serverTimeMs }); }
+  abort(): void { this.send({ type: 'abort' }); }
   sendSnapshot(snapshot: PilotSnapshot): void { this.send({ type: 'snapshot', snapshot }); }
   sendChat(text: string): void { this.send({ type: 'chat', text }); }
   serverTimeMs(): number { return performance.now() + this.state.clockOffsetMs; }

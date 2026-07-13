@@ -1,6 +1,6 @@
 import { isTerrainSettings, type TerrainSettings } from '../map/terrain';
 
-export const MULTIPLAYER_PROTOCOL_VERSION = 10;
+export const MULTIPLAYER_PROTOCOL_VERSION = 11;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;
@@ -84,6 +84,7 @@ export type ClientMessage =
   | { type: 'standings'; standings: PilotStanding[] }
   | { type: 'chat'; text: string }
   | { type: 'start'; serverTimeMs: number }
+  | { type: 'abort' }
   | { type: 'leave' }
   | { type: 'ping'; nonce: number; clientTimeMs: number };
 
@@ -250,6 +251,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return chat ? { type: 'chat', text: chat } : null;
     }
     case 'start': return finite(v.serverTimeMs, 0, 1e15) ? { type: 'start', serverTimeMs: v.serverTimeMs } : null;
+    case 'abort': return { type: 'abort' };
     case 'leave': return { type: 'leave' };
     case 'ping': return integer(v.nonce, 0, 0x7fffffff) && finite(v.clientTimeMs, 0, 1e15)
       ? { type: 'ping', nonce: v.nonce, clientTimeMs: v.clientTimeMs }

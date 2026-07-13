@@ -173,7 +173,9 @@ gaps, and DNFs; Practice shows best lap; Qualifying ranks best consecutive
 three then best lap. It becomes a final board when every grid pilot finishes or
 DNFs. Late spectators and reconnecting clients receive the room's latest
 authoritative standings immediately. New grid pilots and rule changes wait
-until the current heat ends; spectators may join while it is live.
+until the current heat ends; spectators may join while it is live. The host can
+stop a hung heat for everyone; this clears relay timing, returns every connected
+pilot to the lobby, and requires guests to Ready again before a fresh start.
 
 CONFIG → Pilot training adds two structured Practice drills. Gate Precision
 scores 20 ordered gate passes by normalized distance from the aperture center;
