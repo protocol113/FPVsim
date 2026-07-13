@@ -81,13 +81,16 @@ CLI-diff-changes-flight.
 
 ## Track editor
 
-Press **TRACK** in the lower-right corner. The top-down editor supports palette
-placement, drag positioning, exact X/Z/yaw/size fields, duplicate/delete,
-default or blank tracks, browser save/load, JSON import/export, and **Fly this
-track**. Applying a track rebuilds merged Three.js assets and Rapier colliders
-from the same serialized item array, so visible geometry remains collision
-geometry. The palette includes standard and 4 m gates, flags, pylons, crates,
-start/finish arches, sponsor walls, and low limbo hurdles.
+Press **TRACK** in the lower-right corner. The 3D editor supports orbit/pan/zoom,
+ground-plane placement, raycast selection, Shift multi-selection, W/E/S
+translate/rotate/scale gizmos, configurable snapping, undo/redo, copy/paste,
+exact X/Z/yaw/size fields, duplicate/delete, default or blank tracks, browser
+save/load, JSON import/export, and **Fly this track**. Editor previews are built
+directly from each object's collider primitives. Applying a track then rebuilds
+the optimized merged race assets and Rapier colliders from the same serialized
+item array, so visible geometry remains collision geometry. The palette includes
+standard and 4 m gates, flags, pylons, crates, start/finish arches, sponsor
+walls, and low limbo hurdles.
 
 ## Licensing
 
