@@ -70,7 +70,7 @@ export class SimRenderer {
     this.lensOverlay = document.createElement('div');
     this.lensOverlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;opacity:0;';
     this.lensOverlay.innerHTML = `
-      <svg viewBox="0 0 1000 600" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true" style="position:absolute;inset:0;filter:drop-shadow(0 0 1px rgba(255,255,255,.5))">
+      <svg viewBox="0 0 1000 600" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true" style="position:absolute;inset:0;filter:blur(1.7px) drop-shadow(0 0 2px rgba(255,255,255,.18))">
       <defs><linearGradient id="glassGlint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="rgba(255,255,255,.18)"/><stop offset=".48" stop-color="rgba(120,220,255,.025)"/><stop offset="1" stop-color="rgba(255,110,205,.08)"/></linearGradient></defs>
       <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62" fill="none" stroke="rgba(65,220,255,.42)" stroke-width="3.2" transform="translate(-2 0)"/>
       <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62" fill="none" stroke="rgba(255,65,155,.34)" stroke-width="3.2" transform="translate(2 0)"/>
@@ -180,6 +180,8 @@ export class SimRenderer {
           uv=clamp(uv,uTexel,vec2(1.)-uTexel);
           if((edge+glass)*uCrack>.01){vec2 ca=facetDir*uTexel*(1.5+5.*uCrack);vec3 c;c.r=sceneSample(uv+ca).r;c.g=sceneSample(uv).g;c.b=sceneSample(uv-ca).b;gl_FragColor=vec4(c,1.);}
           else gl_FragColor=vec4(sceneSample(uv),1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }`,
     });
     this.postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.postMaterial));
@@ -207,7 +209,7 @@ export class SimRenderer {
   setCameraDamage(crackSeverity: number, defocus: number): void {
     const crack = Math.max(0, Math.min(1, crackSeverity));
     const focus = Math.max(0, Math.min(1, defocus));
-    this.lensOverlay.style.opacity = crack > 0 ? String(0.35 + 0.65 * crack) : '0';
+    this.lensOverlay.style.opacity = crack > 0 ? String(0.035 + 0.11 * crack) : '0';
     this.lensOverlay.style.transform = `scale(${1 + 0.018 * crack})`;
     this.postMaterial.uniforms.uCrack.value = crack;
     this.postMaterial.uniforms.uDefocus.value = focus;
