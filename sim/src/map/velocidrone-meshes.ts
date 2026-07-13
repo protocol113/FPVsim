@@ -9,6 +9,7 @@
  * flight axis = local Z, matching how the importer poses items.
  */
 import type { ColliderSpec } from './course';
+import { GENERATED_VELO_MANIFEST } from './velocidrone-manifest.generated';
 
 export interface CourseAperture {
   width: number;
@@ -18,13 +19,19 @@ export interface CourseAperture {
 }
 
 export interface VelocidroneMeshSpec {
-  /** file under /velo/ */
+  /** file under /velo/ (dev server also streams the full library) */
   file: string;
-  aperture: CourseAperture;
+  /** principal dimension (largest bbox extent), m */
+  sizeM: number;
+  /** GLBs authored Z-up need this X rotation before the item pose */
+  rotateX?: number;
+  /** race crossing zone; absent on non-checkpoint props */
+  aperture?: CourseAperture;
   colliders: ColliderSpec[];
 }
 
-export const VELOCIDRONE_MESHES: Record<string, VelocidroneMeshSpec> = {
+/** Hand-measured entries — these win over the generated manifest. */
+const HAND_TUNED: Record<string, VelocidroneMeshSpec> = {
   /**
    * MultiGP 5 ft square gate: fabric panel 2.128 m wide, 1.84 m tall,
    * 1.524 m opening running floor-to-1.52 m (measured hole edges x ±0.762,
@@ -32,7 +39,8 @@ export const VELOCIDRONE_MESHES: Record<string, VelocidroneMeshSpec> = {
    */
   DefaultMultiGPSquare: {
     file: 'DefaultMultiGPSquare.glb',
-    aperture: { width: 1.524, height: 1.52, center: [0, 0.76, 0] },
+    sizeM: 2.128,
+    aperture: { width: 1.524, height: 1.52, center: [0, 0.7, 0] },
     colliders: [
       { kind: 'box', center: [-0.913, 0.89, 0], size: [0.302, 1.78, 0.04] }, // left fabric column
       { kind: 'box', center: [0.913, 0.89, 0], size: [0.302, 1.78, 0.04] }, // right fabric column
@@ -46,9 +54,15 @@ export const VELOCIDRONE_MESHES: Record<string, VelocidroneMeshSpec> = {
    */
   DefaultMGP4MFlag: {
     file: 'DefaultMGP4MFlag.glb',
+    sizeM: 5.6,
     aperture: { width: 4, height: 5, center: [-2, 2.5, 0] },
     colliders: [
       { kind: 'cylinder', center: [0, 2.8, 0], radius: 0.05, height: 5.6 },
     ],
   },
+};
+
+export const VELOCIDRONE_MESHES: Record<string, VelocidroneMeshSpec> = {
+  ...GENERATED_VELO_MANIFEST,
+  ...HAND_TUNED,
 };

@@ -137,8 +137,9 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     expect(squares).toHaveLength(13);
     expect(flags).toHaveLength(5);
     expect(checkpoints.filter((item) => !item.mesh)).toHaveLength(8);
-    // measured 5 ft aperture: floor-to-1.52 m opening, exactly 1.524 m wide
-    expect(squares[0].aperture).toEqual({ width: 1.524, height: 1.52, center: [0, 0.76, 0] });
+    // measured 5 ft aperture: 1.524 m opening centred on VelociDrone's own
+    // trigger height (0.7 m), floor-to-1.52 m tall.
+    expect(squares[0].aperture).toEqual({ width: 1.524, height: 1.52, center: [0, 0.7, 0] });
     expect(squares[0].size).toBeCloseTo(1.524, 6);
     // flag checkpoint: crossing zone offset beside the pole, pole collider only
     expect(flags[0].aperture?.center).toEqual([-2, 2.5, 0]);

@@ -237,6 +237,38 @@ function velocidroneLibrary(): Plugin {
 }
 
 /**
+ * VelociDrone asset streaming (dev server only): the full ~500 MB GLB
+ * library stays in the FPV Track Editor app's folder; anything not copied
+ * into sim/public/velo is streamed from there on demand (files are named
+ * `_<PrefabName>.glb` at the source). Static builds carry only the copied
+ * subset in public/velo.
+ */
+function veloAssets(): Plugin {
+  const assetDir = process.env.FPVSIM_VELO_ASSETS
+    ?? '/Volumes/BERNIES DRIVE/Dev/FPV Track Editor/fpv-track-editor-app/public/Assets/PrefabHierarchyObject';
+  return {
+    name: 'fpvsim-velo-assets',
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (!url.pathname.startsWith('/velo/')) { next(); return; }
+        const base = path.basename(decodeURIComponent(url.pathname));
+        if (!/^[A-Za-z0-9 _.-]+\.glb$/.test(base) || base.includes('..')) { next(); return; }
+        if (fs.existsSync(path.join(__dirname, 'public', 'velo', base))) { next(); return; }
+        const external = path.join(assetDir, `_${base}`);
+        if (!fs.existsSync(external)) { res.statusCode = 404; res.end(); return; }
+        res.setHeader('Content-Type', 'model/gltf-binary');
+        res.setHeader('Cache-Control', 'max-age=3600');
+        fs.createReadStream(external).pipe(res);
+      });
+      server.config.logger.info(fs.existsSync(assetDir)
+        ? `[velo-assets] streaming GLB library from ${assetDir}`
+        : `[velo-assets] asset library missing at ${assetDir} — only bundled GLBs available`);
+    },
+  };
+}
+
+/**
  * Machine-wide controller calibration (dev server only): localStorage is
  * per-origin, so each dev-server port would demand a fresh stick
  * calibration. This endpoint shares one file-backed store across them all.
@@ -278,7 +310,7 @@ function gamepadSync(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog(), velocidroneLibrary(), gamepadSync()],
+  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog(), velocidroneLibrary(), gamepadSync(), veloAssets()],
   server: { headers: coiHeaders },
   preview: { headers: coiHeaders },
   build: { target: 'es2022' },

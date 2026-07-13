@@ -171,7 +171,10 @@ function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: numbe
   // Scaled instances fall back to the primitive path — the GLB and its
   // measured colliders are only exact at 1x.
   const meshSpec = prefab ? VELOCIDRONE_MESHES[prefab.name] : undefined;
-  if (meshSpec && Math.abs(relativeScale(entry, modal) - 1) < 0.05) {
+  // A checkpoint needs a crossing aperture; only mesh the gate when the asset
+  // manifest carries one. Scaled instances fall back to the primitive path —
+  // the GLB and its measured colliders are only exact at 1x.
+  if (meshSpec?.aperture && Math.abs(relativeScale(entry, modal) - 1) < 0.05) {
     return poseItem({
       type: isStart ? 'arch' : 'gate',
       position: [0, 0, 0],
