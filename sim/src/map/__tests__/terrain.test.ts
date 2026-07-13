@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { gate, wall } from '../course';
 import {
   conformCourseToTerrain, DEFAULT_TERRAIN, encodeHeightmapLuma, HEIGHTMAP_RESOLUTION,
-  isTerrainSettings, TerrainField,
+  isTerrainSettings, TERRAIN_SURFACE_RESPONSE, TerrainField,
 } from '../terrain';
 import { initCollision } from '../../physics/collision';
 
@@ -11,6 +11,18 @@ describe('shared terrain heightfield', () => {
     const terrain = new TerrainField(DEFAULT_TERRAIN);
     expect(Math.max(...terrain.heights)).toBe(0);
     expect(terrain.heightAtWorld(123.4, -55.2)).toBe(0);
+  });
+
+  it('keeps mowed grass at the tuned contact baseline and derives distinct material response', () => {
+    expect(TERRAIN_SURFACE_RESPONSE.grass).toEqual({
+      restitutionScale: 1, frictionScale: 1, snagSpacingScale: 1, angularDecelScale: 1,
+    });
+    expect(TERRAIN_SURFACE_RESPONSE.rock.restitutionScale)
+      .toBeGreaterThan(TERRAIN_SURFACE_RESPONSE.sand.restitutionScale);
+    expect(TERRAIN_SURFACE_RESPONSE.sand.frictionScale)
+      .toBeGreaterThan(TERRAIN_SURFACE_RESPONSE.rock.frictionScale);
+    expect(TERRAIN_SURFACE_RESPONSE.rock.snagSpacingScale)
+      .toBeGreaterThan(TERRAIN_SURFACE_RESPONSE.grass.snagSpacingScale);
   });
 
   it('is deterministic and bilinearly continuous for landscape profiles', () => {

@@ -17,7 +17,9 @@
 import { PhysicsParams } from './params';
 import type { CollisionWorld } from './collision';
 import { tallGrassHeightAtThree } from '../map/grass';
-import { DEFAULT_TERRAIN, TerrainField, type TerrainSettings } from '../map/terrain';
+import {
+  DEFAULT_TERRAIN, TERRAIN_SURFACE_RESPONSE, TerrainField, type TerrainSettings,
+} from '../map/terrain';
 import { DAMAGE_PRESETS, sanitizeDamagePolicy, type DamagePolicy } from './damage-policy';
 import { DEFAULT_WIND, WindField, type WindSettings } from './wind';
 import {
@@ -849,6 +851,7 @@ export class QuadDynamics {
     const groundSupport = Math.abs(r20) * gh[0] + Math.abs(r21) * gh[1] + Math.abs(r22) * gh[2];
     const terrainWorldX = s.position[1], terrainWorldZ = -s.position[0];
     const terrainHeight = this.terrain.heightAtWorld(terrainWorldX, terrainWorldZ);
+    const surface = TERRAIN_SURFACE_RESPONSE[this.terrain.settings.theme];
     const [terrainDx, terrainDz] = this.terrain.gradientAtWorld(terrainWorldX, terrainWorldZ);
     vSet(this.groundNormalWorld, terrainDz, -terrainDx, -1);
     vScale(this.groundNormalWorld, this.groundNormalWorld, 1 / Math.hypot(terrainDx, terrainDz, 1));
@@ -867,7 +870,7 @@ export class QuadDynamics {
       if (!newGroundContact && horizontalSpeed > 2) this.groundSkimTravel += horizontalSpeed * dt;
       const roughnessCatch = !newGroundContact
         && this.groundCatchCooldownRemaining === 0
-        && this.groundSkimTravel >= p.groundCatchSpacing;
+        && this.groundSkimTravel >= p.groundCatchSpacing * surface.snagSpacingScale;
       const catchEvent = newGroundContact || roughnessCatch;
       if (catchEvent) {
         this.groundSkimTravel = 0;
@@ -889,8 +892,8 @@ export class QuadDynamics {
       const impulse = this.applyContactImpulse(
         this.groundContactBody,
         this.groundNormalWorld,
-        p.restitution,
-        p.friction,
+        p.restitution * surface.restitutionScale,
+        p.friction * surface.frictionScale,
       );
       if (catchEvent && horizontalBodySpeed > 0.5) {
         this.contactNormalBody[0] = -this.tmp[0] / horizontalBodySpeed;
@@ -911,7 +914,9 @@ export class QuadDynamics {
       // mode, so apply a rate-independent angular deceleration while grounded.
       const omegaMag = Math.hypot(s.omega[0], s.omega[1], s.omega[2]);
       if (omegaMag > 1e-9) {
-        const retained = Math.max(0, 1 - p.groundAngularDecel * dt / omegaMag);
+        const retained = Math.max(
+          0, 1 - p.groundAngularDecel * surface.angularDecelScale * dt / omegaMag,
+        );
         vScale(s.omega, s.omega, retained);
       }
       if (impulse > 0 && this.crashEnabled

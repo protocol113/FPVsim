@@ -56,6 +56,9 @@ surface textures, scale relief from 25–200%, and change the seed. This is not 
 render-only backdrop: the same bilinear heightfield drives the mesh, slope
 normals, ground contact and sliding, ground effect, grass clearance, gate and
 Rapier placement, timing apertures, race-grid elevation, and AGL telemetry.
+The visible surface is physical too: grass retains the pilot-tuned contact
+baseline, dry field is slightly looser, exposed rock is livelier and less
+snaggy, and sand absorbs impacts with higher grip and tumbling resistance.
 The track editor can also import a PNG/JPEG/WebP grayscale heightmap. It
 center-crops and downsamples once to the shared 129×129 field (black = 0 m,
 white = 30 m at 100% relief), then stores the compact samples in the track so

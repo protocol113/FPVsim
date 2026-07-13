@@ -32,6 +32,29 @@ export const TERRAIN_THEMES: ReadonlyArray<{ id: TerrainThemeId; label: string }
   { id: 'sand', label: 'Sand' },
 ];
 
+export interface TerrainSurfaceResponse {
+  /** Scales the aircraft restitution tuned for the default mowed-grass field. */
+  restitutionScale: number;
+  /** Scales Coulomb slip friction at the ground contact point. */
+  frictionScale: number;
+  /** Multiplies travel between deterministic leading-arm roughness catches. */
+  snagSpacingScale: number;
+  /** Scales grounded rolling/tumbling resistance. */
+  angularDecelScale: number;
+}
+
+/**
+ * Visible surface and contact response are one authored choice. Mowed grass is
+ * the pilot-approved baseline; other values are conservative material
+ * approximations, not a second terrain document.
+ */
+export const TERRAIN_SURFACE_RESPONSE: Readonly<Record<TerrainThemeId, TerrainSurfaceResponse>> = {
+  grass: { restitutionScale: 1, frictionScale: 1, snagSpacingScale: 1, angularDecelScale: 1 },
+  'dry-grass': { restitutionScale: 1.1, frictionScale: 0.85, snagSpacingScale: 1.35, angularDecelScale: 0.8 },
+  rock: { restitutionScale: 1.4, frictionScale: 0.7, snagSpacingScale: 3, angularDecelScale: 0.45 },
+  sand: { restitutionScale: 0.45, frictionScale: 1.25, snagSpacingScale: 0.85, angularDecelScale: 1.5 },
+};
+
 export const DEFAULT_TERRAIN: TerrainSettings = {
   profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1,
 };
