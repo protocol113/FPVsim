@@ -144,6 +144,19 @@ export class Betaflight {
     this.mod._bf_rc_frame();
   }
 
+  /** Cold boot after a power loss (brownout): same path as a soft reboot.
+   *  The motor output buffer is cleared — real ESCs failsafe to motors-off
+   *  on DShot signal loss and stay off until the booted mixer writes again;
+   *  without this the stale pre-brownout outputs (often full throttle)
+   *  re-slam the dead pack and cause a reboot storm. */
+  powerCycle(): void {
+    this.mod._bf_init();
+    this.rebootCount++;
+    this.refreshViews();
+    this.motors.fill(0);
+    this.mod._bf_rc_frame();
+  }
+
   get armed(): boolean {
     return this.mod._bf_armed() === 1;
   }

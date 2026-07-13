@@ -62,6 +62,7 @@ let poseWriter: SeqlockWriter;
 let telemWriter: SeqlockWriter;
 let osdWriter: SeqlockWriter;
 let osdFramePrev = -1;
+let fcPoweredPrev = true;
 let loop: SimLoop | null = null;
 let activeProfileId: AircraftProfileId = 'justin-5';
 let tuningOverrides: Partial<PhysicsParams> = {};
@@ -420,7 +421,7 @@ function cancelStandingStart(text: string, falseStart = false): void {
 
 function updateRaceSessionAfterStep(): void {
   if (!loop) return;
-  const armed = loop.bf.armed;
+  const armed = loop.fcPowered && loop.bf.armed;
   if (countdown) {
     if (!armed) {
       cancelStandingStart('start cancelled — arm switch went low');
@@ -597,7 +598,7 @@ function tick(): void {
   for (let i = 0; i < 4; i++) {
     session.maxRpm = Math.max(session.maxRpm, (q.motorOmega[i] * 60) / (2 * Math.PI));
   }
-  if (loop.bf.armed && Math.abs(q.velocity[2]) < 0.3 && -q.position[2] > 0.5) {
+  if (loop.fcPowered && loop.bf.armed && Math.abs(q.velocity[2]) < 0.3 && -q.position[2] > 0.5) {
     if (session.throttleSamplesNearHover.length < 5000) {
       session.throttleSamplesNearHover.push((loop.bf.rc[2] - 1000) / 10);
     }
@@ -627,12 +628,32 @@ function tick(): void {
     p[POSE_F64.CAMERA_DEFOCUS] = q.cameraDefocus;
   });
 
-  Atomics.store(ctrl, CTRL_I32.ARMED, loop.bf.armed ? 1 : 0);
+  // A browned-out FC's memory still reads "armed"; the aircraft is not.
+  Atomics.store(ctrl, CTRL_I32.ARMED, loop.fcPowered && loop.bf.armed ? 1 : 0);
   Atomics.store(ctrl, CTRL_I32.CRASHED, q.crashed ? 1 : 0);
   Atomics.store(ctrl, CTRL_I32.FC_REBOOTS, loop.bf.rebootCount);
 
+  if (loop.fcPowered !== fcPoweredPrev) {
+    fcPoweredPrev = loop.fcPowered;
+    post({
+      type: 'status',
+      text: loop.fcPowered
+        ? 'FC power restored — flight controller rebooting'
+        : 'FC BROWNOUT — pack collapsed below the regulator dropout',
+    });
+    if (!loop.fcPowered) {
+      // the OSD chip lost power with the FC: blank the goggle overlay
+      osdWriter.write(() => {
+        osdWriter.payloadU32[0] = 0xffffffff;
+        osdWriter.payloadU32[1] = (loop!.bf.osdRows << 8) | loop!.bf.osdCols;
+        osdWriter.payloadU8.fill(0x20, 8);
+      });
+      osdFramePrev = -1; // republish the firmware grid on power-up
+    }
+  }
+
   // OSD grid out — only when the firmware actually changed a cell
-  const osdFrame = loop.bf.osdFrame;
+  const osdFrame = loop.fcPowered ? loop.bf.osdFrame : osdFramePrev;
   if (osdFrame !== osdFramePrev) {
     osdFramePrev = osdFrame;
     const grid = loop.bf.osdGrid();
@@ -676,7 +697,7 @@ function tick(): void {
   }
 
   // disarm edge → emit tuning session summary
-  const armedNow = loop.bf.armed;
+  const armedNow = loop.fcPowered && loop.bf.armed;
   if (armedPrev && !armedNow) {
     post({ type: 'telemetry-session', summary: sessionSummary() });
     void idbSet(EEPROM_KEY, loop.bf.readEeprom());
