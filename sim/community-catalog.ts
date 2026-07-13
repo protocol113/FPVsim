@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { parseTrackPackage, type TrackPackage } from './src/map/track-package';
 import type { TerrainProfileId, TerrainThemeId } from './src/map/terrain';
+import {
+  estimateTrackDifficulty, type TrackDifficulty, type TrackDifficultyRating,
+} from './src/map/track-difficulty';
 
 export const MAX_COMMUNITY_TRACKS = 500;
 export const MAX_COMMUNITY_RESULTS = 100;
@@ -20,6 +23,7 @@ export interface CommunityTrackSummary {
   objects: number;
   checkpoints: number;
   terrain: { profile: TerrainProfileId; theme: TerrainThemeId; seed: number; amplitudeScale: number };
+  difficulty: TrackDifficulty;
 }
 
 function cleanAuthor(value: unknown): string {
@@ -42,7 +46,15 @@ function summary(record: CommunityTrackRecord): CommunityTrackSummary {
       profile: record.track.terrain.profile, theme: record.track.terrain.theme,
       seed: record.track.terrain.seed, amplitudeScale: record.track.terrain.amplitudeScale,
     },
+    difficulty: estimateTrackDifficulty(record.track),
   };
+}
+
+export function parseDifficultyFilter(value: unknown): TrackDifficultyRating | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const numeric = typeof value === 'number' ? value : Number(value);
+  return Number.isInteger(numeric) && numeric >= 0 && numeric <= 5
+    ? numeric as TrackDifficultyRating : undefined;
 }
 
 export class CommunityTrackCatalog {
@@ -71,13 +83,16 @@ export class CommunityTrackCatalog {
     return record;
   }
 
-  list(query = ''): CommunityTrackSummary[] {
+  list(query = '', difficulty?: TrackDifficultyRating): CommunityTrackSummary[] {
     const needle = query.trim().toLocaleLowerCase().slice(0, 80);
+    const requestedDifficulty = parseDifficultyFilter(difficulty);
     return this.records.filter((record) => !needle
       || record.track.name.toLocaleLowerCase().includes(needle)
       || record.author.toLocaleLowerCase().includes(needle))
       .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
-      .slice(0, MAX_COMMUNITY_RESULTS).map(summary);
+      .map(summary)
+      .filter((record) => requestedDifficulty === undefined || record.difficulty.rating === requestedDifficulty)
+      .slice(0, MAX_COMMUNITY_RESULTS);
   }
 
   get(id: string): TrackPackage | null {

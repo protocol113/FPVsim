@@ -203,6 +203,8 @@ Three.js, one static map (flat ground + a grid of simple gates/boxes, merged geo
 
 **2026-07-13 post-MVP correction:** Portable v5 tracks may carry one bounded 129×129 unsigned grayscale heightmap. Import images are center-cropped and resampled once; black is zero elevation and white is 30 m at 100% relief. The validated compact samples—not the source image—are authoritative for editor placement, rendering, physics, collision, RF occlusion, timing, replay/environment identity, and multiplayer. Never include the sample payload in community list/search metadata; fetch it only with the selected full track. Keep flat racing as the default and do not add per-tick image decoding or another terrain draw.
 
+**2026-07-13 post-MVP correction:** Community discovery may expose a deterministic estimated difficulty only when a package has a valid authored race route. Derive D1–D5 on the server from validated checkpoint count, opening size, route corner/leg geometry, vertical span, special gates, and bounded terrain relief; never accept difficulty from an anonymous publisher. Unrouted packages are Unrated. Keep the continuous score bounded, summary-only, and filterable without returning geometry or heightmap samples. Older compatible catalog summaries degrade to Unrated in the browser rather than disappearing.
+
 ## Input
 
 Gamepad API on main thread, rAF-cadence polling, axes mapped AETR with a mapping/calibration UI (min/center/max per axis, invert). Write normalized [-1,1]·1000+1500 style RC channels into SAB; FC worker converts to SITL RC input (SITL RC via fdm-adjacent RC packet or MSP RX — research the cleanest path; SITL supports RC via UDP 9004 in stock form, replace with the same in-memory mechanism).

@@ -1,5 +1,8 @@
 import { parseTrackPackage, type TrackPackage } from './track-package';
 import { TERRAIN_PROFILES, TERRAIN_THEMES, type TerrainProfileId, type TerrainThemeId } from './terrain';
+import {
+  TRACK_DIFFICULTY_LABELS, type TrackDifficulty, type TrackDifficultyRating,
+} from './track-difficulty';
 
 export interface CommunityTrackSummary {
   id: string;
@@ -9,6 +12,7 @@ export interface CommunityTrackSummary {
   objects: number;
   checkpoints: number;
   terrain: { profile: TerrainProfileId; theme: TerrainThemeId; seed: number; amplitudeScale: number };
+  difficulty: TrackDifficulty;
 }
 
 function endpoint(path = ''): string {
@@ -43,15 +47,34 @@ function validSummary(value: unknown): value is CommunityTrackSummary {
     && entry.terrain!.seed >= -0x80000000 && entry.terrain!.seed <= 0x7fffffff
     && typeof entry.terrain!.amplitudeScale === 'number' && Number.isFinite(entry.terrain!.amplitudeScale)
     && entry.terrain!.amplitudeScale >= 0.25 && entry.terrain!.amplitudeScale <= 2
-    && !('heightmap' in entry.terrain!);
+    && !('heightmap' in entry.terrain!)
+    && Boolean(entry.difficulty) && Number.isInteger(entry.difficulty!.rating)
+    && entry.difficulty!.rating >= 0 && entry.difficulty!.rating <= 5
+    && entry.difficulty!.label === TRACK_DIFFICULTY_LABELS[entry.difficulty!.rating as TrackDifficultyRating]
+    && typeof entry.difficulty!.score === 'number' && Number.isFinite(entry.difficulty!.score)
+    && entry.difficulty!.score >= 0 && entry.difficulty!.score <= 5
+    && (entry.difficulty!.rating === 0 ? entry.difficulty!.score === 0 : entry.difficulty!.score >= 1);
 }
 
-export async function listCommunityTracks(query = ''): Promise<CommunityTrackSummary[]> {
-  const body = await responseJson(await fetch(`${endpoint()}?q=${encodeURIComponent(query.slice(0, 80))}`));
+function normalizeSummary(value: unknown): CommunityTrackSummary | null {
+  if (!value || typeof value !== 'object') return null;
+  // Community summary versioning predates difficulty. Older compatible relays
+  // remain browsable as Unrated until they upgrade; no estimate is invented.
+  const candidate = 'difficulty' in value ? value : {
+    ...value, difficulty: { rating: 0, label: TRACK_DIFFICULTY_LABELS[0], score: 0 },
+  };
+  return validSummary(candidate) ? candidate : null;
+}
+
+export async function listCommunityTracks(query = '', difficulty?: TrackDifficultyRating): Promise<CommunityTrackSummary[]> {
+  const parameters = new URLSearchParams({ q: query.slice(0, 80) });
+  if (difficulty !== undefined) parameters.set('difficulty', String(difficulty));
+  const body = await responseJson(await fetch(`${endpoint()}?${parameters}`));
   if (!body || typeof body !== 'object' || !Array.isArray((body as { tracks?: unknown }).tracks)) {
     throw new Error('community catalog returned invalid data');
   }
-  return (body as { tracks: unknown[] }).tracks.filter(validSummary).slice(0, 100);
+  return (body as { tracks: unknown[] }).tracks
+    .map(normalizeSummary).filter((entry): entry is CommunityTrackSummary => Boolean(entry)).slice(0, 100);
 }
 
 export async function getCommunityTrack(id: string): Promise<TrackPackage> {
@@ -64,7 +87,7 @@ export async function publishCommunityTrack(track: TrackPackage, author: string)
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ track: parseTrackPackage(track), author: author.slice(0, 24) }),
   }));
-  const published = body && typeof body === 'object' ? (body as { track?: unknown }).track : null;
-  if (!validSummary(published)) throw new Error('community catalog returned an invalid publication');
+  const published = normalizeSummary(body && typeof body === 'object' ? (body as { track?: unknown }).track : null);
+  if (!published) throw new Error('community catalog returned an invalid publication');
   return published;
 }

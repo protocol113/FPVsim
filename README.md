@@ -140,6 +140,11 @@ defaults to `~/.fpvsim-work/community-tracks.json` and can be changed with
 set `VITE_COMMUNITY_URL=https://relay.example/api/tracks` at build time. Public
 publishing is currently anonymous, immutable, content-deduplicated, capped at
 500 entries and 20 submissions/hour/IP, with no account moderation yet.
+Catalog summaries include a server-derived D1–D5 difficulty estimate and the
+editor can filter by it. The estimate uses only the validated authored route—
+gate openings, hard corners, leg spacing, verticality, special gates, and
+landscape relief—so publishers cannot label their own track deceptively.
+Packages without an authored route remain explicitly Unrated.
 
 Creating a room packages the exact collider-complete track plus its race route,
 terrain seed/theme/relief, aircraft, damage policy, mode, laps, and starting

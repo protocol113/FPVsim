@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { attachMultiplayerRelay } from './multiplayer-relay';
-import { CommunityTrackCatalog } from './community-catalog';
+import { CommunityTrackCatalog, parseDifficultyFilter } from './community-catalog';
 
 // COOP/COEP headers are required from the first commit: SharedArrayBuffer
 // (and therefore the whole FC/physics worker architecture) is unavailable
@@ -128,7 +128,9 @@ function communityCatalog(): Plugin {
         if (!url.pathname.startsWith('/api/tracks')) { next(); return; }
         res.setHeader('Content-Type', 'application/json');
         if (req.method === 'GET' && url.pathname === '/api/tracks') {
-          res.end(JSON.stringify({ tracks: catalog.list(url.searchParams.get('q') ?? '') })); return;
+          res.end(JSON.stringify({ tracks: catalog.list(
+            url.searchParams.get('q') ?? '', parseDifficultyFilter(url.searchParams.get('difficulty')),
+          ) })); return;
         }
         if (req.method === 'GET' && /^\/api\/tracks\/[a-f0-9]{24}$/.test(url.pathname)) {
           const track = catalog.get(url.pathname.slice('/api/tracks/'.length));

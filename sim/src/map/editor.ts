@@ -21,6 +21,9 @@ import {
   DEFAULT_TERRAIN, encodeHeightmapLuma, HEIGHTMAP_RESOLUTION, sanitizeTerrainSettings,
   TERRAIN_PROFILES, TERRAIN_THEMES, type TerrainSettings,
 } from './terrain';
+import {
+  TRACK_DIFFICULTY_LABELS, type TrackDifficultyRating,
+} from './track-difficulty';
 
 export class TrackEditor {
   private root: HTMLDivElement;
@@ -85,6 +88,7 @@ export class TrackEditor {
         <div style="margin-top:6px"><button id="te-export">export track</button><label style="display:inline-block"><span style="display:inline-block;padding:5px 8px;background:#24394a;border:1px solid #557086">import track</span><input id="te-import" type="file" accept="application/json,.fpvtrack.json" style="display:none"></label></div>
         <h3>community</h3>
         <div style="display:flex;gap:4px"><input id="te-community-search" placeholder="track or pilot" maxlength="80" style="min-width:0;flex:1"><button id="te-community-find">find</button></div>
+        <select id="te-community-difficulty" style="width:100%;margin-top:5px"><option value="">any estimated difficulty</option>${([0, 1, 2, 3, 4, 5] as TrackDifficultyRating[]).map((rating) => `<option value="${rating}">${rating === 0 ? '' : `${rating} · `}${TRACK_DIFFICULTY_LABELS[rating]}</option>`).join('')}</select>
         <select id="te-community-list" style="width:100%;margin-top:5px"><option value="">browse community tracks…</option></select>
         <div style="margin-top:5px"><button id="te-community-load">open selected</button><button id="te-community-refresh">refresh</button></div>
         <div style="margin-top:7px;display:flex;gap:4px"><input id="te-community-author" placeholder="pilot name" maxlength="24" style="min-width:0;flex:1"><button id="te-community-publish">publish this track</button></div>
@@ -260,6 +264,7 @@ export class TrackEditor {
     q<HTMLInputElement>('te-community-author').value = localStorage.getItem('fpvsim-pilot-name-v1') ?? '';
     q('te-community-find').onclick = () => void this.refreshCommunity();
     q('te-community-refresh').onclick = () => void this.refreshCommunity();
+    q<HTMLSelectElement>('te-community-difficulty').onchange = () => void this.refreshCommunity();
     q<HTMLInputElement>('te-community-search').onkeydown = (event) => {
       if (event.key === 'Enter') { event.preventDefault(); void this.refreshCommunity(); }
     };
@@ -434,13 +439,17 @@ export class TrackEditor {
     const status = this.root.querySelector('#te-status')!;
     const select = this.root.querySelector('#te-community-list') as HTMLSelectElement;
     const query = (this.root.querySelector('#te-community-search') as HTMLInputElement).value;
+    const difficultyValue = (this.root.querySelector('#te-community-difficulty') as HTMLSelectElement).value;
+    const difficulty = difficultyValue === '' ? undefined : Number(difficultyValue) as TrackDifficultyRating;
     status.textContent = 'loading community tracks…';
     try {
-      this.communityTracks = await listCommunityTracks(query);
+      this.communityTracks = await listCommunityTracks(query, difficulty);
       select.replaceChildren(new Option(this.communityTracks.length ? 'community tracks…' : 'no matching tracks', ''));
       for (const track of this.communityTracks) {
         const terrain = track.terrain.profile === 'flat' ? track.terrain.theme : track.terrain.profile;
-        select.add(new Option(`${track.name} · ${track.author} · ${track.objects} objects · ${terrain}`, track.id));
+        const difficultyLabel = track.difficulty.rating === 0
+          ? track.difficulty.label : `D${track.difficulty.rating} ${track.difficulty.label}`;
+        select.add(new Option(`${track.name} · ${track.author} · ${difficultyLabel} · ${track.objects} objects · ${terrain}`, track.id));
       }
       select.value = selectedId;
       this.communityLoaded = true;

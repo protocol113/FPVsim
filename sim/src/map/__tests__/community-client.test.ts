@@ -17,10 +17,13 @@ function setupFetch(body: unknown, status = 200) {
 describe('community track client', () => {
   it('bounds the search and accepts only validated summary rows', async () => {
     const valid = { id: 'a'.repeat(24), name: 'Flow', author: 'Pilot', publishedAt: new Date().toISOString(),
-      objects: 2, checkpoints: 2, terrain: { profile: 'flat', theme: 'grass', seed: 1, amplitudeScale: 1 } };
+      objects: 2, checkpoints: 2, terrain: { profile: 'flat', theme: 'grass', seed: 1, amplitudeScale: 1 },
+      difficulty: { rating: 2, label: 'Intermediate', score: 2.4 } };
     const fetch = setupFetch({ tracks: [valid, { id: 'bad' }] });
     expect(await listCommunityTracks('flow')).toEqual([valid]);
     expect(fetch).toHaveBeenCalledWith('http://localhost:5173/api/tracks?q=flow');
+    await listCommunityTracks('flow', 2);
+    expect(fetch).toHaveBeenLastCalledWith('http://localhost:5173/api/tracks?q=flow&difficulty=2');
   });
 
   it('revalidates full downloaded geometry before returning it', async () => {
@@ -34,11 +37,21 @@ describe('community track client', () => {
   it('sends a parsed package and surfaces server rejection', async () => {
     const track = createTrackPackage('Shared', [createCourseItem('gate-5ft', 0, 0)]);
     const summary = { id: 'c'.repeat(24), name: 'Shared', author: 'Pilot', publishedAt: new Date().toISOString(),
-      objects: 1, checkpoints: 0, terrain: track.terrain };
+      objects: 1, checkpoints: 0, terrain: track.terrain,
+      difficulty: { rating: 0, label: 'Unrated', score: 0 } };
     const fetch = setupFetch({ track: summary }, 201);
     expect(await publishCommunityTrack(track, 'Pilot')).toEqual(summary);
     expect((fetch.mock.calls[0][1] as RequestInit).method).toBe('POST');
     setupFetch({ error: 'invalid publication' }, 400);
     await expect(publishCommunityTrack(track, 'Pilot')).rejects.toThrow('invalid publication');
+  });
+
+  it('keeps an older compatible catalog visible as explicitly unrated', async () => {
+    const legacy = { id: 'd'.repeat(24), name: 'Legacy Relay', author: 'Pilot', publishedAt: new Date().toISOString(),
+      objects: 3, checkpoints: 2, terrain: { profile: 'flat', theme: 'grass', seed: 1, amplitudeScale: 1 } };
+    setupFetch({ tracks: [legacy] });
+    expect(await listCommunityTracks()).toEqual([{
+      ...legacy, difficulty: { rating: 0, label: 'Unrated', score: 0 },
+    }]);
   });
 });

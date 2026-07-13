@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { attachMultiplayerRelay } from './multiplayer-relay';
-import { CommunityTrackCatalog } from './community-catalog';
+import { CommunityTrackCatalog, parseDifficultyFilter } from './community-catalog';
 
 const port = Number(process.env.FPVSIM_MULTIPLAYER_PORT ?? 5174);
 const catalogPath = process.env.FPVSIM_CATALOG_PATH
@@ -54,7 +54,9 @@ const server = createServer(async (request, response) => {
   }
   if (request.method === 'GET' && url.pathname === '/api/tracks') {
     response.setHeader('Content-Type', 'application/json');
-    response.end(JSON.stringify({ tracks: catalog.list(url.searchParams.get('q') ?? '') }));
+    response.end(JSON.stringify({ tracks: catalog.list(
+      url.searchParams.get('q') ?? '', parseDifficultyFilter(url.searchParams.get('difficulty')),
+    ) }));
     return;
   }
   if (request.method === 'GET' && /^\/api\/tracks\/[a-f0-9]{24}$/.test(url.pathname)) {
