@@ -1161,6 +1161,7 @@ function buildPanel(): void {
     ).join('')}</select></label>
     <div id="p-aircraft-description" style="color:#6b7f90"></div>
     <div id="p-aircraft-active" style="color:#8fbf8f">waiting for worker confirmation…</div>
+    <div id="p-fc-battery" style="color:#8fbf8f">FC battery: waiting…</div>
     <h3>gamepad</h3>
     <label>device <select id="p-gp-select"><option value="auto">auto</option></select></label>
     <div id="p-gp-live">none detected — focus this tab and move a stick / press a button</div>
@@ -2117,6 +2118,14 @@ function frame(now = performance.now()): void {
     `physics ${(telem[TELEM_F32.PHYS_HZ] / 1000).toFixed(2)} kHz ` +
     `(${(telem[TELEM_F32.REALTIME_FACTOR] * 100).toFixed(0)}% rt)\n` +
     `${input.gamepadActive ? 'gamepad' : 'keyboard'}`;
+
+  if (panelOpen) {
+    const fcBattery = document.getElementById('p-fc-battery');
+    if (fcBattery) {
+      const state = ['OK', 'WARNING', 'CRITICAL', 'NOT PRESENT', 'INIT'][Math.round(telem[TELEM_F32.FC_BATTERY_STATE])] ?? '?';
+      fcBattery.textContent = `FC battery: ${telem[TELEM_F32.FC_VBAT].toFixed(2)} V · ${telem[TELEM_F32.FC_CURRENT].toFixed(1)} A · ${telem[TELEM_F32.FC_MAH].toFixed(0)} mAh · ${state}`;
+    }
+  }
 
   if (raceTimingEnabled && raceStartUs) {
     const elapsedUs = raceFinishedUs || Math.max(0, poseB[POSE_F64.T_VIRTUAL_US] - raceStartUs);

@@ -79,6 +79,13 @@ adds desaturation, scan-line tearing, sync bands, and snow inside the existing
 lens post-process—there is no extra scene render, and the default clean-link
 branch bypasses the effect.
 
+The physics battery is also connected to Betaflight as a virtual VBAT/IBAT ADC.
+The firmware—not the HUD—performs voltage/current filtering, six-cell state and
+warning detection, mAh integration, sag-compensation input, and blackbox battery
+logging. CONFIG shows the resulting FC-side voltage/current/mAh/state so it can
+be compared with the physics pack; these same values are ready for the genuine
+Betaflight OSD renderer.
+
 Your FC config persists in the browser (IndexedDB). First boot applies a sane
 default: ARM on AUX1, ACTUAL rates 20/54/67, `dshot_bidir = ON`,
 `blackbox_device = VIRTUAL`.

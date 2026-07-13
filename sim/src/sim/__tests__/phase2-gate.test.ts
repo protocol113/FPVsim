@@ -41,6 +41,10 @@ async function makeConfiguredFC(): Promise<Betaflight> {
   bf.cliCommand('set yaw_rc_rate = 67');
   bf.cliCommand('set yaw_expo = 0');
   bf.cliCommand('set yaw_srate = 67');
+  bf.cliCommand('set battery_meter = ADC');
+  bf.cliCommand('set current_meter = ADC');
+  bf.cliCommand('set ibata_scale = 100');
+  bf.cliCommand('set force_battery_cell_count = 6');
   bf.cliCommand('save', 500);
   return bf;
 }
@@ -73,6 +77,36 @@ beforeAll(async () => {
 }, 120_000);
 
 describe('Phase 2 gate: closed-loop first flight', () => {
+  it('feeds physics VBAT/IBAT through Betaflight ADC filtering and mAh integration', () => {
+    resetAndArm(80);
+    loop.setRC(1500, 1500, 1850, 1500, 1800);
+    let maxPhysicsA = 0;
+    let maxFcCa = 0;
+    for (let i = 0; i < defaultParams.physicsRateHz; i++) {
+      loop.stepPhysics();
+      maxPhysicsA = Math.max(maxPhysicsA, loop.quad.s.batteryCurrent);
+      maxFcCa = Math.max(maxFcCa, loop.bf.batteryCurrentCentiAmps);
+    }
+    // eslint-disable-next-line no-console
+    console.log('battery bridge', {
+      physicsV: loop.quad.s.batteryVterm, peakPhysicsA: maxPhysicsA,
+      fcCv: loop.bf.batteryVoltageCentiVolts, fcLatestCv: loop.bf.batteryVoltageLatestCentiVolts,
+      fcCa: loop.bf.batteryCurrentCentiAmps, cells: loop.bf.batteryCellCount,
+      fcMah: loop.bf.batteryMahDrawn, fcState: loop.bf.batteryState,
+    });
+    expect(maxPhysicsA).toBeGreaterThan(5);
+    expect(maxFcCa).toBeGreaterThan(500);
+    expect(loop.bf.batteryMahDrawn).toBeGreaterThan(0);
+    // Display LPF is intentionally slower than the physics terminal voltage,
+    // but both must describe the same real pack rather than the old 0 V FC.
+    expect(loop.bf.batteryVoltageCentiVolts).toBeGreaterThan(1_000);
+    expect(Math.abs(loop.bf.batteryVoltageLatestCentiVolts / 100 - loop.quad.s.batteryVterm)).toBeLessThan(0.2);
+    expect(loop.bf.batteryCellCount).toBe(6);
+    expect(loop.bf.batteryState).not.toBe(3); // BATTERY_NOT_PRESENT
+    loop.setRC(1500, 1500, 1000, 1500, 1000);
+    loop.run(200);
+  });
+
   it('free-fall sanity: 9.81 m/s² down, terminal 150-180 km/h', () => {
     loop.setRC(1500, 1500, 1000, 1500, 1000); // disarmed
     loop.quad.reset(1000); // 1 km up

@@ -91,6 +91,10 @@ export const TELEM_F32 = {
   SPEED: 14, // m/s ground speed
   ALTITUDE: 15, // m above ground
   ARMING_FLAGS: 16, // Betaflight armingDisableFlags bits (as float, <2^24)
+  FC_VBAT: 17, // Betaflight-filtered voltage, V
+  FC_CURRENT: 18, // Betaflight-filtered current, A
+  FC_MAH: 19, // Betaflight-integrated consumption
+  FC_BATTERY_STATE: 20, // batteryState_e
   WORDS: 32,
 } as const;
 

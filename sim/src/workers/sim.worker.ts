@@ -161,6 +161,10 @@ function applyDefaultSimConfig(bf: Betaflight): void {
   bf.cliCommand('set motor_poles = 14');
   bf.cliCommand('set dshot_bidir = ON'); // enables synthetic eRPM -> RPM filter
   bf.cliCommand('set blackbox_device = VIRTUAL'); // in-memory logs, downloadable
+  bf.cliCommand('set battery_meter = ADC'); // physics-driven virtual VBAT ADC
+  bf.cliCommand('set current_meter = ADC'); // physics-driven virtual IBAT ADC
+  bf.cliCommand('set ibata_scale = 100'); // 10 mV/A, 0-330 A range
+  bf.cliCommand('set force_battery_cell_count = 6');
   bf.cliCommand('set small_angle = 180'); // allow arming at any attitude
   bf.cliCommand('save', 500);
 }
@@ -171,6 +175,10 @@ function repairHostRequiredConfig(bf: Betaflight): void {
   bf.cliCommand(HOST_ARM_AUX);
   bf.cliCommand(HOST_TURTLE_AUX);
   bf.cliCommand('set small_angle = 180');
+  bf.cliCommand('set battery_meter = ADC');
+  bf.cliCommand('set current_meter = ADC');
+  bf.cliCommand('set ibata_scale = 100');
+  bf.cliCommand('set force_battery_cell_count = 6');
   bf.cliCommand('save', 500);
 }
 
@@ -610,6 +618,10 @@ function tick(): void {
       t[TELEM_F32.ALTITUDE] = -q.position[2]
         - terrainField.heightAtWorld(q.position[1], -q.position[0]);
       t[TELEM_F32.ARMING_FLAGS] = loop!.bf.armingDisableFlags;
+      t[TELEM_F32.FC_VBAT] = loop!.bf.batteryVoltageCentiVolts / 100;
+      t[TELEM_F32.FC_CURRENT] = loop!.bf.batteryCurrentCentiAmps / 100;
+      t[TELEM_F32.FC_MAH] = loop!.bf.batteryMahDrawn;
+      t[TELEM_F32.FC_BATTERY_STATE] = loop!.bf.batteryState;
     });
   }
 

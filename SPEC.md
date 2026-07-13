@@ -38,6 +38,13 @@ A browser-based FPV drone simulator that runs **real Betaflight firmware** (SITL
 > must derive from distance plus shared terrain/collider geometry, remain a
 > single existing post-process pass, default disabled, and never perturb flight
 > physics or the FC loop.
+>
+> **2026-07-13 battery correction:** post-MVP fidelity work now feeds the
+> physics pack's terminal voltage and current into Betaflight through a virtual
+> VBAT/IBAT ADC. Betaflight retains ownership of ADC filtering, sag filtering,
+> cell count, warning state, current/mAh integration, blackbox battery fields,
+> and future OSD values. This does not replace the authorized 1-RC physics pack
+> with a second battery model.
 
 ## Architecture
 

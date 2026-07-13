@@ -46,6 +46,13 @@ interface BfModule {
   _bf_rc_data(i: number): number;
   _bf_rc_command(i: number): number;
   _bf_set_motor_rpm(motor: number, rpm: number): void;
+  _bf_set_battery(voltage: number, current: number): void;
+  _bf_battery_voltage(): number;
+  _bf_battery_voltage_latest(): number;
+  _bf_battery_cells(): number;
+  _bf_battery_current(): number;
+  _bf_battery_mah(): number;
+  _bf_battery_state(): number;
   _bf_gyro_prefilter(axis: number): number;
   _bf_motor_hz(motor: number): number;
   _bf_gyro_postfilter(axis: number): number;
@@ -161,6 +168,20 @@ export class Betaflight {
   setMotorRpm(motor: number, rpm: number): void {
     this.mod._bf_set_motor_rpm(motor, rpm);
   }
+
+  /** Inject terminal pack voltage/current at the simulated FC ADC boundary. */
+  setBattery(voltage: number, current: number): void {
+    this.mod._bf_set_battery(voltage, current);
+  }
+
+  /** Betaflight-filtered centivolts, not the physics-side source value. */
+  get batteryVoltageCentiVolts(): number { return this.mod._bf_battery_voltage(); }
+  get batteryVoltageLatestCentiVolts(): number { return this.mod._bf_battery_voltage_latest(); }
+  get batteryCellCount(): number { return this.mod._bf_battery_cells(); }
+  /** Betaflight-filtered centiamps. */
+  get batteryCurrentCentiAmps(): number { return this.mod._bf_battery_current(); }
+  get batteryMahDrawn(): number { return this.mod._bf_battery_mah(); }
+  get batteryState(): number { return this.mod._bf_battery_state(); }
 
   motorHz(motor: number): number {
     return this.mod._bf_motor_hz(motor);
