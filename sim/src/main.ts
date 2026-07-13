@@ -159,6 +159,18 @@ input.onArmToggle = (armed) => {
   }
 };
 
+function setPracticeReset(): void {
+  if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) { toast('disarm before setting a practice reset'); return; }
+  if (raceTimingEnabled || multiplayer.state.status === 'lobby') {
+    toast('turn race timing off and leave multiplayer before setting a practice reset'); return;
+  }
+  worker.postMessage({ type: 'practice-reset-set' });
+}
+window.addEventListener('keydown', (event) => {
+  if (event.code !== 'KeyL' || event.repeat || ['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement)?.tagName)) return;
+  event.preventDefault(); setPracticeReset();
+});
+
 // ---------------- renderer ----------------
 
 const SETTINGS_KEY = 'fpvsim-render-settings-v3';
@@ -1035,6 +1047,7 @@ function buildPanel(): void {
       (p) => `<option value="${p.id}" ${p.id === settings.lensProfile ? 'selected' : ''}>${p.label}</option>`,
     ).join('')}</select></label>
     <label>lens effect <input id="p-fisheye" type="range" min="0" max="100" value="${Math.round(settings.fisheyeStrength * 100)}"><span id="p-fisheye-v">${Math.round(settings.fisheyeStrength * 100)}%</span></label>
+    <label>practice reset <button id="p-reset-set">Set here (L)</button><button id="p-reset-clear">Clear</button><span id="p-reset-status">default</span></label>
     <h3>damage</h3>
     <label>preset <select id="p-damage-preset" style="width:110px"><option value="off">Off</option><option value="forgiving">Forgiving</option><option value="realistic">Realistic</option><option value="custom">Custom</option></select></label>
     <label>damage threshold <input id="p-damage-threshold" type="range" min="100" max="400" step="5" value="${Math.round(damagePolicy.thresholdScale * 100)}"><span id="p-damage-threshold-v">${Math.round(damagePolicy.thresholdScale * 100)}%</span></label>
@@ -1466,6 +1479,8 @@ function buildPanel(): void {
   document.getElementById('p-test-arm')!.addEventListener('click', () => input.toggleArm());
   document.getElementById('p-test-hover')!.addEventListener('click', () => input.setKeyboardThrottle(0.32));
   document.getElementById('p-test-idle')!.addEventListener('click', () => input.setKeyboardThrottle(0));
+  document.getElementById('p-reset-set')!.addEventListener('click', () => setPracticeReset());
+  document.getElementById('p-reset-clear')!.addEventListener('click', () => worker.postMessage({ type: 'practice-reset-clear' }));
   for (const direction of ['forward', 'lateral', 'diagonal'] as const) {
     document.getElementById(`p-impact-${direction}`)!.addEventListener('click', () => {
       worker.postMessage({ type: 'impact-playback', direction });
@@ -1642,7 +1657,13 @@ worker.onmessage = (e) => {
   } else if (msg?.type === 'params-applied') {
     toast(`params applied: ${msg.changed.join(', ') || '(defaults)'}`);
   } else if (msg?.type === 'terrain-applied') {
+    const status = document.getElementById('p-reset-status');
+    if (status) status.textContent = 'default';
     toast(`${msg.settings.profile} terrain · ${msg.settings.theme} surface`);
+  } else if (msg?.type === 'practice-reset') {
+    const status = document.getElementById('p-reset-status');
+    if (status) status.textContent = msg.active ? 'custom' : 'default';
+    toast(String(msg.text));
   } else if (msg?.type === 'wind-applied') {
     toast(msg.settings.enabled
       ? `wind ${Number(msg.settings.speedMs).toFixed(1)} m/s toward ${Math.round(msg.settings.directionDeg)}°`

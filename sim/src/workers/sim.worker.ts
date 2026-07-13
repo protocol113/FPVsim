@@ -65,6 +65,7 @@ let raceMode: RaceMode = 'practice';
 let raceSessionRunning = false;
 let qualifyingEndUs = 0;
 let countdown: { goUs: number; nextCount: number } | null = null;
+let practiceReset: { north: number; east: number; yaw: number } | null = null;
 const raceTracker = new RaceTracker(raceDefinition, handleRaceTrackerEvent);
 type FcTuneSnapshot = Record<string, string | number>;
 
@@ -324,6 +325,11 @@ function placeOnRaceGrid(slot = 0): void {
   q.quat[3] = Math.sin(nedYaw / 2);
 }
 
+function placeAtPracticeReset(): void {
+  if (!loop || !practiceReset) return;
+  loop.quad.resetAt(practiceReset.north, practiceReset.east, practiceReset.yaw);
+}
+
 function activeDefinitionForMode(): RaceDefinition | null {
   if (!raceDefinition) return null;
   return {
@@ -467,7 +473,9 @@ function tick(): void {
 
   // reset request
   if (Atomics.load(ctrl, CTRL_I32.RESET_REQUEST) === 1) {
-    loop.quad.reset(0.05);
+    if (raceEnabled) placeOnRaceGrid(raceGridSlot);
+    else if (practiceReset) placeAtPracticeReset();
+    else loop.quad.reset(0.05);
     raceTracker.reset();
     Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 0);
   }
@@ -722,9 +730,22 @@ self.onmessage = async (e: MessageEvent) => {
     damagePolicy = sanitizeDamagePolicy(msg.policy);
     loop?.quad.setDamagePolicy(damagePolicy);
     post({ type: 'damage-policy-applied', policy: damagePolicy });
+  } else if (msg?.type === 'practice-reset-set' && loop) {
+    if (loop.bf.armed || raceEnabled) {
+      post({ type: 'practice-reset', active: Boolean(practiceReset), text: 'disarm and leave race timing before setting a practice reset' });
+    } else {
+      const q = loop.quad.s.quat;
+      const yaw = Math.atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] * q[2] + q[3] * q[3]));
+      practiceReset = { north: loop.quad.s.position[0], east: loop.quad.s.position[1], yaw };
+      post({ type: 'practice-reset', active: true, text: 'practice reset saved — R returns here level' });
+    }
+  } else if (msg?.type === 'practice-reset-clear') {
+    practiceReset = null;
+    post({ type: 'practice-reset', active: false, text: 'practice reset cleared' });
   } else if (msg?.type === 'terrain-settings' && loop) {
     terrainSettings = sanitizeTerrainSettings(msg.settings);
     terrainField = new TerrainField(terrainSettings);
+    practiceReset = null;
     if (await rebuildTerrainAndCourse()) {
       loop.quad.reset(0.05);
       resetSessionStats();
@@ -881,7 +902,8 @@ self.onmessage = async (e: MessageEvent) => {
       post({ type: 'status', text: 'track rejected — invalid or over 500 items' });
     } else {
       const authored = msg.race != null && validAuthoredRace(msg.race, msg.course) ? msg.race : null;
-      sourceCourse = cloneCourse(msg.course);
+    sourceCourse = cloneCourse(msg.course);
+    practiceReset = null;
       sourceAuthoredRace = authored;
       sourceTrackName = typeof msg.name === 'string' ? msg.name : 'Custom Race';
       raceStartGrid = authored?.startGrid ?? { slots: 1, spacingM: 1.5, setbackM: 4 };

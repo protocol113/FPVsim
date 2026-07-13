@@ -481,6 +481,16 @@ export class QuadDynamics {
     this.s.batteryVterm = this.openCircuitVoltage();
   }
 
+  /** Clean level practice spawn at an authored NED location and heading. */
+  resetAt(north: number, east: number, yaw: number, heightAboveGround = 0.05): void {
+    this.reset(heightAboveGround);
+    this.s.position[0] = north;
+    this.s.position[1] = east;
+    const groundHeight = this.terrain.heightAtWorld(east, -north);
+    this.s.position[2] = -groundHeight - Math.max(heightAboveGround, this.p.groundHalfExtents[2]);
+    qSet(this.s.quat, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2));
+  }
+
   private openCircuitVoltage(): number {
     const p = this.p;
     const perCell =

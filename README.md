@@ -21,6 +21,7 @@ npm run dev          # http://localhost:5173  (Chrome recommended)
 - **W/S** — throttle up/down · **arrows** — roll/pitch · **A/D** — yaw
 - **Gamepad** — plug in and wiggle sticks; mapping/calibration in the panel
 - **R** — reset after a crash
+- **L** — save the current disarmed location/heading as the practice reset point
 - **`** (backtick) — debug panel: view settings, gamepad mapping,
   **Betaflight CLI paste box** (paste your own diff, `save` persists),
   blackbox `.BFL` download
@@ -30,6 +31,12 @@ migrate once to that sharper baseline. **Render sharpness** ranges from 50–200
 and shows the actual internal pixel dimensions. Device pixel ratio is bounded
 at 2.5× and the full lens/MSAA pipeline at 8.3 megapixels, so high-DPI or 4K
 displays cannot accidentally request an unbounded render target.
+
+For repeated freestyle or obstacle practice, disarm at a location and press
+**L** (or CONFIG → Set here). Subsequent **R** resets return there level,
+repaired, and resting at the correct local terrain height. Clear restores the
+default pad. Practice resets are session-local, invalidated by world changes,
+and never override an authored race grid or multiplayer room.
 
 Damage is independently configurable from bounce/crash behavior. Choose **Off**
 (immediately repairs and prevents prop, arm, and optical failures), **Forgiving**
