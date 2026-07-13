@@ -68,6 +68,20 @@ same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
 (SharedArrayBuffer requirement). The tuning bridge and telemetry are
 dev-server features and are inert in static builds.
 
+### Multiplayer relay
+
+The development server includes a room relay at `/__multiplayer`. A deployed
+static build can run the same lightweight service separately:
+
+```sh
+cd sim
+npm run multiplayer     # port 5174 by default
+```
+
+Set `FPVSIM_MULTIPLAYER_PORT` to change its port. Flight control and physics
+remain local to each pilot; the relay carries validated lobby and pose state,
+so network jitter never enters Betaflight's 8 kHz loop.
+
 ## Tests
 
 ```sh

@@ -1,6 +1,7 @@
 import { defineConfig, Plugin, ViteDevServer } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { attachMultiplayerRelay } from './multiplayer-relay';
 
 // COOP/COEP headers are required from the first commit: SharedArrayBuffer
 // (and therefore the whole FC/physics worker architecture) is unavailable
@@ -94,8 +95,19 @@ function tuningBridge(): Plugin {
   };
 }
 
+function multiplayerRelay(): Plugin {
+  return {
+    name: 'fpvsim-multiplayer-relay',
+    configureServer(server: ViteDevServer) {
+      if (!server.httpServer) return;
+      attachMultiplayerRelay(server.httpServer);
+      server.config.logger.info('[multiplayer] room relay available at /__multiplayer');
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [tuningBridge()],
+  plugins: [tuningBridge(), multiplayerRelay()],
   server: { headers: coiHeaders },
   preview: { headers: coiHeaders },
   build: { target: 'es2022' },

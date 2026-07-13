@@ -1,0 +1,146 @@
+export const MULTIPLAYER_PROTOCOL_VERSION = 1;
+export const MAX_ROOM_PILOTS = 12;
+export const SNAPSHOT_RATE_HZ = 30;
+
+export type Vec3Tuple = readonly [number, number, number];
+export type QuatTuple = readonly [number, number, number, number];
+
+export interface LobbyRules {
+  trackId: string;
+  trackHash: string;
+  raceMode: 'practice' | 'qualify' | 'time-trial' | 'race';
+  laps: number;
+  aircraft: 'open-5' | 'pro-spec' | 'aer';
+  terrain: 'flat' | 'rolling' | 'alpine' | 'dunes';
+  damage: 'off' | 'forgiving' | 'realistic' | 'custom';
+}
+
+export interface PilotSnapshot {
+  sequence: number;
+  clientTimeMs: number;
+  position: Vec3Tuple;
+  rotation: QuatTuple;
+  velocity: Vec3Tuple;
+  angularVelocity: Vec3Tuple;
+  armed: boolean;
+  crashed: boolean;
+}
+
+export type ClientMessage =
+  | { type: 'create'; version: number; pilotName: string; rules: LobbyRules }
+  | { type: 'join'; version: number; roomCode: string; pilotName: string }
+  | { type: 'ready'; ready: boolean }
+  | { type: 'rules'; rules: LobbyRules }
+  | { type: 'snapshot'; snapshot: PilotSnapshot }
+  | { type: 'start'; serverTimeMs: number }
+  | { type: 'leave' }
+  | { type: 'ping'; nonce: number; clientTimeMs: number };
+
+export interface RoomPilot {
+  id: string;
+  name: string;
+  ready: boolean;
+  host: boolean;
+}
+
+export type ServerMessage =
+  | { type: 'welcome'; pilotId: string; roomCode: string; host: boolean; rules: LobbyRules; pilots: RoomPilot[] }
+  | { type: 'roster'; pilots: RoomPilot[] }
+  | { type: 'rules'; rules: LobbyRules }
+  | { type: 'snapshot'; pilotId: string; snapshot: PilotSnapshot }
+  | { type: 'start'; serverTimeMs: number }
+  | { type: 'pilot-left'; pilotId: string }
+  | { type: 'pong'; nonce: number; clientTimeMs: number; serverTimeMs: number }
+  | { type: 'error'; code: string; message: string };
+
+type JsonObject = Record<string, unknown>;
+
+function object(value: unknown): JsonObject | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as JsonObject
+    : null;
+}
+
+function finite(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+}
+
+function integer(value: unknown, min: number, max: number): value is number {
+  return finite(value, min, max) && Number.isInteger(value);
+}
+
+function text(value: unknown, min: number, max: number): value is string {
+  return typeof value === 'string' && value.length >= min && value.length <= max;
+}
+
+function tuple(value: unknown, length: 3 | 4, magnitude: number): value is number[] {
+  return Array.isArray(value) && value.length === length && value.every((v) => finite(v, -magnitude, magnitude));
+}
+
+export function cleanPilotName(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+}
+
+export function normalizeRoomCode(value: string): string {
+  return value.toUpperCase().replace(/[^A-Z2-9]/g, '').slice(0, 6);
+}
+
+export function isLobbyRules(value: unknown): value is LobbyRules {
+  const v = object(value);
+  if (!v) return false;
+  return text(v.trackId, 1, 64)
+    && text(v.trackHash, 1, 128)
+    && ['practice', 'qualify', 'time-trial', 'race'].includes(String(v.raceMode))
+    && integer(v.laps, 1, 99)
+    && ['open-5', 'pro-spec', 'aer'].includes(String(v.aircraft))
+    && ['flat', 'rolling', 'alpine', 'dunes'].includes(String(v.terrain))
+    && ['off', 'forgiving', 'realistic', 'custom'].includes(String(v.damage));
+}
+
+export function isPilotSnapshot(value: unknown): value is PilotSnapshot {
+  const v = object(value);
+  if (!v) return false;
+  if (!integer(v.sequence, 0, 0x7fffffff) || !finite(v.clientTimeMs, 0, 1e15)) return false;
+  if (!tuple(v.position, 3, 100_000) || !tuple(v.rotation, 4, 1.001)) return false;
+  if (!tuple(v.velocity, 3, 1_000) || !tuple(v.angularVelocity, 3, 1_000)) return false;
+  if (typeof v.armed !== 'boolean' || typeof v.crashed !== 'boolean') return false;
+  const q = v.rotation;
+  const normSquared = q.reduce((sum, component) => sum + component * component, 0);
+  return normSquared >= 0.81 && normSquared <= 1.21;
+}
+
+export function parseClientMessage(raw: string): ClientMessage | null {
+  if (raw.length > 16_384) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  const v = object(parsed);
+  if (!v || typeof v.type !== 'string') return null;
+  switch (v.type) {
+    case 'create': {
+      const name = typeof v.pilotName === 'string' ? cleanPilotName(v.pilotName) : '';
+      return v.version === MULTIPLAYER_PROTOCOL_VERSION && name && isLobbyRules(v.rules)
+        ? { type: 'create', version: v.version, pilotName: name, rules: v.rules }
+        : null;
+    }
+    case 'join': {
+      const name = typeof v.pilotName === 'string' ? cleanPilotName(v.pilotName) : '';
+      const code = typeof v.roomCode === 'string' ? normalizeRoomCode(v.roomCode) : '';
+      return v.version === MULTIPLAYER_PROTOCOL_VERSION && name && code.length === 6
+        ? { type: 'join', version: v.version, roomCode: code, pilotName: name }
+        : null;
+    }
+    case 'ready': return typeof v.ready === 'boolean' ? { type: 'ready', ready: v.ready } : null;
+    case 'rules': return isLobbyRules(v.rules) ? { type: 'rules', rules: v.rules } : null;
+    case 'snapshot': return isPilotSnapshot(v.snapshot) ? { type: 'snapshot', snapshot: v.snapshot } : null;
+    case 'start': return finite(v.serverTimeMs, 0, 1e15) ? { type: 'start', serverTimeMs: v.serverTimeMs } : null;
+    case 'leave': return { type: 'leave' };
+    case 'ping': return integer(v.nonce, 0, 0x7fffffff) && finite(v.clientTimeMs, 0, 1e15)
+      ? { type: 'ping', nonce: v.nonce, clientTimeMs: v.clientTimeMs }
+      : null;
+    default: return null;
+  }
+}
+
+export function encodeMessage(message: ClientMessage | ServerMessage): string {
+  return JSON.stringify(message);
+}
