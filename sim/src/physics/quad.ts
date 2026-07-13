@@ -177,6 +177,7 @@ export class QuadDynamics {
   private groundSkimTravel = 0;
   private groundCatchCooldownRemaining = 0;
   private impactDamageSequence = 0;
+  private cameraDamageCooldownRemaining = 0;
 
   /** A glancing arm/prop contact sheds RPM from the nearest rotor without
    * permanently killing it. Normal motor torque then governs recovery. */
@@ -207,7 +208,10 @@ export class QuadDynamics {
     // Only forward/nose contacts can directly reach the FPV lens or shift its
     // threaded focus. A deterministic hash gives replayable "chance" without
     // introducing Math.random into the physics path.
-    if (contactBody[0] > p.armLength * 0.18 && equivalentDeltaSpeed > p.lensCrackThreshold) {
+    if (this.cameraDamageCooldownRemaining <= 0
+      && contactBody[0] > p.armLength * 0.18
+      && equivalentDeltaSpeed > p.lensCrackThreshold) {
+      this.cameraDamageCooldownRemaining = p.cameraDamageCooldown;
       this.impactDamageSequence++;
       let h = (Math.imul(this.impactDamageSequence, 0x9e3779b1)
         ^ Math.imul(Math.round(contactBody[1] * 1000), 0x85ebca6b)
@@ -410,6 +414,7 @@ export class QuadDynamics {
     this.s.lensCrackSeverity = 0;
     this.s.cameraDefocus = 0;
     this.impactDamageSequence = 0;
+    this.cameraDamageCooldownRemaining = 0;
     this.propAzimuth.fill(0);
     this.s.grassSnagged = [false, false, false, false];
     this.grassClearTime.fill(0);
@@ -445,6 +450,7 @@ export class QuadDynamics {
     const p = this.p;
     const s = this.s;
     this.groundCatchCooldownRemaining = Math.max(0, this.groundCatchCooldownRemaining - dt);
+    this.cameraDamageCooldownRemaining = Math.max(0, this.cameraDamageCooldownRemaining - dt);
 
     // ---- battery terminal voltage from last step's current (1-step lag) ----
     const vOC = this.openCircuitVoltage();

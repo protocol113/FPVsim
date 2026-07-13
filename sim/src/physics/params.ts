@@ -108,6 +108,7 @@ export interface PhysicsParams {
   lensCrackThreshold: number; // forward impact delta-v before lens damage is possible
   lensCrackChance: number; // deterministic probability scale at threshold excess
   cameraDefocusChance: number; // rarer focus-shift probability scale
+  cameraDamageCooldown: number; // one optical roll per physical impact episode, s
 }
 
 export const defaultParams: PhysicsParams = {
@@ -200,9 +201,10 @@ export const defaultParams: PhysicsParams = {
   propImbalanceForceScale: 0.012,
   armDelaminationThreshold: 4.0,
   armDelaminationGain: 0.09,
-  lensCrackThreshold: 4.5,
-  lensCrackChance: 0.272,
-  cameraDefocusChance: 0.04675,
+  lensCrackThreshold: 5.5,
+  lensCrackChance: 0.10,
+  cameraDefocusChance: 0.01,
+  cameraDamageCooldown: 0.25,
 };
 
 /** Deep-merge a partial (e.g. parsed params.json) over defaults. */

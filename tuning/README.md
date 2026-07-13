@@ -114,9 +114,10 @@ pattern is reproducible for feel comparisons.
 | `propImbalanceForceScale` | 0.012 | – | Fraction of theoretical rotor mass-imbalance force transmitted through blade flex, bearings, and frame compliance into the rigid body. Higher makes damaged props visibly shake the camera/body; force follows actual rotor phase and RPM², so filters cannot remove the physical motion. |
 | `armDelaminationThreshold` | 4.0 | m/s equivalent | Arm impact severity where carbon laminate starts becoming locally compliant. Delamination is persistent until reset/repair. |
 | `armDelaminationGain` | 0.09 | damage/(m/s) | How quickly a hard arm impact accumulates delamination. A loose arm lowers its structural mode from about 380 toward 190 Hz and increases resonance when motor RPM crosses it. |
-| `lensCrackThreshold` | 4.5 | m/s equivalent | Forward/nose impact severity before the FPV lens can crack or shift focus. Side/rear impacts cannot damage the optics. Probability remains very low just above threshold and rises quadratically with impact excess. |
-| `lensCrackChance` | 0.272 | – | Maximum severity-scaled probability of a persistent lens crack on a truly hard eligible strike. The roll is deterministic for repeatable replays. |
-| `cameraDefocusChance` | 0.04675 | – | Much rarer maximum probability that a hard eligible strike shifts the threaded lens focus. Defocus blurs the world canvas while leaving the HUD sharp. |
+| `lensCrackThreshold` | 5.5 | m/s equivalent | Forward/nose impact severity before the FPV lens can crack or shift focus. Side/rear impacts cannot damage the optics. Probability remains very low just above threshold and rises quadratically with impact excess. |
+| `lensCrackChance` | 0.10 | – | Maximum probability of a persistent lens crack even on the hardest eligible strike. The roll is deterministic for repeatable replays. |
+| `cameraDefocusChance` | 0.01 | – | Maximum probability that a hard eligible strike shifts the threaded lens focus. Defocus remains deliberately exceptional. |
+| `cameraDamageCooldown` | 0.25 | s | Collapses the several collider/arm callbacks produced by one crash into one optical-damage roll. Prevents a single impact from multiplying its nominal probability. |
 
 Camera shake is not an arbitrary screen effect. The rigid-body imbalance and
 correlated gyro-rate disturbance reach real Betaflight first; a separate small
