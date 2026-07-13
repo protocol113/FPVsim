@@ -657,7 +657,7 @@ function tick(): void {
       t[TELEM_F32.PHYS_HZ] = physHzAchieved;
       t[TELEM_F32.REALTIME_FACTOR] = physHzAchieved / params.physicsRateHz;
       t[TELEM_F32.VBAT] = q.batteryVterm;
-      t[TELEM_F32.SOC] = q.batterySoC;
+      t[TELEM_F32.SOC] = Math.max(0, q.batterySoC); // over-discharge shows as 0%
       t[TELEM_F32.CURRENT] = q.batteryCurrentLp;
       t[TELEM_F32.MAH] = q.mahDrawn;
       for (let i = 0; i < 4; i++) {

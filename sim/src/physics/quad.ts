@@ -521,19 +521,42 @@ export class QuadDynamics {
     return N[i - 1] + f * (N[i] - N[i - 1]);
   }
 
+  // Over-discharge region: SoC 0 is the 3.30 V/cell resting knee, not a wall.
+  // Real cells keep delivering a few percent past it while the voltage
+  // collapses toward chemistry-damage territory; without this the sim finds
+  // a stable low-voltage plateau and flies forever. The pack is fully dead
+  // (and would be permanently damaged) at OVERDISCHARGE_SOC.
+  private static readonly OVERDISCHARGE_SOC = -0.05;
+  private static readonly CELL_DEAD_V = 1.9;
+
   private openCircuitVoltage(): number {
     const p = this.p;
-    const perCell = p.cellVoltageEmpty
-      + (p.cellVoltageFull - p.cellVoltageEmpty) * this.ocvNorm(this.s.batterySoC);
+    const soc = this.s.batterySoC;
+    let perCell: number;
+    if (soc < 0) {
+      // past empty: plunge from the resting knee toward dead
+      const depth = Math.min(soc / QuadDynamics.OVERDISCHARGE_SOC, 1);
+      perCell = p.cellVoltageEmpty
+        - (p.cellVoltageEmpty - QuadDynamics.CELL_DEAD_V) * depth;
+    } else {
+      perCell = p.cellVoltageEmpty
+        + (p.cellVoltageFull - p.cellVoltageEmpty) * this.ocvNorm(soc);
+    }
     return perCell * p.batteryCells;
   }
 
-  /** Cell resistance multiplier: climbs below the low-SoC knee (tired pack). */
+  /** Cell resistance multiplier: climbs below the low-SoC knee (tired pack),
+   *  and runs away through over-discharge — a dying cell cannot source amps,
+   *  which is what finally puts the quad on the ground rather than letting an
+   *  overpowered build hover forever on a destroyed pack. */
   private socResistanceScale(): number {
     const p = this.p;
     const knee = Math.max(p.lowSocKnee, 1e-3);
-    const depth = Math.min(Math.max((knee - this.s.batterySoC) / knee, 0), 1);
-    return 1 + (p.lowSocRScale - 1) * Math.pow(depth, 1.5);
+    const depth = Math.min(Math.max((knee - this.s.batterySoC) / knee, 0), 1.5);
+    const scale = 1 + (p.lowSocRScale - 1) * Math.pow(depth, 1.5);
+    if (this.s.batterySoC >= 0) return scale;
+    const over = Math.min(this.s.batterySoC / QuadDynamics.OVERDISCHARGE_SOC, 1);
+    return scale * (1 + 5 * over);
   }
 
   /** Kv in SI: rad/s per volt. */
@@ -813,7 +836,11 @@ export class QuadDynamics {
     s.batteryVrc1 += ((s.batteryCurrentLp * r1 - s.batteryVrc1) / p.batteryTau1S) * dt;
     s.batteryVrc2 += ((s.batteryCurrentLp * r2 - s.batteryVrc2) / p.batteryTau2S) * dt;
     s.batterySoC -= (packCurrent / (3600 * p.batteryCapacityAh)) * dt;
-    if (s.batterySoC < 0) s.batterySoC = 0;
+    // no wall at "empty": the pack over-discharges through the collapse
+    // region until fully dead (see OVERDISCHARGE_SOC)
+    if (s.batterySoC < QuadDynamics.OVERDISCHARGE_SOC) {
+      s.batterySoC = QuadDynamics.OVERDISCHARGE_SOC;
+    }
     s.mahDrawn += (packCurrent * dt * 1000) / 3600;
 
     // ---- linear dynamics ----

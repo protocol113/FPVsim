@@ -135,6 +135,29 @@ describe('battery gate: real-LiPo sag dynamics', () => {
     expect(tiredPull.endV / 6).toBeLessThan(3.45);
   });
 
+  it('a depleted pack dies for real — no eternal low-voltage plateau', () => {
+    // Owner report 2026-07-13: voltage reached ~14.6 V and hovered there
+    // forever under continuous WOT. Real cells collapse once past usable
+    // capacity. Start near empty and hold wide open until it dies.
+    const quad = makeQuad();
+    quad.s.batterySoC = 0.06;
+    run(quad, 1.0, 3);
+    const vMid = quad.s.batteryVterm;
+    run(quad, 1.0, 5);
+    const vLater = quad.s.batteryVterm;
+    run(quad, 1.0, 15);
+    const vDead = quad.s.batteryVterm;
+    // eslint-disable-next-line no-console
+    console.log(`depletion: 3s=${vMid.toFixed(1)}V, 8s=${vLater.toFixed(1)}V, 23s=${vDead.toFixed(1)}V, SoC=${quad.s.batterySoC.toFixed(3)}`);
+    // it keeps falling through the old ~14.6 V plateau…
+    expect(vLater).toBeLessThan(vMid - 0.3);
+    // …to genuinely dead (≤2.2 V/cell), where thrust can no longer hover
+    expect(vDead).toBeLessThan(2.2 * 6);
+    const weight = defaultParams.mass * defaultParams.gravity;
+    const totalThrust = [0, 1, 2, 3].reduce((a, i) => a + quad.out.thrust[i], 0);
+    expect(totalThrust).toBeLessThan(weight);
+  });
+
   it('instant ohmic sag of a fresh pack matches real IR math (~2 V per 100 A)', () => {
     const quad = makeQuad();
     quad.s.batteryCurrentLp = 100; // force known smoothed current
