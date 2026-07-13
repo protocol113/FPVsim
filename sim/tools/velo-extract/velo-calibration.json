@@ -1,0 +1,1352 @@
+{
+ "_DefaultMGPRF.glb": {
+  "key": "Gate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": true
+ },
+ "_DefaultMGP4MFlag.glb": {
+  "key": "Flag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": true
+ },
+ "_DefaultMGPRFWindow.glb": {
+  "key": "GateWindow",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": true
+ },
+ "_DefaultMGPSquareTall1.glb": {
+  "key": "DefaultMGPSquareTall1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMGPSquareTall3.glb": {
+  "key": "DefaultMGPSquareTall3",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMGPTallRF1.glb": {
+  "key": "DefaultMGPTallRF1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMGPTallRF2.glb": {
+  "key": "DefaultMGPTallRF2",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMGPTallRF3.glb": {
+  "key": "DefaultMGPTallRF3",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMultiGPSquareFinish.glb": {
+  "key": "DefaultMultiGPSquareFinish",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMultiGPSquareTall.glb": {
+  "key": "DefaultMultiGPSquareTall",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMultiGPSquareWindow.glb": {
+  "key": "DefaultMultiGPSquareWindow",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": true
+ },
+ "_CobraGate.glb": {
+  "key": "CobraGate",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": true
+ },
+ "_DDC_Gate1.glb": {
+  "key": "DDC_Gate1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DDC_Gate2.glb": {
+  "key": "DDC_Gate2",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DDC_Gate3.glb": {
+  "key": "DDC_Gate3",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DDC_Gate4.glb": {
+  "key": "DDC_Gate4",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DDC_Gate5.glb": {
+  "key": "DDC_Gate5",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DDC_Gate6.glb": {
+  "key": "DDC_Gate6",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DDC_Gate7.glb": {
+  "key": "DDC_Gate7",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DDC_Gate8.glb": {
+  "key": "DDC_Gate8",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultAirGateFF.glb": {
+  "key": "DefaultAirGateFF",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultAirGateFO.glb": {
+  "key": "DefaultAirGateFO",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultAlignFlag.glb": {
+  "key": "DefaultAlignFlag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultAlignFlagInverted.glb": {
+  "key": "DefaultAlignFlagInverted",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultAlignGateRed.glb": {
+  "key": "DefaultAlignGateRed",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultAlignGateYellow.glb": {
+  "key": "DefaultAlignGateYellow",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultAnimatedHoop.glb": {
+  "key": "DefaultAnimatedHoop",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultAnimatedRingGate.glb": {
+  "key": "DefaultAnimatedRingGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasCircle.glb": {
+  "key": "DefaultCanvasCircle",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasCircleB.glb": {
+  "key": "DefaultCanvasCircleB",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasCircleG.glb": {
+  "key": "DefaultCanvasCircleG",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasCircleP.glb": {
+  "key": "DefaultCanvasCircleP",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasCircleR.glb": {
+  "key": "DefaultCanvasCircleR",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasGate.glb": {
+  "key": "DefaultCanvasGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasGate1.glb": {
+  "key": "DefaultCanvasGate1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasGateB.glb": {
+  "key": "DefaultCanvasGateB",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasGateG.glb": {
+  "key": "DefaultCanvasGateG",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasGateP.glb": {
+  "key": "DefaultCanvasGateP",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultCanvasGateR.glb": {
+  "key": "DefaultCanvasGateR",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlag.glb": {
+  "key": "DefaultFlag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlag1.glb": {
+  "key": "DefaultFlag1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlagB.glb": {
+  "key": "DefaultFlagB",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlagG.glb": {
+  "key": "DefaultFlagG",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlagGate.glb": {
+  "key": "DefaultFlagGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlagGate1.glb": {
+  "key": "DefaultFlagGate1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlagGateMultiGP.glb": {
+  "key": "DefaultFlagGateMultiGP",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlagMultiGP.glb": {
+  "key": "DefaultFlagMultiGP",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlagP.glb": {
+  "key": "DefaultFlagP",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultFlagR.glb": {
+  "key": "DefaultFlagR",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultHoop.glb": {
+  "key": "DefaultHoop",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultHoop1.glb": {
+  "key": "DefaultHoop1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultHoopB.glb": {
+  "key": "DefaultHoopB",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultHoopG.glb": {
+  "key": "DefaultHoopG",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultHoopP.glb": {
+  "key": "DefaultHoopP",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultHoopR.glb": {
+  "key": "DefaultHoopR",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultIrisGate.glb": {
+  "key": "DefaultIrisGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMarquee.glb": {
+  "key": "DefaultMarquee",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMibiGate.glb": {
+  "key": "DefaultMibiGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultMultiGPSquare.glb": {
+  "key": "DefaultMultiGPSquare",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultPylon.glb": {
+  "key": "DefaultPylon",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultPylon1.glb": {
+  "key": "DefaultPylon1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultPylonGate.glb": {
+  "key": "DefaultPylonGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultPylonGate1.glb": {
+  "key": "DefaultPylonGate1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultRRTriangleFlag2.glb": {
+  "key": "DefaultRRTriangleFlag2",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultRaisedGate.glb": {
+  "key": "DefaultRaisedGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultSLDive.glb": {
+  "key": "DefaultSLDive",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultSLFlag.glb": {
+  "key": "DefaultSLFlag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultSLFlagStatic.glb": {
+  "key": "DefaultSLFlagStatic",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultSLGate.glb": {
+  "key": "DefaultSLGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultSLHurdle.glb": {
+  "key": "DefaultSLHurdle",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultSLTall1.glb": {
+  "key": "DefaultSLTall1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultSLTall2.glb": {
+  "key": "DefaultSLTall2",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultSLTall3.glb": {
+  "key": "DefaultSLTall3",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultSLWindow.glb": {
+  "key": "DefaultSLWindow",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultTube.glb": {
+  "key": "DefaultTube",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultVelo4MFlag.glb": {
+  "key": "DefaultVelo4MFlag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DefaultVerticalTriangle.glb": {
+  "key": "DefaultVerticalTriangle",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_FPVRFlag.glb": {
+  "key": "FPVRFlag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_FPVRGate.glb": {
+  "key": "FPVRGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_HoverSpeedAirGate.glb": {
+  "key": "HoverSpeedAirGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_InflatableGate.glb": {
+  "key": "InflatableGate",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_KDRA_Gate.glb": {
+  "key": "KDRA_Gate",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_PipeGate.glb": {
+  "key": "PipeGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBAirGate.glb": {
+  "key": "RBAirGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBAirGate1.glb": {
+  "key": "RBAirGate1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBFireGate.glb": {
+  "key": "RBFireGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBFireGate1.glb": {
+  "key": "RBFireGate1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBGate01.glb": {
+  "key": "RBGate01",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBGate02.glb": {
+  "key": "RBGate02",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBGate03.glb": {
+  "key": "RBGate03",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBHexGateBlue.glb": {
+  "key": "RBHexGateBlue",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBHexGateRed.glb": {
+  "key": "RBHexGateRed",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBHexGateYellow.glb": {
+  "key": "RBHexGateYellow",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBLaserGate.glb": {
+  "key": "RBLaserGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_RBWaterGate.glb": {
+  "key": "RBWaterGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_VRL_Gate1.glb": {
+  "key": "VRL_Gate1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_VRL_Gate2.glb": {
+  "key": "VRL_Gate2",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_VRL_Gate4.glb": {
+  "key": "VRL_Gate4",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_VRL_Gate5.glb": {
+  "key": "VRL_Gate5",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_VRL_Gate7.glb": {
+  "key": "VRL_Gate7",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_WDCGate.glb": {
+  "key": "WDCGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_XFlyGate.glb": {
+  "key": "XFlyGate",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_canvasGate.glb": {
+  "key": "canvasGate",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_BatteryCharge1.glb": {
+  "key": "BatteryCharge1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_BatteryCharge2.glb": {
+  "key": "BatteryCharge2",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_InflatableChicane.glb": {
+  "key": "InflatableChicane",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_InflatableDouble.glb": {
+  "key": "InflatableDouble",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_InflatablePerfect.glb": {
+  "key": "InflatablePerfect",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_InflatableTV.glb": {
+  "key": "InflatableTV",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_KDRA_Dive.glb": {
+  "key": "KDRA_Dive",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_KDRA_Pylon1.glb": {
+  "key": "KDRA_Pylon1",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_KDRA_Pylon2.glb": {
+  "key": "KDRA_Pylon2",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_KwadTower.glb": {
+  "key": "KwadTower",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_PopupBlue.glb": {
+  "key": "PopupBlue",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_PopupWhite.glb": {
+  "key": "PopupWhite",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": true
+ },
+ "_QuadcoptersTower.glb": {
+  "key": "QuadcoptersTower",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": true
+ },
+ "_RRArch.glb": {
+  "key": "RRArch",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_WDRL-Tower.glb": {
+  "key": "WDRL_Tower",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_XFlyPylon.glb": {
+  "key": "XFlyPylon",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_race-flag.glb": {
+  "key": "race_flag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DDCFlag1.glb": {
+  "key": "DDCFlag1",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_DDCFlag2.glb": {
+  "key": "DDCFlag2",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_Flag.glb": {
+  "key": "FlagModel",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_IDroneFlag.glb": {
+  "key": "IDroneFlag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_Race Flag.glb": {
+  "key": "RaceFlag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_UvifyFlag.glb": {
+  "key": "UvifyFlag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_XFlyFlag.glb": {
+  "key": "XFlyFlag",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_KDRA_Finish.glb": {
+  "key": "KDRA_Finish",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_KDRA_Start.glb": {
+  "key": "KDRA_Start",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_PopupFinish.glb": {
+  "key": "PopupFinish",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_RRArchFinish.glb": {
+  "key": "RRArchFinish",
+  "rotation": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": null
+ },
+ "_KDRA_Hoop.glb": {
+  "key": "KDRA_Hoop",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_KDRA_Tall.glb": {
+  "key": "KDRA_Tall",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_QuadcoptersHigh.glb": {
+  "key": "QuadcoptersHigh",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ },
+ "_QuadcoptersHigh1.glb": {
+  "key": "QuadcoptersHigh1",
+  "rotation": [
+   -1.5707963267948966,
+   0.0,
+   0.0
+  ],
+  "yOffset": -0.5,
+  "good": false
+ }
+}

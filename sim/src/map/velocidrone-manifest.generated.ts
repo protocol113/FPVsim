@@ -5,7 +5,7 @@
  * vertices, or VelociDrone's own trigger volume x1.6), and primitive box
  * colliders from occupancy-grid decomposition with the aperture carved out.
  * Hand-tuned overrides live in velocidrone-meshes.ts and win on merge.
- * Snapshot 2026-07-13: 141 assets.
+ * Snapshot 2026-07-13: 140 assets.
  */
 import type { VelocidroneMeshSpec } from './velocidrone-meshes';
 
@@ -33,7 +33,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [1.605, 3.909, -0.612], size: [0.672, 0.224, 0.672] },
     { kind: 'box', center: [0.038, 2.231, 0.06], size: [3.806, 4.477, 3.806] },
   ] },
-  'ASL_Finish': { file: 'ASL_Finish.glb', sizeM: 4.009, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 2.249, center: [0.0, 1.25, 0.0] },
+  'ASL_Finish': { file: 'ASL_Finish.glb', sizeM: 4.009, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.0, 2.795, -1.409], size: [0.516, 0.5, 0.8] },
     { kind: 'box', center: [0.0, 2.795, 1.391], size: [0.516, 0.5, 0.8] },
@@ -49,7 +49,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.0, 2.745, 0.841], size: [0.516, 0.6, 0.1] },
     { kind: 'box', center: [0.0, 0.095, -1.759], size: [0.516, 0.1, 0.5] },
   ] },
-  'ASL_Gate': { file: 'ASL_Gate.glb', sizeM: 3.526, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 2.249, center: [0.0, 1.0, 0.0] },
+  'ASL_Gate': { file: 'ASL_Gate.glb', sizeM: 3.526, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.0, 2.226, 1.282], size: [0.513, 0.383, 1.0] },
     { kind: 'box', center: [0.0, 2.276, -1.118], size: [0.513, 0.483, 0.8] },
@@ -80,7 +80,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.0, 0.529, 0.945], size: [0.573, 0.5, 0.5] },
     { kind: 'box', center: [0.0, 0.829, -0.955], size: [0.573, 0.5, 0.5] },
   ] },
-  'ASL_Pylon1': { file: 'ASL_Pylon1.glb', sizeM: 4.924, rotateX: -Math.PI / 2, aperture: { width: 10.137, height: 1.307, center: [3.135, 3.17, -0.256] },
+  'ASL_Pylon1': { file: 'ASL_Pylon1.glb', sizeM: 4.924, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [-0.319, 0.385, 0.064], size: [0.246, 0.739, 0.985] },
     { kind: 'box', center: [0.05, 4.571, 0.064], size: [0.492, 0.739, 0.492] },
@@ -103,7 +103,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.296, 1.37, 0.187], size: [0.492, 0.246, 0.246] },
     { kind: 'box', center: [0.05, 2.356, 0.187], size: [0.984, 3.693, 0.738] },
   ] },
-  'ASL_Pylon2': { file: 'ASL_Pylon2.glb', sizeM: 4.94, rotateX: -Math.PI / 2, aperture: { width: 10.137, height: 1.307, center: [3.135, 3.17, -0.256] },
+  'ASL_Pylon2': { file: 'ASL_Pylon2.glb', sizeM: 4.94, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [-0.32, 0.387, 0.064], size: [0.247, 0.741, 0.988] },
     { kind: 'box', center: [0.05, 4.586, 0.064], size: [0.494, 0.741, 0.494] },
@@ -126,7 +126,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.297, 1.375, 0.188], size: [0.494, 0.247, 0.247] },
     { kind: 'box', center: [0.05, 2.363, 0.188], size: [0.988, 3.705, 0.741] },
   ] },
-  'ASL_Start': { file: 'ASL_Start.glb', sizeM: 4.379, rotateX: -Math.PI / 2, aperture: { width: 1.987, height: 2.793, center: [0.0, 1.2, 0.0] },
+  'ASL_Start': { file: 'ASL_Start.glb', sizeM: 4.379, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.0, 2.803, 1.566], size: [0.637, 0.637, 0.8] },
     { kind: 'box', center: [0.0, 2.803, -0.484], size: [0.637, 0.637, 0.7] },
@@ -165,7 +165,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.0, 1.953, 1.54], size: [0.513, 0.3, 0.6] },
     { kind: 'box', center: [0.0, 4.753, 1.34], size: [0.513, 0.7, 0.4] },
   ] },
-  'AirbotGate': { file: 'AirbotGate.glb', sizeM: 12.585, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 1.744, center: [0.0, 0.003, 0.0] },
+  'AirbotGate': { file: 'AirbotGate.glb', sizeM: 12.585, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.041, 2.174, 0.0], size: [0.629, 0.629, 5.034] },
     { kind: 'box', center: [0.041, 0.287, -2.832], size: [0.629, 0.629, 1.888] },
@@ -234,7 +234,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.008, 2.658, 2.363], size: [1.181, 0.591, 2.363] },
     { kind: 'box', center: [0.008, 0.0, 0.0], size: [1.182, 11.815, 10.633] },
   ] },
-  'CobraGate': { file: 'CobraGate.glb', sizeM: 12.585, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 1.744, center: [0.0, 0.003, 0.0] },
+  'CobraGate': { file: 'CobraGate.glb', sizeM: 12.585, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.041, 2.174, 0.0], size: [0.629, 0.629, 5.034] },
     { kind: 'box', center: [0.041, 0.287, -2.832], size: [0.629, 0.629, 1.888] },
@@ -330,7 +330,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.778, 2.575, 1.608], size: [1.803, 0.3, 0.3] },
     { kind: 'box', center: [0.027, 3.176, 0.106], size: [2.704, 5.708, 3.305] },
   ] },
-  'DDC_Gate2': { file: 'DDC_Gate2.glb', sizeM: 2.994, aperture: { width: 1.6, height: 1.6, center: [0.0, 0.73, 0.0] },
+  'DDC_Gate2': { file: 'DDC_Gate2.glb', sizeM: 2.994,
   colliders: [
     { kind: 'box', center: [0.053, 0.15, -1.347], size: [1.198, 0.299, 0.299] },
     { kind: 'box', center: [0.053, 0.15, 1.347], size: [1.198, 0.299, 0.299] },
@@ -353,7 +353,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.021, 1.721, -0.823], size: [0.449, 0.15, 0.15] },
     { kind: 'box', center: [-0.021, 1.048, 0.0], size: [0.45, 1.497, 2.994] },
   ] },
-  'DDC_Gate3': { file: 'DDC_Gate3.glb', sizeM: 2.994, aperture: { width: 1.6, height: 1.6, center: [0.0, 0.73, 0.0] },
+  'DDC_Gate3': { file: 'DDC_Gate3.glb', sizeM: 2.994,
   colliders: [
     { kind: 'box', center: [0.053, 0.15, -1.347], size: [1.198, 0.299, 0.299] },
     { kind: 'box', center: [0.053, 0.15, 1.347], size: [1.198, 0.299, 0.299] },
@@ -376,7 +376,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.021, 1.721, -0.823], size: [0.449, 0.15, 0.15] },
     { kind: 'box', center: [-0.021, 1.048, 0.0], size: [0.45, 1.497, 2.994] },
   ] },
-  'DDC_Gate4': { file: 'DDC_Gate4.glb', sizeM: 4.0, aperture: { width: 10.137, height: 10.137, center: [1.39, 3.17, -0.57] },
+  'DDC_Gate4': { file: 'DDC_Gate4.glb', sizeM: 4.0,
   colliders: [
     { kind: 'box', center: [0.0, 0.1, 0.1], size: [0.4, 0.2, 1.8] },
     { kind: 'box', center: [0.0, 0.3, -0.0], size: [0.4, 0.2, 1.6] },
@@ -458,7 +458,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.052, 4.4, -0.528], size: [0.676, 0.676, 0.338] },
     { kind: 'box', center: [0.052, 3.723, -0.021], size: [0.676, 6.087, 3.382] },
   ] },
-  'DDC_Gate8': { file: 'DDC_Gate8.glb', sizeM: 3.5, aperture: { width: 1.6, height: 1.6, center: [0.0, 0.73, 0.0] },
+  'DDC_Gate8': { file: 'DDC_Gate8.glb', sizeM: 3.5,
   colliders: [
     { kind: 'box', center: [0.0, 1.05, -1.529], size: [2.8, 0.7, 0.175] },
     { kind: 'box', center: [0.088, 2.363, 0.484], size: [1.225, 0.175, 1.05] },
@@ -481,7 +481,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.963, 0.263, -1.441], size: [1.575, 0.175, 0.35] },
     { kind: 'box', center: [0.0, 1.313, 0.046], size: [3.5, 2.625, 3.325] },
   ] },
-  'DefaultAirGateFF': { file: 'DefaultAirGateFF.glb', sizeM: 2.973, aperture: { width: 0.864, height: 0.886, center: [0.0, 0.0, 0.0] },
+  'DefaultAirGateFF': { file: 'DefaultAirGateFF.glb', sizeM: 2.973,
   colliders: [
     { kind: 'box', center: [0.0, 1.264, -0.038], size: [2.081, 0.149, 0.149] },
     { kind: 'box', center: [0.0, 1.413, -0.038], size: [1.784, 0.149, 0.149] },
@@ -504,7 +504,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [1.412, 0.075, 0.705], size: [0.149, 0.149, 0.149] },
     { kind: 'box', center: [0.0, 0.522, -0.038], size: [2.973, 0.446, 1.041] },
   ] },
-  'DefaultAirGateFO': { file: 'DefaultAirGateFO.glb', sizeM: 2.973, aperture: { width: 0.864, height: 0.886, center: [0.0, 0.0, 0.0] },
+  'DefaultAirGateFO': { file: 'DefaultAirGateFO.glb', sizeM: 2.973,
   colliders: [
     { kind: 'box', center: [0.0, 1.264, -0.038], size: [2.081, 0.149, 0.149] },
     { kind: 'box', center: [0.0, 1.413, -0.038], size: [1.784, 0.149, 0.149] },
@@ -527,7 +527,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [1.412, 0.075, 0.705], size: [0.149, 0.149, 0.149] },
     { kind: 'box', center: [0.0, 0.522, -0.038], size: [2.973, 0.446, 1.041] },
   ] },
-  'DefaultAlignFlag': { file: 'DefaultAlignFlag.glb', sizeM: 3.991, aperture: { width: 10.137, height: 10.137, center: [-1.39, 3.17, 0.57] },
+  'DefaultAlignFlag': { file: 'DefaultAlignFlag.glb', sizeM: 3.991,
   colliders: [
     { kind: 'box', center: [0.444, 2.65, 0.0], size: [0.7, 1.9, 0.04] },
     { kind: 'box', center: [0.044, 1.8, 0.0], size: [0.1, 2.4, 0.04] },
@@ -543,7 +543,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.344, 3.85, 0.0], size: [0.1, 0.1, 0.04] },
     { kind: 'box', center: [0.544, 1.45, 0.0], size: [0.1, 0.1, 0.04] },
   ] },
-  'DefaultAlignFlagInverted': { file: 'DefaultAlignFlagInverted.glb', sizeM: 3.991, aperture: { width: 10.137, height: 10.137, center: [-1.39, 3.17, 0.57] },
+  'DefaultAlignFlagInverted': { file: 'DefaultAlignFlagInverted.glb', sizeM: 3.991,
   colliders: [
     { kind: 'box', center: [0.444, 2.65, 0.0], size: [0.7, 1.9, 0.04] },
     { kind: 'box', center: [0.044, 1.8, 0.0], size: [0.1, 2.4, 0.04] },
@@ -609,7 +609,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [1.444, 0.099, 0.0], size: [0.1, 0.2, 0.307] },
     { kind: 'box', center: [-1.156, 0.849, 0.0], size: [0.1, 0.1, 0.307] },
   ] },
-  'DefaultAnimatedHoop': { file: 'DefaultAnimatedHoop.glb', sizeM: 4.414, aperture: { width: 3.0, height: 3.034, center: [0.0, 0.07, 0.0] },
+  'DefaultAnimatedHoop': { file: 'DefaultAnimatedHoop.glb', sizeM: 4.414,
   colliders: [
     { kind: 'box', center: [0.039, 2.097, -0.007], size: [0.883, 0.221, 1.324] },
     { kind: 'box', center: [0.039, 0.442, -1.993], size: [0.883, 0.441, 0.441] },
@@ -632,7 +632,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.292, 0.111, -1.0], size: [0.221, 0.221, 0.662] },
     { kind: 'box', center: [0.039, 1.104, -0.007], size: [0.883, 2.207, 4.414] },
   ] },
-  'DefaultAnimatedRingGate': { file: 'DefaultAnimatedRingGate.glb', sizeM: 5.457, aperture: { width: 20.808, height: 20.888, center: [-0.0, 4.421, -0.434] },
+  'DefaultAnimatedRingGate': { file: 'DefaultAnimatedRingGate.glb', sizeM: 5.457,
   colliders: [
     { kind: 'box', center: [-0.069, 0.136, 0.046], size: [1.364, 0.273, 1.091] },
     { kind: 'box', center: [0.067, 2.046, 0.046], size: [0.546, 0.819, 0.546] },
@@ -864,7 +864,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.642, 0.55, 0.0], size: [0.1, 0.1, 0.307] },
     { kind: 'box', center: [0.842, 0.55, 0.0], size: [0.1, 0.1, 0.307] },
   ] },
-  'DefaultFlag': { file: 'DefaultFlag.glb', sizeM: 6.208, aperture: { width: 10.137, height: 10.137, center: [0.57, 3.17, 1.39] },
+  'DefaultFlag': { file: 'DefaultFlag.glb', sizeM: 6.208,
   colliders: [
     { kind: 'box', center: [0.316, 3.011, -1.314], size: [0.049, 3.0, 1.0] },
     { kind: 'box', center: [0.316, 2.411, -0.614], size: [0.049, 1.8, 0.4] },
@@ -889,7 +889,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.316, 1.511, -0.064], size: [0.049, 0.2, 0.1] },
     { kind: 'box', center: [0.316, 5.311, -1.264], size: [0.049, 0.2, 0.1] },
   ] },
-  'DefaultFlag1': { file: 'DefaultFlag1.glb', sizeM: 6.208, aperture: { width: 10.137, height: 10.137, center: [0.57, 3.17, 1.39] },
+  'DefaultFlag1': { file: 'DefaultFlag1.glb', sizeM: 6.208,
   colliders: [
     { kind: 'box', center: [0.316, 3.011, -1.314], size: [0.049, 3.0, 1.0] },
     { kind: 'box', center: [0.316, 2.411, -0.614], size: [0.049, 1.8, 0.4] },
@@ -914,7 +914,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.316, 1.511, -0.064], size: [0.049, 0.2, 0.1] },
     { kind: 'box', center: [0.316, 5.311, -1.264], size: [0.049, 0.2, 0.1] },
   ] },
-  'DefaultFlagB': { file: 'DefaultFlagB.glb', sizeM: 6.208, aperture: { width: 10.137, height: 10.137, center: [0.57, 3.17, 1.39] },
+  'DefaultFlagB': { file: 'DefaultFlagB.glb', sizeM: 6.208,
   colliders: [
     { kind: 'box', center: [0.316, 3.011, -1.314], size: [0.049, 3.0, 1.0] },
     { kind: 'box', center: [0.316, 2.411, -0.614], size: [0.049, 1.8, 0.4] },
@@ -939,7 +939,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.316, 1.511, -0.064], size: [0.049, 0.2, 0.1] },
     { kind: 'box', center: [0.316, 5.311, -1.264], size: [0.049, 0.2, 0.1] },
   ] },
-  'DefaultFlagG': { file: 'DefaultFlagG.glb', sizeM: 6.208, aperture: { width: 10.137, height: 10.137, center: [0.57, 3.17, 1.39] },
+  'DefaultFlagG': { file: 'DefaultFlagG.glb', sizeM: 6.208,
   colliders: [
     { kind: 'box', center: [0.316, 3.011, -1.314], size: [0.049, 3.0, 1.0] },
     { kind: 'box', center: [0.316, 2.411, -0.614], size: [0.049, 1.8, 0.4] },
@@ -964,7 +964,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.316, 1.511, -0.064], size: [0.049, 0.2, 0.1] },
     { kind: 'box', center: [0.316, 5.311, -1.264], size: [0.049, 0.2, 0.1] },
   ] },
-  'DefaultFlagGate': { file: 'DefaultFlagGate.glb', sizeM: 6.208, aperture: { width: 6.33, height: 10.137, center: [-1.01, 3.17, 0.0] },
+  'DefaultFlagGate': { file: 'DefaultFlagGate.glb', sizeM: 6.208,
   colliders: [
     { kind: 'box', center: [-0.983, 2.183, -1.88], size: [1.862, 1.241, 0.31] },
     { kind: 'box', center: [-0.983, 2.183, 2.155], size: [1.862, 1.241, 0.31] },
@@ -987,7 +987,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.363, 1.407, -1.88], size: [0.621, 0.31, 0.31] },
     { kind: 'box', center: [-0.828, 2.96, 0.137], size: [2.172, 5.897, 4.345] },
   ] },
-  'DefaultFlagGate1': { file: 'DefaultFlagGate1.glb', sizeM: 6.208, aperture: { width: 6.33, height: 10.137, center: [-1.01, 3.17, 0.0] },
+  'DefaultFlagGate1': { file: 'DefaultFlagGate1.glb', sizeM: 6.208,
   colliders: [
     { kind: 'box', center: [-0.983, 2.183, -1.876], size: [1.862, 1.241, 0.31] },
     { kind: 'box', center: [-0.983, 2.183, 2.159], size: [1.862, 1.241, 0.31] },
@@ -1010,7 +1010,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.363, 1.407, -1.876], size: [0.621, 0.31, 0.31] },
     { kind: 'box', center: [-0.828, 3.115, 0.141], size: [2.173, 6.207, 4.345] },
   ] },
-  'DefaultFlagGateMultiGP': { file: 'DefaultFlagGateMultiGP.glb', sizeM: 5.601, aperture: { width: 6.33, height: 10.137, center: [-1.01, 3.17, 0.0] },
+  'DefaultFlagGateMultiGP': { file: 'DefaultFlagGateMultiGP.glb', sizeM: 5.601,
   colliders: [
     { kind: 'box', center: [-0.529, 3.221, -1.893], size: [1.4, 1.96, 0.28] },
     { kind: 'box', center: [-0.529, 3.221, 2.028], size: [1.4, 1.96, 0.28] },
@@ -1027,7 +1027,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.109, 1.54, -1.893], size: [0.56, 0.28, 0.28] },
     { kind: 'box', center: [-0.109, 1.54, 2.028], size: [0.56, 0.28, 0.28] },
   ] },
-  'DefaultFlagMultiGP': { file: 'DefaultFlagMultiGP.glb', sizeM: 6.208, aperture: { width: 10.137, height: 10.137, center: [0.57, 3.17, 1.39] },
+  'DefaultFlagMultiGP': { file: 'DefaultFlagMultiGP.glb', sizeM: 6.208,
   colliders: [
     { kind: 'box', center: [0.316, 3.011, -1.314], size: [0.049, 3.0, 1.0] },
     { kind: 'box', center: [0.316, 2.411, -0.614], size: [0.049, 1.8, 0.4] },
@@ -1052,7 +1052,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.316, 1.511, -0.064], size: [0.049, 0.2, 0.1] },
     { kind: 'box', center: [0.316, 5.311, -1.264], size: [0.049, 0.2, 0.1] },
   ] },
-  'DefaultFlagP': { file: 'DefaultFlagP.glb', sizeM: 6.208, aperture: { width: 10.137, height: 10.137, center: [0.57, 3.17, 1.39] },
+  'DefaultFlagP': { file: 'DefaultFlagP.glb', sizeM: 6.208,
   colliders: [
     { kind: 'box', center: [0.316, 3.011, -1.314], size: [0.049, 3.0, 1.0] },
     { kind: 'box', center: [0.316, 2.411, -0.614], size: [0.049, 1.8, 0.4] },
@@ -1077,7 +1077,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.316, 1.511, -0.064], size: [0.049, 0.2, 0.1] },
     { kind: 'box', center: [0.316, 5.311, -1.264], size: [0.049, 0.2, 0.1] },
   ] },
-  'DefaultFlagR': { file: 'DefaultFlagR.glb', sizeM: 6.208, aperture: { width: 10.137, height: 10.137, center: [0.57, 3.17, 1.39] },
+  'DefaultFlagR': { file: 'DefaultFlagR.glb', sizeM: 6.208,
   colliders: [
     { kind: 'box', center: [0.316, 3.011, -1.314], size: [0.049, 3.0, 1.0] },
     { kind: 'box', center: [0.316, 2.411, -0.614], size: [0.049, 1.8, 0.4] },
@@ -1216,7 +1216,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.807, 0.652, 0.0], size: [0.1, 0.1, 0.338] },
     { kind: 'box', center: [1.007, 0.052, 0.0], size: [0.1, 0.1, 0.338] },
   ] },
-  'DefaultIrisGate': { file: 'DefaultIrisGate.glb', sizeM: 2.091, aperture: { width: 18.347, height: 18.417, center: [0.008, 1.088, -0.002] },
+  'DefaultIrisGate': { file: 'DefaultIrisGate.glb', sizeM: 2.091,
   colliders: [
     { kind: 'box', center: [-0.025, 1.315, 0.625], size: [0.24, 0.24, 0.84] },
     { kind: 'box', center: [-0.025, 1.075, -0.035], size: [0.72, 0.24, 0.24] },
@@ -1239,7 +1239,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.025, 1.075, 0.925], size: [0.24, 0.24, 0.24] },
     { kind: 'box', center: [0.035, 0.955, -0.035], size: [1.08, 1.92, 1.92] },
   ] },
-  'DefaultMGP4MFlag': { file: 'DefaultMGP4MFlag.glb', sizeM: 5.601, aperture: { width: 10.137, height: 10.137, center: [-1.39, 3.17, 0.57] },
+  'DefaultMGP4MFlag': { file: 'DefaultMGP4MFlag.glb', sizeM: 5.601,
   colliders: [
     { kind: 'box', center: [0.542, 3.45, 0.0], size: [0.9, 2.5, 0.04] },
     { kind: 'box', center: [0.792, 5.05, 0.0], size: [0.8, 0.7, 0.04] },
@@ -1439,7 +1439,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.85, 7.951, -0.002], size: [0.3, 0.7, 0.046] },
     { kind: 'box', center: [-0.4, 7.801, -0.002], size: [0.4, 0.4, 0.046] },
   ] },
-  'DefaultMarquee': { file: 'DefaultMarquee.glb', sizeM: 3.0, aperture: { width: 0.116, height: 5.249, center: [0.0, 1.2, 0.0] },
+  'DefaultMarquee': { file: 'DefaultMarquee.glb', sizeM: 3.0,
   colliders: [
     { kind: 'box', center: [-1.425, 0.15, 0.0], size: [0.15, 0.3, 2.4] },
     { kind: 'box', center: [0.0, 0.15, 1.425], size: [2.4, 0.3, 0.15] },
@@ -1462,7 +1462,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [1.425, 0.375, 0.0], size: [0.15, 0.15, 1.8] },
     { kind: 'box', center: [0.0, 1.35, 0.0], size: [3.0, 2.7, 3.0] },
   ] },
-  'DefaultMibiGate': { file: 'DefaultMibiGate.glb', sizeM: 2.973, aperture: { width: 0.864, height: 0.886, center: [0.0, 0.0, 0.0] },
+  'DefaultMibiGate': { file: 'DefaultMibiGate.glb', sizeM: 2.973,
   colliders: [
     { kind: 'box', center: [0.0, 1.264, -0.038], size: [2.081, 0.149, 0.149] },
     { kind: 'box', center: [0.0, 1.413, -0.038], size: [1.784, 0.149, 0.149] },
@@ -1585,7 +1585,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.409, 0.049, -0.001], size: [0.1, 0.1, 0.04] },
     { kind: 'box', center: [-0.209, 2.149, -0.001], size: [0.1, 0.1, 0.04] },
   ] },
-  'DefaultPylon': { file: 'DefaultPylon.glb', sizeM: 6.667, aperture: { width: 13.517, height: 13.517, center: [4.18, 4.227, -0.341] },
+  'DefaultPylon': { file: 'DefaultPylon.glb', sizeM: 6.667,
   colliders: [
     { kind: 'box', center: [-0.332, 1.34, 0.002], size: [0.333, 1.333, 1.0] },
     { kind: 'box', center: [0.335, 1.34, 0.002], size: [0.333, 1.333, 1.0] },
@@ -1607,7 +1607,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.002, 4.507, -0.332], size: [0.333, 0.333, 0.333] },
     { kind: 'box', center: [0.002, 4.507, 0.335], size: [0.333, 0.333, 0.333] },
   ] },
-  'DefaultPylon1': { file: 'DefaultPylon1.glb', sizeM: 6.667, aperture: { width: 13.517, height: 13.517, center: [4.18, 4.227, -0.341] },
+  'DefaultPylon1': { file: 'DefaultPylon1.glb', sizeM: 6.667,
   colliders: [
     { kind: 'box', center: [-0.332, 1.34, 0.002], size: [0.333, 1.333, 1.0] },
     { kind: 'box', center: [0.335, 1.34, 0.002], size: [0.333, 1.333, 1.0] },
@@ -1629,7 +1629,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.002, 4.507, -0.332], size: [0.333, 0.333, 0.333] },
     { kind: 'box', center: [0.002, 4.507, 0.335], size: [0.333, 0.333, 0.333] },
   ] },
-  'DefaultPylonGate': { file: 'DefaultPylonGate.glb', sizeM: 5.134, aperture: { width: 0.116, height: 5.249, center: [0.0, 2.53, 0.0] },
+  'DefaultPylonGate': { file: 'DefaultPylonGate.glb', sizeM: 5.134,
   colliders: [
     { kind: 'box', center: [0.001, 2.187, 1.98], size: [0.77, 0.77, 0.513] },
     { kind: 'box', center: [0.001, 0.134, 1.98], size: [0.77, 0.257, 1.027] },
@@ -1652,7 +1652,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.001, 2.187, -1.742], size: [0.257, 0.77, 0.257] },
     { kind: 'box', center: [0.002, 2.572, 0.055], size: [0.77, 2.567, 4.878] },
   ] },
-  'DefaultPylonGate1': { file: 'DefaultPylonGate1.glb', sizeM: 5.134, aperture: { width: 0.116, height: 5.249, center: [0.0, 2.53, 0.0] },
+  'DefaultPylonGate1': { file: 'DefaultPylonGate1.glb', sizeM: 5.134,
   colliders: [
     { kind: 'box', center: [0.001, 2.187, 1.98], size: [0.77, 0.77, 0.513] },
     { kind: 'box', center: [0.001, 0.134, 1.98], size: [0.77, 0.257, 1.027] },
@@ -1675,7 +1675,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.001, 2.187, -1.742], size: [0.257, 0.77, 0.257] },
     { kind: 'box', center: [0.002, 2.572, 0.055], size: [0.77, 2.567, 4.878] },
   ] },
-  'DefaultRRTriangleFlag2': { file: 'DefaultRRTriangleFlag2.glb', sizeM: 3.032, aperture: { width: 10.137, height: 10.137, center: [1.39, 3.17, -0.57] },
+  'DefaultRRTriangleFlag2': { file: 'DefaultRRTriangleFlag2.glb', sizeM: 3.032,
   colliders: [
     { kind: 'box', center: [-0.005, 0.076, 0.288], size: [1.213, 0.152, 0.152] },
     { kind: 'box', center: [-0.157, 0.227, 0.288], size: [0.91, 0.152, 0.152] },
@@ -1698,7 +1698,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.005, 2.35, 0.136], size: [0.303, 0.152, 0.152] },
     { kind: 'box', center: [-0.005, 0.986, 0.212], size: [1.214, 1.971, 0.304] },
   ] },
-  'DefaultRaisedGate': { file: 'DefaultRaisedGate.glb', sizeM: 6.945, aperture: { width: 3.2, height: 4.0, center: [-0.01, 4.05, 0.01] },
+  'DefaultRaisedGate': { file: 'DefaultRaisedGate.glb', sizeM: 6.945,
   colliders: [
     { kind: 'box', center: [-0.092, 1.007, 0.152], size: [0.347, 2.083, 4.514] },
     { kind: 'box', center: [-0.092, 3.09, 1.541], size: [0.347, 2.083, 1.736] },
@@ -1744,7 +1744,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.257, 1.136, -4.005], size: [0.915, 0.229, 0.229] },
     { kind: 'box', center: [0.086, 0.106, -2.289], size: [2.974, 4.575, 4.575] },
   ] },
-  'DefaultSLFlag': { file: 'DefaultSLFlag.glb', sizeM: 5.601, aperture: { width: 10.137, height: 10.137, center: [-1.39, 3.17, 0.57] },
+  'DefaultSLFlag': { file: 'DefaultSLFlag.glb', sizeM: 5.601,
   colliders: [
     { kind: 'box', center: [0.542, 3.45, 0.0], size: [0.9, 2.5, 0.04] },
     { kind: 'box', center: [0.792, 5.05, 0.0], size: [0.8, 0.7, 0.04] },
@@ -1944,7 +1944,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.5, 0.148, -0.002], size: [0.2, 0.3, 0.046] },
     { kind: 'box', center: [0.5, 0.148, -0.002], size: [0.2, 0.3, 0.046] },
   ] },
-  'DefaultTube': { file: 'DefaultTube.glb', sizeM: 10.0, aperture: { width: 10.52, height: 10.52, center: [0.0, 2.49, 0.22] },
+  'DefaultTube': { file: 'DefaultTube.glb', sizeM: 10.0,
   colliders: [
     { kind: 'box', center: [0.0, 0.245, -1.75], size: [3.0, 0.5, 2.5] },
     { kind: 'box', center: [0.0, 0.245, 2.25], size: [3.0, 0.5, 2.5] },
@@ -1967,7 +1967,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-2.0, 3.745, -1.75], size: [1.0, 0.5, 2.5] },
     { kind: 'box', center: [0.0, 2.745, 0.0], size: [5.0, 5.5, 10.0] },
   ] },
-  'DefaultVelo4MFlag': { file: 'DefaultVelo4MFlag.glb', sizeM: 3.991, aperture: { width: 10.137, height: 10.137, center: [-1.39, 3.17, 0.57] },
+  'DefaultVelo4MFlag': { file: 'DefaultVelo4MFlag.glb', sizeM: 3.991,
   colliders: [
     { kind: 'box', center: [0.444, 2.65, 0.0], size: [0.7, 1.9, 0.04] },
     { kind: 'box', center: [0.044, 1.8, 0.0], size: [0.1, 2.4, 0.04] },
@@ -1983,7 +1983,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.344, 3.85, 0.0], size: [0.1, 0.1, 0.04] },
     { kind: 'box', center: [0.544, 1.45, 0.0], size: [0.1, 0.1, 0.04] },
   ] },
-  'DefaultVerticalTriangle': { file: 'DefaultVerticalTriangle.glb', sizeM: 3.043, aperture: { width: 12.607, height: 12.655, center: [-0.33, 2.514, -0.2] },
+  'DefaultVerticalTriangle': { file: 'DefaultVerticalTriangle.glb', sizeM: 3.043,
   colliders: [
     { kind: 'box', center: [-0.533, 2.51, -0.042], size: [1.369, 0.152, 1.369] },
     { kind: 'box', center: [0.913, 2.51, -0.574], size: [0.913, 0.152, 0.609] },
@@ -2006,7 +2006,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [1.445, 1.293, -0.802], size: [0.152, 0.152, 0.152] },
     { kind: 'box', center: [0.0, 1.75, -0.802], size: [3.042, 0.152, 0.152] },
   ] },
-  'FPVRFlag': { file: 'FPVRFlag.glb', sizeM: 6.226, aperture: { width: 10.137, height: 10.137, center: [1.68, 3.17, -0.3] },
+  'FPVRFlag': { file: 'FPVRFlag.glb', sizeM: 6.226,
   colliders: [
     { kind: 'box', center: [-0.35, 2.15, 0.227], size: [0.9, 2.9, 0.485] },
     { kind: 'box', center: [-0.15, 4.3, 0.227], size: [0.5, 1.4, 0.485] },
@@ -2051,7 +2051,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.951, 0.849, -0.001], size: [0.1, 0.1, 0.04] },
     { kind: 'box', center: [-0.951, 1.049, -0.001], size: [0.1, 0.1, 0.04] },
   ] },
-  'HoverSpeedAirGate': { file: 'HoverSpeedAirGate.glb', sizeM: 2.973, aperture: { width: 0.864, height: 0.886, center: [0.0, 0.0, 0.0] },
+  'HoverSpeedAirGate': { file: 'HoverSpeedAirGate.glb', sizeM: 2.973,
   colliders: [
     { kind: 'box', center: [0.0, 1.264, -0.038], size: [2.081, 0.149, 0.149] },
     { kind: 'box', center: [0.0, 1.413, -0.038], size: [1.784, 0.149, 0.149] },
@@ -2074,7 +2074,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [1.412, 0.075, 0.705], size: [0.149, 0.149, 0.149] },
     { kind: 'box', center: [0.0, 0.522, -0.038], size: [2.973, 0.446, 1.041] },
   ] },
-  'IDroneFlag': { file: 'IDroneFlag.glb', sizeM: 6.269, aperture: { width: 10.137, height: 10.137, center: [0.57, 3.17, 1.39] },
+  'IDroneFlag': { file: 'IDroneFlag.glb', sizeM: 6.269,
   colliders: [
     { kind: 'box', center: [0.084, 3.054, -1.296], size: [0.514, 3.1, 0.9] },
     { kind: 'box', center: [0.084, 2.304, -0.596], size: [0.514, 1.6, 0.5] },
@@ -2099,7 +2099,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.084, 1.104, -0.096], size: [0.514, 0.4, 0.3] },
     { kind: 'box', center: [0.084, 0.604, -1.946], size: [0.514, 0.4, 0.2] },
   ] },
-  'InflatableChicane': { file: 'InflatableChicane.glb', sizeM: 4.342, rotateX: -Math.PI / 2, aperture: { width: 10.137, height: 1.307, center: [-0.57, 2.3, -1.39] },
+  'InflatableChicane': { file: 'InflatableChicane.glb', sizeM: 4.342, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.026, 0.087, 0.454], size: [0.868, 0.217, 1.086] },
     { kind: 'box', center: [-0.3, 2.258, 0.563], size: [0.217, 1.086, 0.868] },
@@ -2122,7 +2122,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.46, 0.087, -0.305], size: [0.434, 0.217, 0.434] },
     { kind: 'box', center: [0.026, 2.15, 0.02], size: [2.605, 4.342, 1.954] },
   ] },
-  'InflatableDouble': { file: 'InflatableDouble.glb', sizeM: 5.167, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 2.264, center: [1.702, 0.0, -0.035] },
+  'InflatableDouble': { file: 'InflatableDouble.glb', sizeM: 5.167, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.129, 3.213, 0.056], size: [2.325, 0.258, 3.1] },
     { kind: 'box', center: [1.421, 3.471, 0.056], size: [0.775, 0.258, 2.584] },
@@ -2145,7 +2145,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [1.938, 0.37, -2.14], size: [1.292, 0.258, 0.775] },
     { kind: 'box', center: [0.0, 1.791, 0.056], size: [5.168, 3.618, 5.168] },
   ] },
-  'InflatableGate': { file: 'InflatableGate.glb', sizeM: 4.822, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 2.08, center: [0.0, 0.03, 0.0] },
+  'InflatableGate': { file: 'InflatableGate.glb', sizeM: 4.822, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.083, 0.859, -2.049], size: [0.964, 0.241, 0.723] },
     { kind: 'box', center: [0.083, 0.859, 2.049], size: [0.964, 0.241, 0.723] },
@@ -2168,7 +2168,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.806, 0.136, 2.049], size: [0.482, 0.241, 0.723] },
     { kind: 'box', center: [0.083, 1.703, 0.0], size: [1.929, 3.375, 4.823] },
   ] },
-  'InflatablePerfect': { file: 'InflatablePerfect.glb', sizeM: 4.822, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 2.249, center: [0.0, 0.001, 0.0] },
+  'InflatablePerfect': { file: 'InflatablePerfect.glb', sizeM: 4.822, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.083, 0.818, -2.049], size: [0.964, 0.241, 0.723] },
     { kind: 'box', center: [0.083, 0.818, 2.049], size: [0.964, 0.241, 0.723] },
@@ -2237,7 +2237,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [1.605, 3.909, -0.612], size: [0.672, 0.224, 0.672] },
     { kind: 'box', center: [0.038, 2.231, 0.06], size: [3.806, 4.477, 3.806] },
   ] },
-  'KDRA_Finish': { file: 'KDRA_Finish.glb', sizeM: 4.009, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 2.249, center: [0.0, 1.3, 0.0] },
+  'KDRA_Finish': { file: 'KDRA_Finish.glb', sizeM: 4.009, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.0, 2.795, -1.409], size: [0.516, 0.5, 0.8] },
     { kind: 'box', center: [0.0, 2.795, 1.391], size: [0.516, 0.5, 0.8] },
@@ -2253,7 +2253,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.0, 2.745, 0.841], size: [0.516, 0.6, 0.1] },
     { kind: 'box', center: [0.0, 0.095, -1.759], size: [0.516, 0.1, 0.5] },
   ] },
-  'KDRA_Gate': { file: 'KDRA_Gate.glb', sizeM: 3.526, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 2.249, center: [0.0, 1.0, 0.0] },
+  'KDRA_Gate': { file: 'KDRA_Gate.glb', sizeM: 3.526, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.0, 2.226, 1.282], size: [0.513, 0.383, 1.0] },
     { kind: 'box', center: [0.0, 2.276, -1.118], size: [0.513, 0.483, 0.8] },
@@ -2284,7 +2284,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.0, 0.529, 0.945], size: [0.573, 0.5, 0.5] },
     { kind: 'box', center: [0.0, 0.829, -0.955], size: [0.573, 0.5, 0.5] },
   ] },
-  'KDRA_Pylon1': { file: 'KDRA_Pylon1.glb', sizeM: 4.924, rotateX: -Math.PI / 2, aperture: { width: 10.137, height: 1.307, center: [3.135, 3.17, -0.256] },
+  'KDRA_Pylon1': { file: 'KDRA_Pylon1.glb', sizeM: 4.924, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [-0.319, 0.385, 0.064], size: [0.246, 0.739, 0.985] },
     { kind: 'box', center: [0.05, 4.571, 0.064], size: [0.492, 0.739, 0.492] },
@@ -2307,7 +2307,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.296, 1.37, 0.187], size: [0.492, 0.246, 0.246] },
     { kind: 'box', center: [0.05, 2.356, 0.187], size: [0.984, 3.693, 0.738] },
   ] },
-  'KDRA_Pylon2': { file: 'KDRA_Pylon2.glb', sizeM: 4.94, rotateX: -Math.PI / 2, aperture: { width: 10.137, height: 1.307, center: [3.135, 3.17, -0.256] },
+  'KDRA_Pylon2': { file: 'KDRA_Pylon2.glb', sizeM: 4.94, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [-0.32, 0.387, 0.064], size: [0.247, 0.741, 0.988] },
     { kind: 'box', center: [0.05, 4.586, 0.064], size: [0.494, 0.741, 0.494] },
@@ -2330,7 +2330,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.297, 1.375, 0.188], size: [0.494, 0.247, 0.247] },
     { kind: 'box', center: [0.05, 2.363, 0.188], size: [0.988, 3.705, 0.741] },
   ] },
-  'KDRA_Start': { file: 'KDRA_Start.glb', sizeM: 4.379, rotateX: -Math.PI / 2, aperture: { width: 1.987, height: 2.793, center: [0.0, 1.2, 0.0] },
+  'KDRA_Start': { file: 'KDRA_Start.glb', sizeM: 4.379, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.0, 2.803, 1.566], size: [0.637, 0.637, 0.8] },
     { kind: 'box', center: [0.0, 2.803, -0.484], size: [0.637, 0.637, 0.7] },
@@ -2392,11 +2392,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.005, 2.06, -0.951], size: [1.576, 0.315, 0.315] },
     { kind: 'box', center: [0.153, 3.163, 0.153], size: [2.523, 6.306, 2.523] },
   ] },
-  'PipeGate': { file: 'PipeGate.glb', sizeM: 0.021, aperture: { width: 0.001, height: 0.031, center: [0.0, 0.0, 0.01] },
-  colliders: [
-    { kind: 'box', center: [0.06, 0.049, 0.06], size: [0.12, 0.12, 0.12] },
-  ] },
-  'PopupBlue': { file: 'PopupBlue.glb', sizeM: 1.867, rotateX: -Math.PI / 2, aperture: { width: 0.9, height: 0.8, center: [-0.079, 0.044, 0.0] },
+  'PopupBlue': { file: 'PopupBlue.glb', sizeM: 1.867, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.677, 0.052, 0.437], size: [0.36, 0.12, 0.6] },
     { kind: 'box', center: [-0.043, 0.892, -0.043], size: [0.12, 0.12, 1.08] },
@@ -2419,7 +2415,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.043, 0.652, -0.583], size: [0.12, 0.12, 0.24] },
     { kind: 'box', center: [-0.043, 0.472, 0.017], size: [0.12, 0.48, 1.68] },
   ] },
-  'PopupFinish': { file: 'PopupFinish.glb', sizeM: 1.867, rotateX: -Math.PI / 2, aperture: { width: 0.9, height: 0.8, center: [-0.079, 0.044, 0.0] },
+  'PopupFinish': { file: 'PopupFinish.glb', sizeM: 1.867, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.677, 0.052, 0.437], size: [0.36, 0.12, 0.6] },
     { kind: 'box', center: [-0.043, 0.892, -0.043], size: [0.12, 0.12, 1.08] },
@@ -2442,7 +2438,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.043, 0.652, -0.583], size: [0.12, 0.12, 0.24] },
     { kind: 'box', center: [-0.043, 0.472, 0.017], size: [0.12, 0.48, 1.68] },
   ] },
-  'PopupWhite': { file: 'PopupWhite.glb', sizeM: 1.867, rotateX: -Math.PI / 2, aperture: { width: 0.9, height: 0.8, center: [-0.079, 0.044, 0.0] },
+  'PopupWhite': { file: 'PopupWhite.glb', sizeM: 1.867, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.677, 0.052, 0.437], size: [0.36, 0.12, 0.6] },
     { kind: 'box', center: [-0.043, 0.892, -0.043], size: [0.12, 0.12, 1.08] },
@@ -2536,7 +2532,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.114, 4.229, -1.007], size: [1.208, 0.403, 0.403] },
     { kind: 'box', center: [0.115, 3.223, 0.0], size: [7.654, 6.446, 8.057] },
   ] },
-  'RBAirGate': { file: 'RBAirGate.glb', sizeM: 3.719, aperture: { width: 1.6, height: 1.6, center: [0.066, 1.667, -0.022] },
+  'RBAirGate': { file: 'RBAirGate.glb', sizeM: 3.719,
   colliders: [
     { kind: 'box', center: [0.035, 0.093, 0.799], size: [0.558, 0.186, 0.744] },
     { kind: 'box', center: [0.035, 1.302, -1.153], size: [0.186, 0.372, 0.93] },
@@ -2559,7 +2555,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.593, 0.093, -1.153], size: [0.186, 0.186, 0.186] },
     { kind: 'box', center: [0.035, 1.859, 0.055], size: [0.186, 3.347, 1.859] },
   ] },
-  'RBAirGate1': { file: 'RBAirGate1.glb', sizeM: 3.719, aperture: { width: 1.6, height: 1.6, center: [0.066, 1.667, -0.022] },
+  'RBAirGate1': { file: 'RBAirGate1.glb', sizeM: 3.719,
   colliders: [
     { kind: 'box', center: [0.035, 0.093, 0.799], size: [0.558, 0.186, 0.744] },
     { kind: 'box', center: [0.035, 1.302, -1.153], size: [0.186, 0.372, 0.93] },
@@ -2582,7 +2578,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.593, 0.093, -1.153], size: [0.186, 0.186, 0.186] },
     { kind: 'box', center: [0.035, 1.859, 0.055], size: [0.186, 3.347, 1.859] },
   ] },
-  'RBFireGate': { file: 'RBFireGate.glb', sizeM: 3.719, aperture: { width: 1.6, height: 1.6, center: [0.066, 1.667, -0.022] },
+  'RBFireGate': { file: 'RBFireGate.glb', sizeM: 3.719,
   colliders: [
     { kind: 'box', center: [0.035, 0.093, 0.799], size: [0.558, 0.186, 0.744] },
     { kind: 'box', center: [0.035, 1.302, -1.153], size: [0.186, 0.372, 0.93] },
@@ -2605,7 +2601,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.593, 0.093, -1.153], size: [0.186, 0.186, 0.186] },
     { kind: 'box', center: [0.035, 1.859, 0.055], size: [0.186, 3.347, 1.859] },
   ] },
-  'RBFireGate1': { file: 'RBFireGate1.glb', sizeM: 3.719, aperture: { width: 1.6, height: 1.6, center: [0.066, 1.667, -0.022] },
+  'RBFireGate1': { file: 'RBFireGate1.glb', sizeM: 3.719,
   colliders: [
     { kind: 'box', center: [0.035, 0.093, 0.799], size: [0.558, 0.186, 0.744] },
     { kind: 'box', center: [0.035, 1.302, -1.153], size: [0.186, 0.372, 0.93] },
@@ -2628,7 +2624,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.593, 0.093, -1.153], size: [0.186, 0.186, 0.186] },
     { kind: 'box', center: [0.035, 1.859, 0.055], size: [0.186, 3.347, 1.859] },
   ] },
-  'RBGate01': { file: 'RBGate01.glb', sizeM: 10.136, aperture: { width: 1.6, height: 1.6, center: [0.205, 2.349, 0.301] },
+  'RBGate01': { file: 'RBGate01.glb', sizeM: 10.136,
   colliders: [
     { kind: 'box', center: [-0.251, 0.213, 0.675], size: [1.014, 0.507, 3.548] },
     { kind: 'box', center: [0.003, 0.72, -1.099], size: [0.507, 0.507, 7.095] },
@@ -2651,7 +2647,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.51, 0.72, 2.702], size: [0.507, 0.507, 2.534] },
     { kind: 'box', center: [0.763, 2.494, 0.675], size: [3.042, 5.068, 9.628] },
   ] },
-  'RBGate02': { file: 'RBGate02.glb', sizeM: 11.116, aperture: { width: 1.6, height: 1.6, center: [1.022, 2.82, 0.185] },
+  'RBGate02': { file: 'RBGate02.glb', sizeM: 11.116,
   colliders: [
     { kind: 'box', center: [0.986, 0.815, 0.238], size: [0.556, 0.556, 10.005] },
     { kind: 'box', center: [1.264, 2.204, -1.985], size: [1.112, 1.112, 2.223] },
@@ -2674,7 +2670,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [2.097, 0.259, -2.819], size: [0.556, 0.556, 1.667] },
     { kind: 'box', center: [2.097, 2.76, 0.516], size: [2.78, 5.558, 9.45] },
   ] },
-  'RBGate03': { file: 'RBGate03.glb', sizeM: 11.722, aperture: { width: 1.6, height: 1.6, center: [-0.161, 2.321, -0.294] },
+  'RBGate03': { file: 'RBGate03.glb', sizeM: 11.722,
   colliders: [
     { kind: 'box', center: [1.124, 0.266, -0.968], size: [1.758, 0.586, 3.517] },
     { kind: 'box', center: [-0.049, 0.853, 0.204], size: [0.586, 0.586, 10.55] },
@@ -2697,7 +2693,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.049, 3.197, 1.669], size: [0.586, 0.586, 1.758] },
     { kind: 'box', center: [0.831, 2.317, -0.382], size: [2.345, 4.689, 9.378] },
   ] },
-  'RBHexGateBlue': { file: 'RBHexGateBlue.glb', sizeM: 4.034, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 1.6, center: [0.021, 1.806, -0.082] },
+  'RBHexGateBlue': { file: 'RBHexGateBlue.glb', sizeM: 4.034, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.02, 3.46, 0.209], size: [0.202, 0.403, 1.815] },
     { kind: 'box', center: [0.02, 1.04, -1.303], size: [0.605, 0.403, 0.403] },
@@ -2720,7 +2716,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.182, 3.157, 0.613], size: [0.202, 0.202, 1.008] },
     { kind: 'box', center: [-0.081, 1.847, -0.093], size: [1.211, 3.631, 4.034] },
   ] },
-  'RBHexGateRed': { file: 'RBHexGateRed.glb', sizeM: 4.034, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 1.6, center: [0.021, 1.806, -0.082] },
+  'RBHexGateRed': { file: 'RBHexGateRed.glb', sizeM: 4.034, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.02, 3.46, 0.209], size: [0.202, 0.403, 1.815] },
     { kind: 'box', center: [0.02, 1.04, -1.303], size: [0.605, 0.403, 0.403] },
@@ -2743,7 +2739,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.182, 3.157, 0.613], size: [0.202, 0.202, 1.008] },
     { kind: 'box', center: [-0.081, 1.847, -0.093], size: [1.211, 3.631, 4.034] },
   ] },
-  'RBHexGateYellow': { file: 'RBHexGateYellow.glb', sizeM: 4.034, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 1.6, center: [0.021, 1.806, -0.082] },
+  'RBHexGateYellow': { file: 'RBHexGateYellow.glb', sizeM: 4.034, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.02, 3.46, 0.209], size: [0.202, 0.403, 1.815] },
     { kind: 'box', center: [0.02, 1.04, -1.303], size: [0.605, 0.403, 0.403] },
@@ -2766,7 +2762,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.182, 3.157, 0.613], size: [0.202, 0.202, 1.008] },
     { kind: 'box', center: [-0.081, 1.847, -0.093], size: [1.211, 3.631, 4.034] },
   ] },
-  'RBLaserGate': { file: 'RBLaserGate.glb', sizeM: 8.404, aperture: { width: 0.116, height: 3.086, center: [0.0, 0.99, 0.0] },
+  'RBLaserGate': { file: 'RBLaserGate.glb', sizeM: 8.404,
   colliders: [
     { kind: 'box', center: [0.012, 0.197, -2.536], size: [1.261, 0.42, 3.362] },
     { kind: 'box', center: [0.012, 0.197, 2.506], size: [1.261, 0.42, 3.362] },
@@ -2789,7 +2785,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.198, 1.037, -2.746], size: [2.521, 0.42, 0.42] },
     { kind: 'box', center: [-0.197, 1.038, -0.015], size: [2.522, 2.101, 8.404] },
   ] },
-  'RBWaterGate': { file: 'RBWaterGate.glb', sizeM: 11.714, aperture: { width: 1.6, height: 1.6, center: [0.201, 1.665, -0.058] },
+  'RBWaterGate': { file: 'RBWaterGate.glb', sizeM: 11.714,
   colliders: [
     { kind: 'box', center: [-0.05, 0.254, -0.299], size: [0.586, 0.586, 11.714] },
     { kind: 'box', center: [1.122, 0.254, -0.592], size: [0.586, 0.586, 9.957] },
@@ -2812,7 +2808,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.536, 0.84, -4.399], size: [0.586, 0.586, 1.171] },
     { kind: 'box', center: [0.829, 2.304, -0.006], size: [2.344, 4.686, 9.957] },
   ] },
-  'RRArch': { file: 'RRArch.glb', sizeM: 2.93, aperture: { width: 1.123, height: 1.049, center: [0.0, 0.005, 0.0] },
+  'RRArch': { file: 'RRArch.glb', sizeM: 2.93,
   colliders: [
     { kind: 'box', center: [-0.0, 1.648, -0.015], size: [0.474, 0.5, 1.3] },
     { kind: 'box', center: [0.0, 0.643, -1.215], size: [0.474, 0.31, 0.5] },
@@ -2835,7 +2831,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.0, 1.248, -1.315], size: [0.474, 0.1, 0.1] },
     { kind: 'box', center: [-0.0, 1.248, 0.685], size: [0.474, 0.1, 0.1] },
   ] },
-  'RRArchFinish': { file: 'RRArchFinish.glb', sizeM: 3.995, aperture: { width: 1.123, height: 1.488, center: [0.0, 0.005, 0.0] },
+  'RRArchFinish': { file: 'RRArchFinish.glb', sizeM: 3.995,
   colliders: [
     { kind: 'box', center: [0.0, 1.648, -0.004], size: [0.474, 0.5, 2.4] },
     { kind: 'box', center: [0.0, 0.744, -1.754], size: [0.474, 0.109, 0.5] },
@@ -2882,7 +2878,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.316, 0.496, 3.292], size: [0.049, 0.2, 0.1] },
     { kind: 'box', center: [0.316, -0.954, -2.508], size: [0.049, 0.1, 0.1] },
   ] },
-  'UvifyFlag': { file: 'UvifyFlag.glb', sizeM: 6.269, aperture: { width: 10.137, height: 10.137, center: [0.57, 3.17, 1.39] },
+  'UvifyFlag': { file: 'UvifyFlag.glb', sizeM: 6.269,
   colliders: [
     { kind: 'box', center: [0.084, 3.054, -1.296], size: [0.514, 3.1, 0.9] },
     { kind: 'box', center: [0.084, 2.304, -0.596], size: [0.514, 1.6, 0.5] },
@@ -2930,7 +2926,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.778, 2.575, 1.608], size: [1.803, 0.3, 0.3] },
     { kind: 'box', center: [0.027, 3.176, 0.106], size: [2.704, 5.708, 3.305] },
   ] },
-  'VRL_Gate2': { file: 'VRL_Gate2.glb', sizeM: 2.994, aperture: { width: 1.6, height: 1.6, center: [0.0, 0.73, 0.0] },
+  'VRL_Gate2': { file: 'VRL_Gate2.glb', sizeM: 2.994,
   colliders: [
     { kind: 'box', center: [0.053, 0.15, -1.347], size: [1.198, 0.299, 0.299] },
     { kind: 'box', center: [0.053, 0.15, 1.347], size: [1.198, 0.299, 0.299] },
@@ -2953,7 +2949,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.021, 1.721, -0.823], size: [0.449, 0.15, 0.15] },
     { kind: 'box', center: [-0.021, 1.048, 0.0], size: [0.45, 1.497, 2.994] },
   ] },
-  'VRL_Gate4': { file: 'VRL_Gate4.glb', sizeM: 4.0, aperture: { width: 10.137, height: 10.137, center: [1.39, 3.17, -0.57] },
+  'VRL_Gate4': { file: 'VRL_Gate4.glb', sizeM: 4.0,
   colliders: [
     { kind: 'box', center: [0.0, 0.1, 0.1], size: [0.4, 0.2, 1.8] },
     { kind: 'box', center: [0.0, 0.3, -0.0], size: [0.4, 0.2, 1.6] },
@@ -3060,7 +3056,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [-0.005, 2.06, -0.951], size: [1.576, 0.315, 0.315] },
     { kind: 'box', center: [0.153, 3.163, 0.153], size: [2.523, 6.306, 2.523] },
   ] },
-  'XFlyFlag': { file: 'XFlyFlag.glb', sizeM: 5.601, aperture: { width: 10.137, height: 10.137, center: [-1.39, 3.17, 0.57] },
+  'XFlyFlag': { file: 'XFlyFlag.glb', sizeM: 5.601,
   colliders: [
     { kind: 'box', center: [0.542, 3.45, 0.0], size: [0.9, 2.5, 0.04] },
     { kind: 'box', center: [0.792, 5.05, 0.0], size: [0.8, 0.7, 0.04] },
@@ -3085,7 +3081,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.042, 1.35, 0.0], size: [0.1, 0.1, 0.04] },
     { kind: 'box', center: [0.042, 3.65, 0.0], size: [0.1, 0.1, 0.04] },
   ] },
-  'XFlyGate': { file: 'XFlyGate.glb', sizeM: 4.009, rotateX: -Math.PI / 2, aperture: { width: 1.6, height: 2.249, center: [0.0, 1.25, 0.0] },
+  'XFlyGate': { file: 'XFlyGate.glb', sizeM: 4.009, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [0.0, 2.795, -1.409], size: [0.516, 0.5, 0.8] },
     { kind: 'box', center: [0.0, 2.795, 1.391], size: [0.516, 0.5, 0.8] },
@@ -3101,7 +3097,7 @@ export const GENERATED_VELO_MANIFEST: Record<string, VelocidroneMeshSpec> = {
     { kind: 'box', center: [0.0, 2.745, 0.841], size: [0.516, 0.6, 0.1] },
     { kind: 'box', center: [0.0, 0.095, -1.759], size: [0.516, 0.1, 0.5] },
   ] },
-  'XFlyPylon': { file: 'XFlyPylon.glb', sizeM: 4.924, rotateX: -Math.PI / 2, aperture: { width: 10.137, height: 1.307, center: [3.135, 3.17, -0.256] },
+  'XFlyPylon': { file: 'XFlyPylon.glb', sizeM: 4.924, rotateX: -Math.PI / 2,
   colliders: [
     { kind: 'box', center: [-0.319, 0.385, 0.064], size: [0.246, 0.739, 0.985] },
     { kind: 'box', center: [0.05, 4.571, 0.064], size: [0.492, 0.739, 0.492] },
