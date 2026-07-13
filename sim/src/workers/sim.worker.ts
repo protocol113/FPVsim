@@ -641,6 +641,17 @@ self.onmessage = async (e: MessageEvent) => {
     loop.quad.s.lensCrackSeverity = msg.kind === 'crack' ? 0.72 : loop.quad.s.lensCrackSeverity;
     loop.quad.s.cameraDefocus = msg.kind === 'defocus' ? 0.62 : loop.quad.s.cameraDefocus;
     post({ type: 'status', text: msg.kind === 'crack' ? 'debug: FPV lens cracked' : 'debug: FPV camera focus shifted' });
+  } else if (msg?.type === 'course-update' && loop && Array.isArray(msg.course)) {
+    if (msg.course.length > 500 || msg.course.some((item: unknown) => {
+      const value = item as { position?: unknown; colliders?: unknown };
+      return !Array.isArray(value?.position) || !Array.isArray(value?.colliders);
+    })) {
+      post({ type: 'status', text: 'track rejected — invalid or over 500 items' });
+    } else {
+      const { initCollision } = await import('../physics/collision');
+      loop.quad.setCollisionWorld(await initCollision(msg.course));
+      post({ type: 'status', text: `track applied — ${msg.course.length} objects, visuals/colliders synced` });
+    }
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {
     const output = runCliText(msg.text);
     post({ type: 'cli-output', output });

@@ -16,11 +16,12 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { COURSE, WORLD_SIZE, BoxSpec, CylinderSpec } from './course';
+import { COURSE, WORLD_SIZE, BoxSpec, CylinderSpec, CourseItem } from './course';
 
 export interface CourseAssets {
   /** add all of these to the scene */
   objects: THREE.Object3D[];
+  dispose(): void;
 }
 
 // ---------------------------------------------------------------------------
@@ -429,7 +430,7 @@ function pushBox(list: THREE.BufferGeometry[], spec: BoxSpec, m: THREE.Matrix4, 
   list.push(g);
 }
 
-export function buildCourseAssets(maxAnisotropy: number): CourseAssets {
+export function buildCourseAssets(maxAnisotropy: number, course: readonly CourseItem[] = COURSE): CourseAssets {
   const aniso = Math.max(1, Math.min(8, maxAnisotropy));
 
   const atlasTex = makeTexture(ATLAS, ATLAS, drawAtlas, aniso);
@@ -441,7 +442,7 @@ export function buildCourseAssets(maxAnisotropy: number): CourseAssets {
   const flagGeos: THREE.BufferGeometry[] = [];
   let gateNo = 0;
 
-  for (const item of COURSE) {
+  for (const item of course) {
     const m = itemMatrix(item.position, item.yaw);
 
     switch (item.type) {
@@ -518,6 +519,14 @@ export function buildCourseAssets(maxAnisotropy: number): CourseAssets {
         break;
       }
 
+      case 'wall': {
+        for (const c of item.colliders) {
+          if (c.kind !== 'box') continue;
+          pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, 'x', CELLS.banner, CELLS.white));
+        }
+        break;
+      }
+
       case 'arch': {
         for (const c of item.colliders) {
           if (c.kind !== 'box') continue;
@@ -550,8 +559,7 @@ export function buildCourseAssets(maxAnisotropy: number): CourseAssets {
   const staticMesh = new THREE.Mesh(staticMerged, new THREE.MeshLambertMaterial({ map: atlasTex }));
   staticMesh.frustumCulled = false; // spans the whole course; always visible
 
-  const flagsMerged = mergeGeometries(flagGeos, false);
-  if (!flagsMerged) throw new Error('flag geometry merge failed');
+  const flagsMerged = flagGeos.length ? mergeGeometries(flagGeos, false) : null;
   for (const g of flagGeos) g.dispose();
   const timeU = { value: 0 };
   const flagMat = new THREE.MeshLambertMaterial({ map: flagTex, side: THREE.DoubleSide });
@@ -575,11 +583,16 @@ export function buildCourseAssets(maxAnisotropy: number): CourseAssets {
         }`,
       );
   };
-  const flagsMesh = new THREE.Mesh(flagsMerged, flagMat);
-  flagsMesh.frustumCulled = false;
-  flagsMesh.onBeforeRender = () => {
-    timeU.value = performance.now() / 1000;
-  };
+  const flagsMesh = flagsMerged ? new THREE.Mesh(flagsMerged, flagMat) : null;
+  if (flagsMesh) {
+    flagsMesh.frustumCulled = false;
+    flagsMesh.onBeforeRender = () => {
+      timeU.value = performance.now() / 1000;
+    };
+  } else {
+    flagMat.dispose();
+    flagTex.dispose();
+  }
 
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 1, 1),
@@ -587,5 +600,21 @@ export function buildCourseAssets(maxAnisotropy: number): CourseAssets {
   );
   ground.rotation.x = -Math.PI / 2;
 
-  return { objects: [ground, staticMesh, flagsMesh] };
+  const objects: THREE.Object3D[] = flagsMesh ? [ground, staticMesh, flagsMesh] : [ground, staticMesh];
+  return {
+    objects,
+    dispose: () => {
+      for (const object of objects) {
+        object.traverse((child) => {
+          if (!(child instanceof THREE.Mesh)) return;
+          child.geometry.dispose();
+          const materials = Array.isArray(child.material) ? child.material : [child.material];
+          for (const material of materials) {
+            (material as THREE.MeshBasicMaterial).map?.dispose();
+            material.dispose();
+          }
+        });
+      }
+    },
+  };
 }

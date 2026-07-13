@@ -31,7 +31,7 @@ export interface CylinderSpec {
 export type ColliderSpec = BoxSpec | CylinderSpec;
 
 export interface CourseItem {
-  type: 'gate' | 'flag' | 'pylon' | 'box' | 'arch';
+  type: 'gate' | 'flag' | 'pylon' | 'box' | 'arch' | 'wall';
   /** ground-anchor position in three.js world space (y = 0 on the ground) */
   position: [number, number, number];
   /** yaw about world Y, radians */
@@ -51,7 +51,7 @@ export interface CourseItem {
 const d2r = (d: number): number => (d * Math.PI) / 180;
 
 /** MultiGP-style square air gate: aperture `a` centered at height h. */
-function gate(x: number, z: number, yawDeg: number, a = 1.7, hCenter = 2.2): CourseItem {
+export function gate(x: number, z: number, yawDeg: number, a = 1.7, hCenter = Math.max(2.2, a / 2 + 0.5)): CourseItem {
   const t = 0.11; // frame tube thickness
   const half = a / 2;
   const legH = hCenter - half;
@@ -74,7 +74,7 @@ function gate(x: number, z: number, yawDeg: number, a = 1.7, hCenter = 2.2): Cou
 }
 
 /** Race flag: pole + (non-colliding) fabric. */
-function flag(x: number, z: number, yawDeg = 0, h = 3.0): CourseItem {
+export function flag(x: number, z: number, yawDeg = 0, h = 3.0): CourseItem {
   return {
     type: 'flag',
     position: [x, 0, z],
@@ -84,7 +84,7 @@ function flag(x: number, z: number, yawDeg = 0, h = 3.0): CourseItem {
   };
 }
 
-function pylon(x: number, z: number, h: number): CourseItem {
+export function pylon(x: number, z: number, h: number): CourseItem {
   return {
     type: 'pylon',
     position: [x, 0, z],
@@ -94,7 +94,7 @@ function pylon(x: number, z: number, h: number): CourseItem {
   };
 }
 
-function box(x: number, z: number, edge: number, yawDeg = 0): CourseItem {
+export function box(x: number, z: number, edge: number, yawDeg = 0): CourseItem {
   return {
     type: 'box',
     position: [x, 0, z],
@@ -105,7 +105,7 @@ function box(x: number, z: number, edge: number, yawDeg = 0): CourseItem {
 }
 
 /** Start/finish arch: two towers + banner beam. */
-function arch(x: number, z: number, yawDeg: number, width = 6, height = 5): CourseItem {
+export function arch(x: number, z: number, yawDeg: number, width = 6, height = Math.max(5, width * 0.72)): CourseItem {
   const tw = 0.5;
   return {
     type: 'arch',
@@ -118,6 +118,51 @@ function arch(x: number, z: number, yawDeg: number, width = 6, height = 5): Cour
       { kind: 'box', center: [0, height + 0.5, 0], size: [width + 2 * tw, 1.0, tw] },
     ],
   };
+}
+
+/** Solid sponsor/safety wall for proximity and split-S elements. */
+export function wall(x: number, z: number, yawDeg = 0, width = 6, height = 2.5): CourseItem {
+  return {
+    type: 'wall',
+    position: [x, 0, z],
+    yaw: d2r(yawDeg),
+    size: width,
+    colliders: [{ kind: 'box', center: [0, height / 2, 0], size: [width, height, 0.16] }],
+  };
+}
+
+export type CourseAssetId = 'gate-5ft' | 'gate-large' | 'flag' | 'pylon' | 'crate' | 'arch' | 'wall';
+
+export const COURSE_ASSET_CATALOG: ReadonlyArray<{ id: CourseAssetId; label: string }> = [
+  { id: 'gate-5ft', label: '5 ft race gate' },
+  { id: 'gate-large', label: '4 m large gate' },
+  { id: 'flag', label: 'race flag' },
+  { id: 'pylon', label: 'inflatable pylon' },
+  { id: 'crate', label: 'crate obstacle' },
+  { id: 'arch', label: 'start/finish arch' },
+  { id: 'wall', label: 'sponsor wall' },
+];
+
+export function createCourseItem(id: CourseAssetId, x: number, z: number, yawDeg = 0): CourseItem {
+  switch (id) {
+    case 'gate-5ft': return gate(x, z, yawDeg, 1.52, 2.1);
+    case 'gate-large': return gate(x, z, yawDeg, 4, 3.2);
+    case 'flag': return flag(x, z, yawDeg, 3);
+    case 'pylon': return pylon(x, z, 8);
+    case 'crate': return box(x, z, 3, yawDeg);
+    case 'arch': return arch(x, z, yawDeg, 8, 6);
+    case 'wall': return wall(x, z, yawDeg, 6, 2.5);
+  }
+}
+
+export function cloneCourse(course: readonly CourseItem[]): CourseItem[] {
+  return course.map((item) => ({
+    ...item,
+    position: [...item.position],
+    colliders: item.colliders.map((c) => c.kind === 'box'
+      ? { ...c, center: [...c.center], size: [...c.size] }
+      : { ...c, center: [...c.center] }),
+  })) as CourseItem[];
 }
 
 /** The default course: a flowing lap with gates, flag slalom, and obstacles. */

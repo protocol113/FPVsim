@@ -8,7 +8,8 @@
  * matrix round-trip below.)
  */
 import * as THREE from 'three';
-import { buildCourseAssets } from '../map/assets';
+import { buildCourseAssets, type CourseAssets } from '../map/assets';
+import type { CourseItem } from '../map/course';
 import { tallGrassGlsl } from '../map/grass';
 import { LENS_PROFILES, type LensProfileId } from './lensProfiles';
 
@@ -44,6 +45,7 @@ export class SimRenderer {
   private postMaterial!: THREE.ShaderMaterial;
   private postScene = new THREE.Scene();
   private postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private courseAssets!: CourseAssets;
   private nedMatrix = new THREE.Matrix4();
   private threeMatrix = new THREE.Matrix4();
   /** Solid world-anchored wrapping grass fills the near field at launch height. */
@@ -224,8 +226,16 @@ export class SimRenderer {
   private buildMap(): void {
     const scene = this.scene;
     scene.add(new THREE.HemisphereLight(0xd8ecff, 0x3e4d33, 1.25));
-    const assets = buildCourseAssets(this.renderer.capabilities.getMaxAnisotropy());
-    scene.add(...assets.objects);
+    this.courseAssets = buildCourseAssets(this.renderer.capabilities.getMaxAnisotropy());
+    scene.add(...this.courseAssets.objects);
+  }
+
+  /** Atomically replace visual course geometry after an editor Apply action. */
+  setCourse(course: readonly CourseItem[]): void {
+    for (const object of this.courseAssets.objects) this.scene.remove(object);
+    this.courseAssets.dispose();
+    this.courseAssets = buildCourseAssets(this.renderer.capabilities.getMaxAnisotropy(), course);
+    this.scene.add(...this.courseAssets.objects);
   }
 
   /**

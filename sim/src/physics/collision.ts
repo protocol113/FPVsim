@@ -288,8 +288,12 @@ export class CollisionWorld {
  * Callers must treat failure as non-fatal: catch and fly without course
  * collision.
  */
-export async function initCollision(): Promise<CollisionWorld> {
-  const RAPIER = await import('@dimforge/rapier3d-compat');
-  await RAPIER.init();
-  return new CollisionWorld(RAPIER);
+let rapierReady: Promise<RapierModule> | null = null;
+
+export async function initCollision(course: readonly CourseItem[] = COURSE): Promise<CollisionWorld> {
+  rapierReady ??= import('@dimforge/rapier3d-compat').then(async (RAPIER) => {
+    await RAPIER.init();
+    return RAPIER;
+  });
+  return new CollisionWorld(await rapierReady, course);
 }
