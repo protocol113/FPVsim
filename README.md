@@ -122,9 +122,13 @@ Race snapshots are constrained to the modeled fleet's physical speed and body
 rate envelope. During armed flight the relay rejects impossible position jumps
 using both server and client elapsed time, including across reconnects. For
 standing starts, the relay timing authority also verifies each roster slot
-against the exact authored grid during the final two seconds before GO; a
-reported crash, false start, off-grid start, disarm, or disconnect becomes a
-DNF. These checks protect timing/presentation without steering local flight.
+against the exact authored grid during the final two seconds before GO. A grid
+packet must be received by the relay and be no older than 500 ms at GO. The
+exact aperture tracker sweeps from that pre-GO pose into the first post-GO pose,
+so a crossing between network samples is interpolated and remains a false start
+if it occurred even a few milliseconds early. A reported crash, false start,
+off-grid start, disarm, or disconnect becomes a DNF. These checks protect
+timing/presentation without steering local flight.
 
 The relay validates the configuration hash, decompresses and parses the exact
 portable track package, conforms it to the shared terrain, and runs the same

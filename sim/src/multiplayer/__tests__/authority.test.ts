@@ -69,6 +69,43 @@ describe('host race authority', () => {
     expect(authority.standings()[0].dnf).toBe(true);
   });
 
+  it('interpolates a crossing bracketed around GO and rejects one that occurred early', () => {
+    const authority = new HostRaceAuthority(definition);
+    authority.begin(['pilot'], 1_000, [[-1, 0, -1]]);
+    authority.update('pilot', snapshot(1, 990, -1));
+    authority.update('pilot', snapshot(2, 1_010, 3)); // crosses at 995 ms, despite arriving after GO
+    expect(authority.standings()[0]).toMatchObject({ dnf: true, finished: false });
+  });
+
+  it('accepts a bracketed holeshot only when interpolation places it after GO', () => {
+    const authority = new HostRaceAuthority(definition);
+    authority.begin(['pilot'], 1_000, [[-3, 0, -1]]);
+    authority.update('pilot', snapshot(1, 990, -3));
+    authority.update('pilot', snapshot(2, 1_010, 1)); // crosses at 1005 ms
+    expect(authority.standings()[0]).toMatchObject({ dnf: false, finished: false, nextCheckpoint: 1 });
+  });
+
+  it('rejects a standing start with no recent verified pre-GO grid packet', () => {
+    const missing = new HostRaceAuthority(definition);
+    missing.begin(['pilot'], 1_000, [[-1, 0, -1]]);
+    missing.update('pilot', snapshot(1, 1_010, 1));
+    expect(missing.standings()[0].dnf).toBe(true);
+
+    const stale = new HostRaceAuthority(definition);
+    stale.begin(['pilot'], 1_000, [[-1, 0, -1]]);
+    stale.update('pilot', snapshot(1, 400, -1));
+    stale.update('pilot', snapshot(2, 1_010, 1));
+    expect(stale.standings()[0].dnf).toBe(true);
+  });
+
+  it('does not accept a backdated grid packet that reached the relay after GO', () => {
+    const authority = new HostRaceAuthority(definition);
+    authority.begin(['pilot'], 1_000, [[-3, 0, -1]]);
+    authority.update('pilot', snapshot(1, 990, -3), 1_001);
+    authority.update('pilot', snapshot(2, 1_010, 1), 1_010);
+    expect(authority.standings()[0]).toMatchObject({ dnf: true, finished: false });
+  });
+
   it('runs a flying-start qualifying window and ranks a derived best three', () => {
     const authority = new HostRaceAuthority(definition, 'qualifying');
     authority.begin(['pilot'], 1_000);

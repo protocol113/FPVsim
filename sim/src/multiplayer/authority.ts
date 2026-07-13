@@ -9,7 +9,11 @@ interface PilotState {
   seenArmed: boolean;
   lapsMs: number[];
   expectedStartNed: readonly [number, number, number] | null;
+  verifiedGridAtMs: number | null;
 }
+
+const GRID_CHECK_WINDOW_MS = 2_000;
+const GRID_VERIFICATION_FRESH_MS = 500;
 
 /** Host-derived timing for every multiplayer session mode. */
 export class HostRaceAuthority {
@@ -37,6 +41,7 @@ export class HostRaceAuthority {
       };
       const state: PilotState = {
         standing, seenArmed: false, lapsMs: [], expectedStartNed: startPositionsNed[this.pilots.size] ?? null,
+        verifiedGridAtMs: null,
         tracker: new RaceTracker(this.timedDefinition, (event) => this.accept(standing, event)),
       };
       if (standingStart) state.tracker.beginAt(Math.round(serverTimeMs * 1_000));
@@ -44,27 +49,41 @@ export class HostRaceAuthority {
     }
   }
 
-  update(pilotId: string, snapshot: PilotSnapshot): void {
+  update(pilotId: string, snapshot: PilotSnapshot, receivedAtMs = snapshot.clientTimeMs): void {
     const pilot = this.pilots.get(pilotId);
     if (!pilot || snapshot.clientTimeMs < this.startedAtMs - 15_000) return;
     const standingStart = this.mode === 'race' || this.mode === 'time-trial';
     if (snapshot.clientTimeMs < this.startedAtMs) {
-      if (standingStart && snapshot.clientTimeMs >= this.startedAtMs - 2_000 && pilot.expectedStartNed) {
-        const distance = Math.hypot(
-          snapshot.position[0] - pilot.expectedStartNed[0],
-          snapshot.position[1] - pilot.expectedStartNed[1],
-          snapshot.position[2] - pilot.expectedStartNed[2],
-        );
-        if (distance > 3) {
+      if (standingStart && snapshot.clientTimeMs >= this.startedAtMs - GRID_CHECK_WINDOW_MS) {
+        if (pilot.expectedStartNed) {
+          const distance = Math.hypot(
+            snapshot.position[0] - pilot.expectedStartNed[0],
+            snapshot.position[1] - pilot.expectedStartNed[1],
+            snapshot.position[2] - pilot.expectedStartNed[2],
+          );
+          if (distance > 3) {
+            pilot.standing.dnf = true;
+            pilot.tracker.stop();
+            return;
+          }
+          if (receivedAtMs <= this.startedAtMs) pilot.verifiedGridAtMs = snapshot.clientTimeMs;
+        }
+        if (checkpointProgressNed(snapshot.position, this.definition.checkpoints[0]) > 0.08) {
           pilot.standing.dnf = true;
           pilot.tracker.stop();
           return;
         }
+        // Seed the exact swept-aperture tracker so a line crossing between the
+        // final pre-GO and first post-GO packet retains its interpolated time.
+        pilot.tracker.update(snapshot.position, Math.round(snapshot.clientTimeMs * 1_000), true);
       }
-      if (standingStart && checkpointProgressNed(snapshot.position, this.definition.checkpoints[0]) > 0.08) {
-        pilot.standing.dnf = true;
-        pilot.tracker.stop();
-      }
+      return;
+    }
+    if (standingStart && pilot.expectedStartNed
+      && (pilot.verifiedGridAtMs === null
+        || this.startedAtMs - pilot.verifiedGridAtMs > GRID_VERIFICATION_FRESH_MS)) {
+      pilot.standing.dnf = true;
+      pilot.tracker.stop();
       return;
     }
     if (this.mode === 'qualifying'
@@ -124,6 +143,10 @@ export class HostRaceAuthority {
       standing.lap = event.laps;
       standing.raceTimeMs = event.raceUs / 1_000;
       standing.bestLapMs = event.bestLapUs / 1_000;
+    } else if (event.type === 'holeshot' && event.reactionUs < 0) {
+      const state = this.pilots.get(standing.pilotId);
+      standing.dnf = true;
+      state?.tracker.stop();
     }
   }
 }

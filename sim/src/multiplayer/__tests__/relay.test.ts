@@ -14,6 +14,7 @@ let rules: LobbyRules;
 let oneSlotRules: LobbyRules;
 let oneLapRules: LobbyRules;
 let raceDefinition: RaceDefinition;
+let hostGridNed: [number, number, number];
 let guestGridNed: [number, number, number];
 
 beforeAll(async () => {
@@ -24,7 +25,10 @@ beforeAll(async () => {
     startGrid: { slots: 8, spacingM: 1.5, setbackM: 4 },
   }, terrain);
   raceDefinition = definitionFromAuthoredRace(track.course, track.race!, track.name)!;
-  const guestGrid = deriveStartGridPoses(raceDefinition, track.race!.startGrid)[1].position;
+  const gridPoses = deriveStartGridPoses(raceDefinition, track.race!.startGrid);
+  const hostGrid = gridPoses[0].position;
+  const guestGrid = gridPoses[1].position;
+  hostGridNed = [-hostGrid[2], hostGrid[0], -hostGrid[1]];
   guestGridNed = [-guestGrid[2], guestGrid[0], -guestGrid[1]];
   const trackFields = await encodeLobbyTrack(track);
   const fields: Omit<LobbyRules, 'configurationHash'> = {
@@ -92,6 +96,12 @@ function waitForMessage(socket: WebSocket, accept: (message: ServerMessage) => b
     };
     socket.on('message', receive);
   });
+}
+
+function checkpointNed(index: number, distance: number): [number, number, number] {
+  const checkpoint = raceDefinition.checkpoints[index];
+  const world = checkpoint.position.map((value, axis) => value + checkpoint.forward![axis] * distance);
+  return [-world[2], world[0], -world[1]];
 }
 
 describe('WebSocket multiplayer relay', () => {
@@ -205,11 +215,6 @@ describe('WebSocket multiplayer relay', () => {
       } }));
       await new Promise((resolve) => setTimeout(resolve, 2));
     };
-    const checkpointNed = (index: number, distance: number): [number, number, number] => {
-      const checkpoint = raceDefinition.checkpoints[index];
-      const world = checkpoint.position.map((value, axis) => value + checkpoint.forward![axis] * distance);
-      return [-world[2], world[0], -world[1]];
-    };
     const observed: ServerMessage[] = [];
     const observe = (data: WebSocket.RawData): void => { observed.push(JSON.parse(data.toString()) as ServerMessage); };
     guest.on('message', observe);
@@ -227,6 +232,39 @@ describe('WebSocket multiplayer relay', () => {
       type: 'standings', standings: expect.arrayContaining([
         expect.objectContaining({ pilotId: guestWelcome.pilotId, finished: true, dnf: false }),
       ]),
+    });
+  });
+
+  it('rejects a physically plausible snapshot pair whose swept start crossing occurred before GO', async () => {
+    let now = 10_000;
+    const host = await openClient(undefined, { now: () => now });
+    const welcomeMessage = nextMessage(host);
+    host.send(JSON.stringify({
+      type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Host', rules: oneSlotRules,
+    }));
+    const welcome = await welcomeMessage;
+    if (welcome.type !== 'welcome') throw new Error('Expected host welcome');
+    const started = waitForMessage(host, (message) => message.type === 'start');
+    host.send(JSON.stringify({ type: 'start', serverTimeMs: 11_500 }));
+    expect(await started).toEqual({ type: 'start', serverTimeMs: 11_500 });
+
+    const before = hostGridNed;
+    const after = checkpointNed(0, 1);
+    const dnf = waitForMessage(host, (message) => message.type === 'standings'
+      && message.standings.some((standing) => standing.pilotId === welcome.pilotId && standing.dnf));
+    now = 11_400;
+    host.send(JSON.stringify({ type: 'snapshot', snapshot: {
+      sequence: 1, clientTimeMs: now, position: before, rotation: [1, 0, 0, 0],
+      velocity: [40, 0, 0], angularVelocity: [0, 0, 0], armed: true, crashed: false,
+    } }));
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    now = 11_510;
+    host.send(JSON.stringify({ type: 'snapshot', snapshot: {
+      sequence: 2, clientTimeMs: now, position: after, rotation: [1, 0, 0, 0],
+      velocity: [40, 0, 0], angularVelocity: [0, 0, 0], armed: true, crashed: false,
+    } }));
+    expect(await dnf).toMatchObject({
+      type: 'standings', standings: [expect.objectContaining({ pilotId: welcome.pilotId, dnf: true })],
     });
   });
 

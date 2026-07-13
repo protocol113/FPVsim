@@ -191,7 +191,7 @@ export function attachMultiplayerRelay(
     }
     if (roomCode && message.type === 'snapshot'
       && deliveries.some((delivery) => delivery.message.type === 'snapshot') && record.pilotId) {
-      raceAuthorities.get(roomCode)?.update(record.pilotId, message.snapshot);
+      raceAuthorities.get(roomCode)?.update(record.pilotId, message.snapshot, nowMs());
       publishAuthority(roomCode);
     }
     if (roomCode && message.type === 'leave') {
