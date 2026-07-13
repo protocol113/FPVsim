@@ -18,6 +18,9 @@ import {
   isAircraftProfileId,
   resolveAircraftParams,
 } from '../physics/aircraft';
+import { COURSE } from '../map/course';
+import { validCourse } from '../map/track-package';
+import { deriveRaceDefinition, RaceTracker, type RaceDefinition } from '../race/tracker';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
@@ -36,6 +39,9 @@ let params: PhysicsParams = resolveAircraftParams(activeProfileId);
 let pendingParams: PhysicsParams | null = null;
 let pendingAircraftReset = false;
 let crashEnabled = true;
+let raceEnabled = false;
+let raceDefinition: RaceDefinition | null = deriveRaceDefinition(COURSE, 'Default GP');
+const raceTracker = new RaceTracker(raceDefinition, (event) => post({ type: 'race-event', event }));
 type FcTuneSnapshot = Record<string, string | number>;
 
 const rcScratch = new Float32Array(RC_CHANNELS);
@@ -299,6 +305,7 @@ function tick(): void {
   }
   if (pendingAircraftReset) {
     loop.quad.reset(0.05);
+    raceTracker.reset();
     resetSessionStats();
     pendingAircraftReset = false;
   }
@@ -315,6 +322,7 @@ function tick(): void {
   // reset request
   if (Atomics.load(ctrl, CTRL_I32.RESET_REQUEST) === 1) {
     loop.quad.reset(0.05);
+    raceTracker.reset();
     Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 0);
   }
 
@@ -322,6 +330,7 @@ function tick(): void {
   const steps = Math.round((wallDtMs / 1000) * params.physicsRateHz);
   for (let i = 0; i < steps; i++) {
     loop.stepPhysics();
+    raceTracker.update(loop.quad.s.position, loop.virtualUs, raceEnabled && loop.bf.armed);
     Atomics.add(ctrl, CTRL_I32.PHYS_STEP_COUNT, 1);
   }
   statSteps += steps;
@@ -503,6 +512,7 @@ self.onmessage = async (e: MessageEvent) => {
       lastWall = performance.now();
       timer = setInterval(tick, 4);
       post({ type: 'sim-ready' });
+      post({ type: 'race-config', enabled: Boolean(raceDefinition), name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0 });
     } catch (err) {
       post({ type: 'sim-error', error: String(err) });
       console.error(err);
@@ -557,6 +567,13 @@ self.onmessage = async (e: MessageEvent) => {
     post({
       type: 'status',
       text: msg.enabled ? 'crashing enabled' : 'debug bounce mode — motor kill disabled',
+    });
+  } else if (msg?.type === 'race-enabled' && typeof msg.enabled === 'boolean') {
+    raceEnabled = msg.enabled && Boolean(raceDefinition);
+    raceTracker.reset();
+    post({
+      type: 'race-status', enabled: raceEnabled,
+      text: raceEnabled ? 'race ready — arm and cross start / finish' : 'race timing off',
     });
   } else if (msg?.type === 'impact-playback' && loop
     && ['forward', 'lateral', 'diagonal'].includes(msg.direction)) {
@@ -651,14 +668,15 @@ self.onmessage = async (e: MessageEvent) => {
     loop.quad.s.cameraDefocus = msg.kind === 'defocus' ? 0.62 : loop.quad.s.cameraDefocus;
     post({ type: 'status', text: msg.kind === 'crack' ? 'debug: FPV lens cracked' : 'debug: FPV camera focus shifted' });
   } else if (msg?.type === 'course-update' && loop && Array.isArray(msg.course)) {
-    if (msg.course.length > 500 || msg.course.some((item: unknown) => {
-      const value = item as { position?: unknown; colliders?: unknown };
-      return !Array.isArray(value?.position) || !Array.isArray(value?.colliders);
-    })) {
+    if (!validCourse(msg.course)) {
       post({ type: 'status', text: 'track rejected — invalid or over 500 items' });
     } else {
       const { initCollision } = await import('../physics/collision');
       loop.quad.setCollisionWorld(await initCollision(msg.course));
+      raceDefinition = deriveRaceDefinition(msg.course, typeof msg.name === 'string' ? msg.name : 'Custom Race');
+      raceTracker.setDefinition(raceDefinition);
+      if (!raceDefinition) raceEnabled = false;
+      post({ type: 'race-config', enabled: Boolean(raceDefinition), name: raceDefinition?.name, laps: raceDefinition?.laps, checkpoints: raceDefinition?.checkpoints.length ?? 0 });
       post({ type: 'status', text: `track applied — ${msg.course.length} objects, visuals/colliders synced` });
     }
   } else if (msg?.type === 'cli' && typeof msg.text === 'string') {

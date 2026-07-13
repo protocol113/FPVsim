@@ -1,0 +1,183 @@
+import type { CourseItem } from '../map/course';
+
+export interface RaceCheckpoint {
+  id: string;
+  label: string;
+  /** Three.js world-space aperture center. */
+  position: [number, number, number];
+  /** Gate yaw about world Y. Forward travel is local -Z. */
+  yaw: number;
+  width: number;
+  height: number;
+}
+
+export interface RaceDefinition {
+  name: string;
+  laps: number;
+  checkpoints: RaceCheckpoint[];
+}
+
+export type RaceEvent =
+  | { type: 'start'; atUs: number; lap: 1; nextCheckpoint: number }
+  | { type: 'checkpoint'; atUs: number; lap: number; checkpoint: number; splitUs: number; nextCheckpoint: number }
+  | { type: 'lap'; atUs: number; lap: number; lapUs: number; raceUs: number; bestLapUs: number; nextCheckpoint: number }
+  | { type: 'finish'; atUs: number; laps: number; raceUs: number; bestLapUs: number };
+
+function checkpointFromItem(item: CourseItem, index: number): RaceCheckpoint | null {
+  if (item.type !== 'gate' && item.type !== 'arch') return null;
+  let centerY: number;
+  let height: number;
+  if (item.type === 'gate') {
+    centerY = item.colliders
+      .filter((collider) => collider.kind === 'box')
+      .reduce((best, collider) => collider.size[1] > best.size[1] ? collider : best).center[1];
+    height = item.size;
+  } else {
+    const tower = item.colliders.find((collider) => collider.kind === 'box' && collider.center[0] !== 0);
+    height = tower?.kind === 'box' ? tower.size[1] : item.size * 0.72;
+    centerY = height / 2;
+  }
+  return {
+    id: `item-${index}`,
+    label: item.type === 'arch' ? 'start / finish' : `gate ${index}`,
+    position: [item.position[0], centerY, item.position[2]],
+    yaw: item.yaw,
+    width: item.size,
+    height,
+  };
+}
+
+/**
+ * Conservative automatic route for legacy/editor tracks without authored race
+ * metadata: first arch is start/finish, following gates are the lap, and a
+ * second arch begins another circuit rather than silently joining both.
+ */
+export function deriveRaceDefinition(course: readonly CourseItem[], name = 'Race'): RaceDefinition | null {
+  const start = course.findIndex((item) => item.type === 'arch');
+  if (start < 0) return null;
+  const checkpoints: RaceCheckpoint[] = [];
+  const startCheckpoint = checkpointFromItem(course[start], start);
+  if (startCheckpoint) checkpoints.push(startCheckpoint);
+  for (let i = start + 1; i < course.length; i++) {
+    if (course[i].type === 'arch') break;
+    const checkpoint = checkpointFromItem(course[i], i);
+    if (checkpoint) checkpoints.push(checkpoint);
+  }
+  return checkpoints.length >= 2 ? { name, laps: 3, checkpoints } : null;
+}
+
+export class RaceTracker {
+  private previous = new Float64Array(3);
+  private previousUs = 0;
+  private hasPrevious = false;
+  private running = false;
+  private finished = false;
+  private nextCheckpoint = 0;
+  private lap = 0;
+  private raceStartUs = 0;
+  private lapStartUs = 0;
+  private bestLapUs = Number.POSITIVE_INFINITY;
+
+  constructor(private definition: RaceDefinition | null, private readonly emit: (event: RaceEvent) => void) {}
+
+  setDefinition(definition: RaceDefinition | null): void {
+    this.definition = definition;
+    this.reset();
+  }
+
+  reset(): void {
+    this.hasPrevious = false;
+    this.running = false;
+    this.finished = false;
+    this.nextCheckpoint = 0;
+    this.lap = 0;
+    this.raceStartUs = 0;
+    this.lapStartUs = 0;
+    this.bestLapUs = Number.POSITIVE_INFINITY;
+  }
+
+  /** Called at physics rate with NED position and deterministic virtual time. */
+  update(positionNed: ArrayLike<number>, virtualUs: number, armed: boolean): void {
+    const current = [positionNed[1], -positionNed[2], -positionNed[0]] as const;
+    if (!armed || !this.definition || this.finished) {
+      if (!armed && (this.running || this.finished)) this.reset();
+      this.setPrevious(current, virtualUs);
+      return;
+    }
+    if (!this.hasPrevious || virtualUs <= this.previousUs) {
+      this.setPrevious(current, virtualUs);
+      return;
+    }
+
+    const checkpoint = this.definition.checkpoints[this.nextCheckpoint];
+    const fraction = this.crossingFraction(checkpoint, this.previous, current);
+    if (fraction !== null) {
+      const atUs = Math.round(this.previousUs + (virtualUs - this.previousUs) * fraction);
+      this.acceptCrossing(atUs);
+    }
+    this.setPrevious(current, virtualUs);
+  }
+
+  private acceptCrossing(atUs: number): void {
+    const definition = this.definition!;
+    if (!this.running) {
+      this.running = true;
+      this.lap = 1;
+      this.raceStartUs = this.lapStartUs = atUs;
+      this.nextCheckpoint = definition.checkpoints.length === 1 ? 0 : 1;
+      this.emit({ type: 'start', atUs, lap: 1, nextCheckpoint: this.nextCheckpoint });
+      return;
+    }
+
+    if (this.nextCheckpoint !== 0) {
+      const crossed = this.nextCheckpoint;
+      this.nextCheckpoint = crossed + 1 < definition.checkpoints.length ? crossed + 1 : 0;
+      this.emit({
+        type: 'checkpoint', atUs, lap: this.lap, checkpoint: crossed,
+        splitUs: atUs - this.lapStartUs, nextCheckpoint: this.nextCheckpoint,
+      });
+      return;
+    }
+
+    const lapUs = atUs - this.lapStartUs;
+    this.bestLapUs = Math.min(this.bestLapUs, lapUs);
+    const completedLap = this.lap;
+    const raceUs = atUs - this.raceStartUs;
+    this.nextCheckpoint = definition.checkpoints.length === 1 ? 0 : 1;
+    this.emit({
+      type: 'lap', atUs, lap: completedLap, lapUs, raceUs,
+      bestLapUs: this.bestLapUs, nextCheckpoint: this.nextCheckpoint,
+    });
+    if (completedLap >= definition.laps) {
+      this.finished = true;
+      this.emit({ type: 'finish', atUs, laps: completedLap, raceUs, bestLapUs: this.bestLapUs });
+    } else {
+      this.lap++;
+      this.lapStartUs = atUs;
+    }
+  }
+
+  private crossingFraction(checkpoint: RaceCheckpoint, from: ArrayLike<number>, to: ArrayLike<number>): number | null {
+    const sin = Math.sin(checkpoint.yaw);
+    const cos = Math.cos(checkpoint.yaw);
+    // Forward points down the object's local -Z axis.
+    const nx = -sin;
+    const nz = -cos;
+    const d0 = (from[0] - checkpoint.position[0]) * nx + (from[2] - checkpoint.position[2]) * nz;
+    const d1 = (to[0] - checkpoint.position[0]) * nx + (to[2] - checkpoint.position[2]) * nz;
+    if (d0 > 0 || d1 <= 0 || d1 === d0) return null;
+    const fraction = -d0 / (d1 - d0);
+    const x = from[0] + (to[0] - from[0]) * fraction - checkpoint.position[0];
+    const y = from[1] + (to[1] - from[1]) * fraction - checkpoint.position[1];
+    const z = from[2] + (to[2] - from[2]) * fraction - checkpoint.position[2];
+    const lateral = cos * x - sin * z;
+    return Math.abs(lateral) <= checkpoint.width / 2 && Math.abs(y) <= checkpoint.height / 2
+      ? fraction : null;
+  }
+
+  private setPrevious(position: ArrayLike<number>, virtualUs: number): void {
+    this.previous[0] = position[0]; this.previous[1] = position[1]; this.previous[2] = position[2];
+    this.previousUs = virtualUs;
+    this.hasPrevious = true;
+  }
+}

@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { arch, gate } from '../../map/course';
+import { deriveRaceDefinition, RaceTracker, type RaceDefinition, type RaceEvent } from '../tracker';
+
+const definition: RaceDefinition = {
+  name: 'Test', laps: 2,
+  checkpoints: [
+    { id: 'start', label: 'start', position: [0, 2, -10], yaw: 0, width: 4, height: 4 },
+    { id: 'gate', label: 'gate', position: [0, 2, -30], yaw: 0, width: 4, height: 4 },
+  ],
+};
+
+// Convert world position to the NED convention consumed by the tracker.
+const ned = (x: number, y: number, z: number): number[] => [-z, x, -y];
+
+describe('deterministic race tracker', () => {
+  it('sweeps across gates at high speed and interpolates sub-step crossing time', () => {
+    const events: RaceEvent[] = [];
+    const tracker = new RaceTracker(definition, (event) => events.push(event));
+    tracker.update(ned(0, 2, -5), 1_000, true);
+    tracker.update(ned(0, 2, -15), 2_000, true);
+    expect(events[0]).toEqual({ type: 'start', atUs: 1_500, lap: 1, nextCheckpoint: 1 });
+  });
+
+  it('rejects backward passes and trajectories outside the aperture', () => {
+    const events: RaceEvent[] = [];
+    const backward = new RaceTracker(definition, (event) => events.push(event));
+    backward.update(ned(0, 2, -15), 0, true);
+    backward.update(ned(0, 2, -5), 1_000, true);
+    const outside = new RaceTracker(definition, (event) => events.push(event));
+    outside.update(ned(3, 2, -5), 0, true);
+    outside.update(ned(3, 2, -15), 1_000, true);
+    expect(events).toEqual([]);
+  });
+
+  it('enforces order and emits lap, best-lap, and finish results', () => {
+    const events: RaceEvent[] = [];
+    const tracker = new RaceTracker(definition, (event) => events.push(event));
+    const cross = (z0: number, z1: number, t0: number, t1: number) => {
+      tracker.update(ned(0, 2, z0), t0, true); tracker.update(ned(0, 2, z1), t1, true);
+    };
+    cross(-5, -15, 0, 1_000); // start at 500
+    cross(-25, -35, 2_000, 3_000); // gate at 2500
+    cross(-5, -15, 4_000, 5_000); // lap 1 at 4500 = 4000 us
+    cross(-25, -35, 6_000, 7_000);
+    cross(-5, -15, 7_500, 8_500); // lap 2 at 8000 = 3500 us
+    expect(events.map((event) => event.type)).toEqual(['start', 'checkpoint', 'lap', 'checkpoint', 'lap', 'finish']);
+    expect(events.at(-1)).toMatchObject({ type: 'finish', raceUs: 7_500, bestLapUs: 3_500 });
+  });
+
+  it('derives the default circuit only up to the second start arch', () => {
+    const course = [arch(0, 0, 0), gate(0, -10, 0), gate(0, -20, 0), arch(100, 0, 0), gate(100, -10, 0)];
+    expect(deriveRaceDefinition(course)?.checkpoints).toHaveLength(3);
+  });
+});

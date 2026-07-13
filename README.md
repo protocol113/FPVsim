@@ -95,6 +95,18 @@ item array, so visible geometry remains collision geometry. The palette includes
 standard and 4 m gates, flags, pylons, crates, start/finish arches, sponsor
 walls, and low limbo hurdles.
 
+## Race timing
+
+Press **RACE** to enable the worker-authoritative three-lap timer. Arm behind
+the start arch and fly through it in the marked course direction. The HUD shows
+the current lap, required next gate, running time, last lap, best lap, and final
+result. Timing uses the 8 kHz physics trajectory rather than render frames: each
+gate is a directional aperture and crossings are swept/interpolated within the
+physics step, so fast passes cannot skip a checkpoint and backward or out-of-
+opening passes do not count. Tracks currently derive their route from the first
+start arch and the gates before the next arch; explicit route authoring is the
+next editor phase.
+
 ## Licensing
 
 - `betaflight-sitl-wasm/` and the shipped `bf_sitl.wasm`/`bf_sitl.mjs` are

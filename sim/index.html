@@ -18,6 +18,9 @@
         text-shadow: 0 1px 2px #000a; pointer-events: none; user-select: none; }
       #hud-tl { top: 10px; left: 12px; }
       #hud-tr { top: 10px; right: 12px; text-align: right; }
+      #race-hud { display: none; top: 10px; left: 50%; transform: translateX(-50%); text-align: center;
+        background: #071018b8; border: 1px solid #8fd0ff66; border-radius: 6px; padding: 6px 12px;
+        color: #f4fbff; font-size: 14px; letter-spacing: 0.03em; }
       #hud-bc { bottom: 34px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 15px; }
       #armed-banner { font-size: 17px; font-weight: 700; letter-spacing: 0.1em; }
       .disarmed { color: #9db3c0; }
@@ -66,26 +69,30 @@
       #wizard-buttons #wizard-capture { background: #1d5530; border-color: #357c4c; }
       #help { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 10;
         font: 11px/1.4 monospace; color: #ffffff70; user-select: none; }
-      #config-toggle, #track-toggle {
+      #config-toggle, #track-toggle, #race-toggle {
         position: fixed; right: 12px; bottom: 10px; z-index: 25;
         background: #142536d9; color: #9ed8ff; border: 1px solid #35597c;
         border-radius: 5px; padding: 5px 10px; cursor: pointer;
         font: 11px/1.2 monospace; letter-spacing: 0.04em;
       }
       #track-toggle { right: 82px; }
-      #config-toggle:hover, #track-toggle:hover { background: #1d3a55; color: #d8efff; }
+      #race-toggle { right: 146px; }
+      #config-toggle:hover, #track-toggle:hover, #race-toggle:hover { background: #1d3a55; color: #d8efff; }
+      #race-toggle[aria-pressed=true] { background: #255b37; color: #baffca; border-color: #4b9a63; }
     </style>
   </head>
   <body>
     <div id="app"></div>
     <div class="hud" id="hud-tl"></div>
     <div class="hud" id="hud-tr"></div>
+    <div class="hud" id="race-hud"></div>
     <div class="hud" id="hud-bc"><span id="armed-banner" class="disarmed">DISARMED</span></div>
     <div id="throttle-bar"><div id="throttle-fill"></div></div>
     <div id="toast"></div>
     <div id="help">Enter arm/disarm · WASD+arrows or gamepad · T turtle · R reset · ` panel</div>
     <button id="config-toggle" type="button" aria-expanded="false" aria-controls="panel">CONFIG</button>
     <button id="track-toggle" type="button">TRACK</button>
+    <button id="race-toggle" type="button" aria-pressed="false" disabled>RACE</button>
     <div id="panel"></div>
     <div id="fatal"></div>
     <script type="module" src="/src/main.ts"></script>
