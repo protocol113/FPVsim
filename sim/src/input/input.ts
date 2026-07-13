@@ -367,6 +367,16 @@ export class InputManager {
     return (this.channels[2] - 1000) / 10;
   }
 
+  /** Normalized RP-T-Y values stored alongside lap replays. */
+  get replayControls(): readonly [number, number, number, number] {
+    return [
+      (this.channels[0] - 1500) / 500,
+      (this.channels[1] - 1500) / 500,
+      (this.channels[2] - 1000) / 1000,
+      (this.channels[3] - 1500) / 500,
+    ];
+  }
+
   get aux1(): number {
     return this.channels[4];
   }

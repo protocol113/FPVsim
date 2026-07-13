@@ -101,6 +101,13 @@ const resultsTable = document.getElementById('results-table') as HTMLTableElemen
 const resultsBody = resultsTable.tBodies[0];
 const resultsEmpty = document.getElementById('results-empty')!;
 const resultsClear = document.getElementById('results-clear') as HTMLButtonElement;
+const replayHud = document.getElementById('replay-hud')!;
+const replayPlay = document.getElementById('replay-play') as HTMLButtonElement;
+const replayProgress = document.getElementById('replay-progress') as HTMLInputElement;
+const replayTime = document.getElementById('replay-time')!;
+const replaySpeedSelect = document.getElementById('replay-speed') as HTMLSelectElement;
+const replayLeftStick = document.getElementById('replay-left-stick')!;
+const replayRightStick = document.getElementById('replay-right-stick')!;
 
 const RATE_AXES = ['roll', 'pitch', 'yaw'] as const;
 const RATE_COLS = [
@@ -140,6 +147,7 @@ input.onReset = () => {
 };
 input.onStatus = (text) => toast(text, 3500);
 input.onArmToggle = (armed) => {
+  if (armed && replayActive) stopReplay();
   if (armed && input.throttlePct > 5) {
     toast(`arm requested, but throttle is ${input.throttlePct.toFixed(0)}% — lower throttle`, 4500);
   }
@@ -267,8 +275,61 @@ let activeGhost: GhostLap | null = null;
 let ghostLapStartMs = 0;
 let ghostRecording = false;
 const ghostRecorder = new GhostRecorder();
+let replayActive = false;
+let replayPaused = false;
+let replayElapsedMs = 0;
+let replayAnchorWallMs = 0;
+let replaySpeed = 1;
+
+function setReplayElapsed(elapsedMs: number, now = performance.now()): void {
+  replayElapsedMs = Math.max(0, Math.min(activeGhost?.lapMs ?? 0, elapsedMs));
+  replayAnchorWallMs = now;
+}
+
+function startReplay(): void {
+  if (!activeGhost) { toast('No best lap recorded for this track and aircraft.'); return; }
+  if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) { toast('Disarm before watching a replay.'); return; }
+  if (multiplayer.state.status === 'lobby') { toast('Leave the multiplayer room before replay analysis.'); return; }
+  replayActive = true; replayPaused = false; replaySpeed = Number(replaySpeedSelect.value) || 1;
+  setReplayElapsed(0);
+  replayPlay.textContent = 'PAUSE'; replayHud.classList.add('open');
+  setPanelOpen(false);
+}
+
+function stopReplay(): void {
+  replayActive = false; replayPaused = false; replayHud.classList.remove('open');
+}
+
+function updateReplayHud(sample: ReturnType<typeof sampleGhost>): void {
+  if (!activeGhost || !sample) return;
+  replayProgress.value = String(Math.round(replayElapsedMs / activeGhost.lapMs * 1000));
+  replayTime.textContent = `${formatRaceTime(replayElapsedMs * 1_000)} / ${formatRaceTime(activeGhost.lapMs * 1_000)}`;
+  const controls = sample.controls ?? [0, 0, 0, 0];
+  replayLeftStick.style.left = `${50 + controls[3] * 45}%`;
+  replayLeftStick.style.top = `${95 - controls[2] * 90}%`;
+  replayRightStick.style.left = `${50 + controls[0] * 45}%`;
+  replayRightStick.style.top = `${50 - controls[1] * 45}%`;
+}
+
+replayPlay.addEventListener('click', () => {
+  if (!replayActive) return;
+  const now = performance.now();
+  if (!replayPaused) replayElapsedMs += (now - replayAnchorWallMs) * replaySpeed;
+  replayPaused = !replayPaused; replayAnchorWallMs = now;
+  replayPlay.textContent = replayPaused ? 'PLAY' : 'PAUSE';
+});
+replayProgress.addEventListener('input', () => {
+  if (activeGhost) setReplayElapsed(Number(replayProgress.value) / 1000 * activeGhost.lapMs);
+});
+replaySpeedSelect.addEventListener('change', () => {
+  const now = performance.now();
+  if (replayActive && !replayPaused) replayElapsedMs += (now - replayAnchorWallMs) * replaySpeed;
+  replaySpeed = Number(replaySpeedSelect.value) || 1; replayAnchorWallMs = now;
+});
+document.getElementById('replay-close')!.addEventListener('click', stopReplay);
 
 function refreshActiveGhost(): void {
+  if (replayActive) stopReplay();
   activeGhost = bestGhost(loadGhosts(), currentGhostEnvironmentId(), activeAircraftId);
   const status = document.getElementById('p-ghost-status');
   if (status) status.textContent = activeGhost
@@ -706,6 +767,7 @@ setInterval(() => {
       poseB[POSE_F64.T_VIRTUAL_US] / 1_000,
       poseB.subarray(POSE_F64.POS_N, POSE_F64.POS_N + 3),
       poseB.subarray(POSE_F64.QUAT_W, POSE_F64.QUAT_W + 4),
+      input.replayControls,
     );
   }
   if (multiplayer.state.status !== 'lobby' || multiplayer.state.spectator) return;
@@ -922,6 +984,7 @@ function buildPanel(): void {
     <div id="cli-out"></div>
     <h3>best-lap ghost</h3>
     <button id="p-ghost-toggle">${ghostEnabled ? 'Ghost ON' : 'Ghost OFF'}</button>
+    <button id="p-replay-watch">Watch FPV</button>
     <span id="p-ghost-status">loading…</span>
     <h3>blackbox</h3>
     <button id="p-bbl">Download latest .BFL</button>
@@ -980,6 +1043,7 @@ function buildPanel(): void {
     document.getElementById('p-ghost-toggle')!.textContent = ghostEnabled ? 'Ghost ON' : 'Ghost OFF';
     if (!ghostEnabled) renderer.removeRemotePilot('__best_lap_ghost__');
   });
+  document.getElementById('p-replay-watch')!.addEventListener('click', startReplay);
   refreshActiveGhost();
 
   const damagePreset = document.getElementById('p-damage-preset') as HTMLSelectElement;
@@ -1671,6 +1735,26 @@ function frame(now = performance.now()): void {
     renderer.setCameraDamage(0, 0);
   } else {
     renderer.setCameraDamage(poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS]);
+  }
+  if (replayActive && activeGhost) {
+    if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) stopReplay();
+    else {
+      if (!replayPaused) {
+        replayElapsedMs += (now - replayAnchorWallMs) * replaySpeed;
+        replayAnchorWallMs = now;
+        if (replayElapsedMs >= activeGhost.lapMs) {
+          replayElapsedMs = activeGhost.lapMs;
+          replayPaused = true;
+          replayPlay.textContent = 'PLAY';
+        }
+      }
+      const replaySample = sampleGhost(activeGhost, replayElapsedMs);
+      if (replaySample) {
+        renderer.setPoseNED(replaySample.position, replaySample.rotation);
+        renderer.setCameraDamage(0, 0);
+        updateReplayHud(replaySample);
+      } else stopReplay();
+    }
   }
   if (now - lastVideoLinkEvaluationMs >= 100) {
     const cameraPosition = renderer.camera.position;

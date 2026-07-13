@@ -1,10 +1,14 @@
 export type GhostVec3 = readonly [number, number, number];
 export type GhostQuat = readonly [number, number, number, number];
+/** Normalized roll, pitch, throttle, yaw pilot inputs. */
+export type GhostControls = readonly [number, number, number, number];
 
 export interface GhostSample {
   tMs: number;
   position: GhostVec3;
   rotation: GhostQuat;
+  /** Optional for transparent playback of legacy pose-only ghosts. */
+  controls?: GhostControls;
 }
 
 export interface GhostLap {
@@ -38,7 +42,9 @@ export function validGhostLap(value: unknown): value is GhostLap {
   return ghost.samples.every((sample) => {
     const valid = sample && typeof sample === 'object' && typeof sample.tMs === 'number'
       && Number.isFinite(sample.tMs) && sample.tMs >= previous && sample.tMs <= ghost.lapMs! + 100
-      && finiteTuple(sample.position, 3, 100_000) && finiteTuple(sample.rotation, 4, 1.001);
+      && finiteTuple(sample.position, 3, 100_000) && finiteTuple(sample.rotation, 4, 1.001)
+      && (sample.controls === undefined || (finiteTuple(sample.controls, 4, 1.001)
+        && sample.controls[2] >= 0));
     previous = sample.tMs;
     return valid;
   });
@@ -55,7 +61,7 @@ export class GhostRecorder {
     this.recording = true;
   }
 
-  push(atMs: number, position: ArrayLike<number>, rotation: ArrayLike<number>): void {
+  push(atMs: number, position: ArrayLike<number>, rotation: ArrayLike<number>, controls?: ArrayLike<number>): void {
     if (!this.recording || this.samples.length >= MAX_GHOST_SAMPLES) return;
     const tMs = Math.max(0, atMs - this.startMs);
     if (this.samples.length && tMs - this.samples[this.samples.length - 1].tMs < 25) return;
@@ -63,6 +69,7 @@ export class GhostRecorder {
       tMs: Math.round(tMs),
       position: [position[0], position[1], position[2]],
       rotation: [rotation[0], rotation[1], rotation[2], rotation[3]],
+      controls: controls ? [controls[0], controls[1], controls[2], controls[3]] : undefined,
     });
   }
 
@@ -72,7 +79,10 @@ export class GhostRecorder {
     if (lapMs <= 0 || this.samples.length < 2) return null;
     return {
       version: 1, trackId, environmentId, aircraftId, lapMs, createdAt: new Date().toISOString(),
-      samples: this.samples.map((sample) => ({ ...sample, position: [...sample.position], rotation: [...sample.rotation] })),
+      samples: this.samples.map((sample) => ({
+        ...sample, position: [...sample.position], rotation: [...sample.rotation],
+        controls: sample.controls ? [...sample.controls] : undefined,
+      })),
     };
   }
 }
@@ -109,6 +119,12 @@ export function sampleGhost(ghost: GhostLap, elapsedMs: number): GhostSample | n
       a.position[2] + (b.position[2] - a.position[2]) * t,
     ],
     rotation: slerp(a.rotation, b.rotation, t),
+    controls: a.controls && b.controls ? [
+      a.controls[0] + (b.controls[0] - a.controls[0]) * t,
+      a.controls[1] + (b.controls[1] - a.controls[1]) * t,
+      a.controls[2] + (b.controls[2] - a.controls[2]) * t,
+      a.controls[3] + (b.controls[3] - a.controls[3]) * t,
+    ] : a.controls ?? b.controls,
   };
 }
 
@@ -122,9 +138,10 @@ export function loadGhosts(storage: Pick<Storage, 'getItem'> = localStorage): Gh
       const ghost: GhostLap = {
         version: 1, trackId: entry.t, environmentId: entry.e, aircraftId: entry.a, lapMs: entry.l,
         createdAt: entry.c,
-        samples: entry.s.map((sample: unknown) => Array.isArray(sample) && sample.length === 8 ? ({
+        samples: entry.s.map((sample: unknown) => Array.isArray(sample) && (sample.length === 8 || sample.length === 12) ? ({
           tMs: sample[0], position: [sample[1], sample[2], sample[3]],
           rotation: [sample[4], sample[5], sample[6], sample[7]],
+          controls: sample.length === 12 ? [sample[8], sample[9], sample[10], sample[11]] : undefined,
         }) : null).filter((sample: GhostSample | null): sample is GhostSample => sample !== null),
       };
       return validGhostLap(ghost) ? [ghost] : [];
@@ -147,6 +164,7 @@ export function storeBestGhost(
       sample.tMs,
       ...sample.position.map((value) => Math.round(value * 1_000) / 1_000),
       ...sample.rotation.map((value) => Math.round(value * 100_000) / 100_000),
+      ...(sample.controls?.map((value) => Math.round(value * 1_000) / 1_000) ?? []),
     ]),
   }));
   try { storage.setItem(GHOST_LIBRARY_KEY, JSON.stringify(compact)); return next; }

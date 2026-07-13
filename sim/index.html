@@ -142,12 +142,29 @@
       #results-actions button { background: #1d5275; color: white; border: 1px solid #377ba5; border-radius: 5px;
         padding: 8px 12px; cursor: pointer; }
       #results-clear { background: #542a2a !important; border-color: #854747 !important; }
+      #replay-hud { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 40;
+        display: none; grid-template-columns: auto minmax(180px, 420px) auto auto auto; gap: 8px;
+        align-items: center; width: min(760px, calc(100vw - 32px)); box-sizing: border-box;
+        background: #071018e8; border: 1px solid #8fd0ff77; border-radius: 8px; padding: 8px 10px;
+        color: #eaf7ff; font: 11px/1.2 monospace; box-shadow: 0 6px 24px #0008; }
+      #replay-hud.open { display: grid; }
+      #replay-progress { width: 100%; }
+      #replay-hud button, #replay-hud select { background: #18344a; color: inherit; border: 1px solid #3d6b8a;
+        border-radius: 4px; padding: 5px 8px; }
+      #replay-sticks { display: flex; gap: 5px; }
+      .replay-stick { position: relative; width: 38px; height: 38px; border: 1px solid #8da4b466;
+        border-radius: 50%; background: linear-gradient(#ffffff0b 49%,#ffffff25 50%,#ffffff0b 51%),
+        linear-gradient(90deg,#ffffff0b 49%,#ffffff25 50%,#ffffff0b 51%); }
+      .replay-stick-dot { position: absolute; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%;
+        background: #6ee7ff; box-shadow: 0 0 5px #6ee7ff; left: 50%; top: 50%; }
       @media (max-width: 620px) {
         #multi-race-hud { top: 82px; width: 220px; font-size: 11px; }
         .multi-race-sub { display: none; }
         #results-filters { grid-template-columns: 1fr; }
         #results-summary { grid-template-columns: repeat(2, 1fr); }
         #results-table th:nth-child(2), #results-table td:nth-child(2) { display: none; }
+        #replay-hud { grid-template-columns: auto 1fr auto; }
+        #replay-sticks, #replay-time { display: none; }
       }
     </style>
   </head>
@@ -160,6 +177,14 @@
     <div class="hud" id="hud-bc"><span id="armed-banner" class="disarmed">DISARMED</span></div>
     <div id="throttle-bar"><div id="throttle-fill"></div></div>
     <div id="toast"></div>
+    <div id="replay-hud" aria-label="best lap replay controls">
+      <button id="replay-play" type="button">PAUSE</button>
+      <input id="replay-progress" type="range" min="0" max="1000" value="0" aria-label="replay position">
+      <span id="replay-time">0:00.000</span>
+      <select id="replay-speed" aria-label="replay speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option></select>
+      <div id="replay-sticks"><div class="replay-stick"><i class="replay-stick-dot" id="replay-left-stick"></i></div><div class="replay-stick"><i class="replay-stick-dot" id="replay-right-stick"></i></div></div>
+      <button id="replay-close" type="button">CLOSE</button>
+    </div>
     <div id="help">Enter arm/disarm · WASD+arrows or gamepad · T turtle · R reset · ` panel</div>
     <button id="config-toggle" type="button" aria-expanded="false" aria-controls="panel">CONFIG</button>
     <button id="track-toggle" type="button">TRACK</button>
