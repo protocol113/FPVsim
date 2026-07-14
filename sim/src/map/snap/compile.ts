@@ -95,7 +95,8 @@ function fittingItem(structure: Structure, junctionId: string, heightAt: HeightA
  * Only planar RECTANGLES (4 junctions, ~90° corners) compile: a wrong-shaped
  * invisible collider is worse than missing decoration, so anything else is
  * skipped (the editor reports it). 'gate' pattern = four border-band boxes
- * around an open aperture (recorded on the item); solid/checkered = one panel.
+ * around an open aperture (recorded on the item); 'open' = true-size phantom
+ * checkpoint; solid/checkered = one colliding panel.
  */
 export function fabricItem(structure: Structure, face: FabricFace, heightAt: HeightAt): CourseItem | null {
   const points = face.cycleJunctionIds.map((id) => structure.junctions.get(id)?.position);
@@ -114,7 +115,12 @@ export function fabricItem(structure: Structure, face: FabricFace, heightAt: Hei
   const quat = quatFromBasis(u, v, n);
   const colliders: ColliderSpec[] = [];
   const band = Math.min(FABRIC_BAND, 0.4 * Math.min(width, height) / 2);
-  if (face.pattern === 'gate' && width > 3 * band && height > 3 * band) {
+  const open = face.pattern === 'open';
+  if (open) {
+    // Required by the course schema, but phantom items are skipped by both
+    // physics and flight rendering. The editor draws its own green target.
+    colliders.push({ kind: 'box', center: [0, 0, 0], size: [width, height, FABRIC_THICKNESS] });
+  } else if (face.pattern === 'gate' && width > 3 * band && height > 3 * band) {
     colliders.push(
       { kind: 'box', center: [0, height / 2 - band / 2, 0], size: [width, band, FABRIC_THICKNESS] },
       { kind: 'box', center: [0, -(height / 2 - band / 2), 0], size: [width, band, FABRIC_THICKNESS] },
@@ -125,7 +131,7 @@ export function fabricItem(structure: Structure, face: FabricFace, heightAt: Hei
     colliders.push({ kind: 'box', center: [0, 0, 0], size: [width, height, FABRIC_THICKNESS] });
   }
   const { pos, quat: worldQuat } = worldPose(structure, centerLocal, quat);
-  const gate = face.pattern === 'gate' && width > 3 * band && height > 3 * band;
+  const gate = open || (face.pattern === 'gate' && width > 3 * band && height > 3 * band);
   return {
     id: `snap_fab_${structure.id}_${face.id}`,
     // A fabric ring with an open aperture is a real, raceable directional
@@ -136,8 +142,9 @@ export function fabricItem(structure: Structure, face: FabricFace, heightAt: Hei
     rotation: worldQuat,
     size: Math.max(width, height),
     colliders,
+    ...(open ? { phantom: true } : {}),
     ...(gate
-      ? { aperture: { width: width - 2 * band, height: height - 2 * band, center: [0, 0, 0] as [number, number, number] } }
+      ? { aperture: { width: open ? width : width - 2 * band, height: open ? height : height - 2 * band, center: [0, 0, 0] as [number, number, number] } }
       : {}),
   };
 }

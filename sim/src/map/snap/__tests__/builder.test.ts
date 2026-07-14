@@ -6,15 +6,17 @@ import {
 } from '../../track-package';
 import { definitionFromAuthoredRace, deriveRaceDefinition } from '../../../race/tracker';
 import { DEFAULT_TERRAIN } from '../../terrain';
+import { itemAxes } from '../../course-transform';
 import {
   nextAimDirection, nextSiblingLength, SnapBuildSession, quatFromTo, type BuildRay, type GroundHit,
 } from '../builder-controller';
 import { compileStructure, compileStructures, fabricItem } from '../compile';
-import { resolveFitting } from '../fittings';
+import { resolveFitting, structureIsIrlBuildable } from '../fittings';
 import { evaluateGrounding } from '../grounding';
 import { emptyStructure, PVC, type Quat, type Structure } from '../graph';
 import { applyOps, resetJunctionCounter, type GraphOp } from '../ops';
-import { serializeStructure } from '../serialize';
+import { deserializeStructure, serializeStructure } from '../serialize';
+import { MGP_PRESET_SPECS } from '../presets';
 import { add, dist, normalize, scale, sub, type Vec3 } from '../vec';
 
 const GROUND: GroundHit = { x: 0, y: 0, z: 0 };
@@ -402,7 +404,7 @@ describe('fabric: face pick → toggle → real colliders', () => {
 
   const THROUGH_CENTER: BuildRay = { origin: [0.5, 0.5, 5], dir: [0, 0, -1] };
 
-  it('picks the face through its interior and toggles fabric on/off', () => {
+  it('picks the face and cycles gate fabric → open checkpoint → none', () => {
     const session = squareSession();
     const face = session.pickFace(THROUGH_CENTER);
     expect(face).not.toBeNull();
@@ -412,6 +414,11 @@ describe('fabric: face pick → toggle → real colliders', () => {
     const addPlan = session.planFabric(THROUGH_CENTER);
     expect(addPlan?.kind).toBe('fabric');
     session.apply(addPlan!);
+    expect(session.pickFace(THROUGH_CENTER)!.hasFabric).toBe(true);
+
+    const openPlan = session.planFabric(THROUGH_CENTER);
+    session.apply(openPlan!);
+    expect(session.all()[0].fabricFaces[0].pattern).toBe('open');
     expect(session.pickFace(THROUGH_CENTER)!.hasFabric).toBe(true);
 
     const removePlan = session.planFabric(THROUGH_CENTER);
@@ -446,6 +453,20 @@ describe('fabric: face pick → toggle → real colliders', () => {
     // whole-structure compile includes the fabric item
     const compiled = compileStructure(structure);
     expect(compiled.some((entry) => entry.id!.startsWith('snap_fab_'))).toBe(true);
+  });
+
+  it('compiles an open face to a full-size phantom checkpoint', () => {
+    const session = squareSession();
+    session.apply(session.planFabric(THROUGH_CENTER)!); // gate bands
+    session.apply(session.planFabric(THROUGH_CENTER)!); // open checkpoint
+    const structure = session.all()[0];
+    const item = fabricItem(structure, structure.fabricFaces[0], () => 0)!;
+    expect(item.phantom).toBe(true);
+    expect(item.type).toBe('gate');
+    expect(item.colliders).toHaveLength(1); // nominal schema shape; phantom skips physics
+    expect(item.aperture!.width).toBeCloseTo(1 - PVC.diameter, 6);
+    expect(item.aperture!.height).toBeCloseTo(1 - PVC.diameter, 6);
+    expect(validCourse([item])).toBe(true);
   });
 
   it('refuses colliders for a non-rectangular cycle', () => {
@@ -600,6 +621,57 @@ describe('element groups: save, place, live sockets', () => {
     expect(loadSnapGroups(storage)).toEqual([]);
   });
 });
+
+describe('built-in MultiGP presets: exact, grounded, composable checkpoints', () => {
+  it.each(MGP_PRESET_SPECS)('$label', (preset) => {
+    expect(validStructures([preset.structure])).toBe(true);
+    const structure = deserializeStructure(preset.structure);
+    expect(evaluateGrounding(structure).isFinalizeable).toBe(true);
+    expect(structureIsIrlBuildable(structure)).toBe(true);
+
+    const compiled = compileStructure(structure);
+    expect(validCourse(compiled)).toBe(true);
+    const checkpoint = compiled.find((item) => item.phantom && item.type === 'gate');
+    expect(checkpoint).toBeDefined();
+    expect(checkpoint!.aperture!.width).toBeCloseTo(preset.aperture.width, 2);
+    expect(checkpoint!.aperture!.height).toBeCloseTo(preset.aperture.height, 2);
+    const axes = itemAxes(checkpoint!);
+    expect(Math.abs(axes.right[0])).toBeCloseTo(1, 6);
+    expect(Math.abs(axes.up[1])).toBeCloseTo(1, 6);
+    expect(Math.abs(axes.forward[2])).toBeCloseTo(1, 6);
+
+    const session = new SnapBuildSession();
+    session.load([preset.structure]);
+    expect(session.openSockets().length).toBeGreaterThan(0);
+  });
+
+  it('instantiates a preset intact with fresh ids', async () => {
+    const { instantiateGroup } = await import('../groups');
+    let structureId = 0, pipeId = 0, fabricId = 0;
+    const template = MGP_PRESET_SPECS[0].structure;
+    const placed = instantiateGroup(template, { x: 12, y: 3, z: -7 }, {
+      structureId: () => `placed${++structureId}`,
+      pipeId: () => `pipe${++pipeId}`,
+      fabricId: () => `fabric${++fabricId}`,
+    });
+    expect(placed.root.pos).toEqual([12, 3, -7]);
+    expect(placed.pipes.size).toBe(template.pipes.length);
+    expect(placed.fabricFaces).toHaveLength(template.fabric.length);
+    expect(placed.fabricFaces[0].pattern).toBe('open');
+  });
+
+  it('lists built-ins before user groups and marks them immutable', async () => {
+    const { availableSnapGroups } = await import('../groups');
+    const storage = memoryStorageForPresets();
+    const groups = availableSnapGroups(storage);
+    expect(groups.slice(0, MGP_PRESET_SPECS.length).every((group) => group.builtin)).toBe(true);
+    expect(groups[0].name.startsWith('★ MGP')).toBe(true);
+  });
+});
+
+function memoryStorageForPresets(): Pick<Storage, 'getItem'> {
+  return { getItem: () => null };
+}
 
 describe('track package v8: structures travel with the track', () => {
   function structuresFixture() {

@@ -8,6 +8,7 @@
  * re-validated on load, injectable storage for tests.
  */
 import { emptyStructure, type Structure } from './graph';
+import { BUILTIN_SNAP_GROUPS } from './presets';
 import { isSnapStructureJSON, serializeStructure, type SnapStructureJSON } from './serialize';
 
 export const SNAP_GROUP_KEY = 'fpvsim-snap-groups-v1';
@@ -18,6 +19,8 @@ export interface SnapGroup {
   name: string;
   structure: SnapStructureJSON;
   savedAt: string;
+  /** Built-ins are shipped reference templates and cannot be deleted. */
+  builtin?: boolean;
 }
 
 function validGroup(value: unknown): value is SnapGroup {
@@ -47,6 +50,15 @@ export function loadSnapGroups(storage: Pick<Storage, 'getItem'> = localStorage)
   } catch {
     return [];
   }
+}
+
+/** MultiGP presets first, followed by the user's newest saved groups. */
+export function availableSnapGroups(storage: Pick<Storage, 'getItem'> = localStorage): SnapGroup[] {
+  return [...BUILTIN_SNAP_GROUPS, ...loadSnapGroups(storage)];
+}
+
+export function isBuiltinSnapGroup(name: string): boolean {
+  return BUILTIN_SNAP_GROUPS.some((group) => group.name === name);
 }
 
 export function storeSnapGroup(

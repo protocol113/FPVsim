@@ -55,7 +55,8 @@ export interface FabricFace {
   id: string;
   cycleJunctionIds: string[];
   color: string;
-  pattern: 'solid' | 'checkered' | 'gate';
+  /** open = editor-visible, raceable checkpoint with no flight collision/render. */
+  pattern: 'solid' | 'checkered' | 'gate' | 'open';
   inset: number;
 }
 

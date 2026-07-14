@@ -25,7 +25,10 @@ import { nextAimDirection, nextSiblingLength, SnapBuildSession, type AimKey } fr
 import { compileStructure, fabricItem } from './snap/compile';
 import { structureIsIrlBuildable } from './snap/fittings';
 import { evaluateGrounding } from './snap/grounding';
-import { loadSnapGroups, normalizeGroupStructure, removeSnapGroup, storeSnapGroup } from './snap/groups';
+import {
+  availableSnapGroups, isBuiltinSnapGroup, loadSnapGroups, normalizeGroupStructure,
+  removeSnapGroup, storeSnapGroup,
+} from './snap/groups';
 import type { SnapStructureJSON } from './snap/serialize';
 import {
   DEFAULT_TERRAIN, encodeHeightmapLuma, HEIGHTMAP_RESOLUTION, sanitizeTerrainSettings,
@@ -198,9 +201,17 @@ export class TrackEditor {
       this.placingGroup = name;
       q('te-status').textContent = `click the ground to place “${name}” · esc cancels`;
     };
+    q<HTMLSelectElement>('te-group-list').onchange = () => {
+      const name = q<HTMLSelectElement>('te-group-list').value;
+      q<HTMLButtonElement>('te-group-remove').disabled = !name || isBuiltinSnapGroup(name);
+    };
     q('te-group-remove').onclick = () => {
       const name = q<HTMLSelectElement>('te-group-list').value;
       if (!name) return;
+      if (isBuiltinSnapGroup(name)) {
+        q('te-status').textContent = 'built-in MultiGP presets cannot be deleted';
+        return;
+      }
       removeSnapGroup(name);
       this.refreshGroupList();
       q('te-status').textContent = `group “${name}” removed from this browser`;
@@ -517,12 +528,13 @@ export class TrackEditor {
 
   private refreshGroupList(selected = ''): void {
     const select = this.root.querySelector('#te-group-list') as HTMLSelectElement;
-    const groups = loadSnapGroups();
-    select.replaceChildren(new Option(groups.length ? 'saved groups…' : 'no saved groups', ''));
+    const groups = availableSnapGroups();
+    select.replaceChildren(new Option('MultiGP presets + saved groups…', ''));
     for (const group of groups) {
       select.add(new Option(`${group.name} · ${group.structure.pipes.length} pipes`, group.name));
     }
     select.value = selected;
+    (this.root.querySelector('#te-group-remove') as HTMLButtonElement).disabled = !selected || isBuiltinSnapGroup(selected);
   }
 
   /** Terrain height lookup, cached per terrain-settings object identity. */
@@ -607,16 +619,19 @@ export class TrackEditor {
     const status = this.root.querySelector('#te-status')!;
     const planned = this.buildSession.planFabric(this.lastBuildPick.ray);
     if (!planned) { status.textContent = 'hover a closed planar frame, then press F to fill it with fabric'; return; }
+    if (planned.kind !== 'fabric') return;
     this.captureHistory();
     this.buildSession.apply(planned);
     this.draw();
-    const added = planned.kind === 'fabric' && planned.ops[0]?.kind === 'addFabric';
-    if (added) {
+    const addedFace = planned.ops.find((op) => op.kind === 'addFabric')?.face;
+    if (addedFace) {
       const structure = this.buildSession.get(planned.structureId);
-      const face = structure?.fabricFaces.at(-1);
+      const face = structure?.fabricFaces.find((entry) => entry.id === addedFace.id);
       const solid = structure && face && fabricItem(structure, face, this.heightAt) !== null;
-      status.textContent = solid
-        ? 'fabric added — a real collider band with an open aperture; you WILL crash into it'
+      status.textContent = face?.pattern === 'open'
+        ? 'open checkpoint added — true-size race aperture, editor-visible and non-colliding in flight · F removes it'
+        : solid
+        ? 'fabric gate added — real collider bands around an open aperture · F changes it to a non-colliding checkpoint'
         : 'fabric recorded, but only rectangular 4-corner faces compile to colliders — this one is skipped';
     } else {
       status.textContent = 'fabric removed';
@@ -635,7 +650,7 @@ export class TrackEditor {
       return;
     }
     if (this.placingGroup && pick.ground && !modifiers.delete) {
-      const group = loadSnapGroups().find((entry) => entry.name === this.placingGroup);
+      const group = availableSnapGroups().find((entry) => entry.name === this.placingGroup);
       this.placingGroup = null;
       if (!group) { status.textContent = 'that saved group is gone'; return; }
       this.captureHistory();

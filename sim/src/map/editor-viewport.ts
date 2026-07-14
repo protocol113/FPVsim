@@ -226,14 +226,28 @@ export class TrackEditorViewport {
       group.userData.snapId = item.id;
       const color = item.id?.startsWith('snap_fab_') ? 0xe8622a // fabric = gate orange
         : item.id?.startsWith('snap_fit_') ? 0x9aa7b0 : 0xe8e4da; // fittings darker than pipe white
-      for (const spec of item.colliders) {
-        const geometry = spec.kind === 'box'
-          ? new THREE.BoxGeometry(...spec.size)
-          : new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height, 10);
-        const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color }));
-        mesh.position.set(...spec.center);
+      if (item.phantom && item.aperture) {
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(item.aperture.width, item.aperture.height, 0.01),
+          new THREE.MeshBasicMaterial({
+            color: 0x56e37b, transparent: true, opacity: 0.34,
+            depthTest: false, depthWrite: false,
+          }),
+        );
+        mesh.position.set(...item.aperture.center);
+        mesh.renderOrder = 2;
         mesh.userData.snapId = item.id;
         group.add(mesh);
+      } else {
+        for (const spec of item.colliders) {
+          const geometry = spec.kind === 'box'
+            ? new THREE.BoxGeometry(...spec.size)
+            : new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height, 10);
+          const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color }));
+          mesh.position.set(...spec.center);
+          mesh.userData.snapId = item.id;
+          group.add(mesh);
+        }
       }
       this.buildContent.add(group);
     }

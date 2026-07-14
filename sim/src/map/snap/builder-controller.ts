@@ -517,6 +517,15 @@ export class SnapBuildSession {
     const existing = structure.fabricFaces.find(
       (f) => [...f.cycleJunctionIds].sort().join('|') === bestFace!.faceKey);
     if (existing) {
+      if (existing.pattern === 'gate') {
+        return {
+          kind: 'fabric', structureId: structure.id, mutates: true,
+          ops: [
+            { kind: 'removeFabric', faceId: existing.id },
+            { kind: 'addFabric', face: { ...existing, pattern: 'open' } },
+          ],
+        };
+      }
       return { kind: 'fabric', structureId: structure.id, ops: [{ kind: 'removeFabric', faceId: existing.id }], mutates: true };
     }
     const detected = findFaces(structure).find(
