@@ -564,6 +564,12 @@ export function buildCourseAssets(
   let gateNo = 0;
 
   for (const item of course) {
+    // Phantom checkpoints (invisible VelociDrone direction triggers) are not
+    // drawn during flight — the editor shows their direction panel instead.
+    if (item.phantom) {
+      if (item.type === 'gate' || item.type === 'arch') gateNo++;
+      continue;
+    }
     const m = itemMatrix(item);
 
     // Real VelociDrone asset: the GLB is the visual (loaded async into

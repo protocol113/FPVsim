@@ -165,8 +165,34 @@ function apertureFor(name: string, entry: VelocidroneObject, modal: number): num
   return base * relativeScale(entry, modal);
 }
 
+/**
+ * Half-extent of an invisible direction checkpoint's square aperture, m.
+ * VelociDrone's invisible-checkpoint prefabs carry no mesh, so their exact
+ * trigger size is not recoverable; position and orientation do the
+ * direction-forcing, and a generous square plane reliably catches the line.
+ */
+const INVISIBLE_CHECKPOINT_HALF = 2;
+
+function invisibleCheckpointItem(entry: VelocidroneObject, isStart: boolean): CourseItem {
+  const half = INVISIBLE_CHECKPOINT_HALF;
+  const side = half * 2;
+  return poseItem({
+    type: isStart ? 'arch' : 'gate',
+    position: [0, 0, 0], yaw: 0,
+    size: side,
+    phantom: true,
+    aperture: { width: side, height: side, center: [0, half, 0] },
+    // Schema requires a collider; a tiny placeholder at the plane centre that
+    // physics skips for phantom items (never built into the Rapier world).
+    colliders: [{ kind: 'box', center: [0, half, 0], size: [0.05, 0.05, 0.05] }],
+  }, entry);
+}
+
 function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: number): CourseItem {
   const prefab = VELOCIDRONE_PREFABS.get(entry.prefab);
+  // VelociDrone's invisible-type checkpoints are pass-through direction
+  // triggers, not solid gates: emit a phantom checkpoint.
+  if (prefab?.type === 'Invisible') return invisibleCheckpointItem(entry, isStart);
   // Authentic asset available: real mesh with measured colliders/aperture.
   // Scaled instances fall back to the primitive path — the GLB and its
   // measured colliders are only exact at 1x.

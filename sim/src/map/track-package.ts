@@ -3,7 +3,7 @@ import {
 } from './course';
 import { DEFAULT_TERRAIN, isTerrainSettings, type TerrainSettings } from './terrain';
 
-export const TRACK_PACKAGE_VERSION = 6 as const;
+export const TRACK_PACKAGE_VERSION = 7 as const;
 export const MAX_TRACK_OBJECTS = 500;
 export const MAX_TRACK_NAME_LENGTH = 80;
 
@@ -109,6 +109,7 @@ export function validCourse(value: unknown): value is CourseItem[] {
       && finite(item.size, 200) && item.size > 0.05
       && (item.mesh === undefined || (typeof item.mesh === 'string' && MESH_NAME.test(item.mesh)))
       && (item.meshScale === undefined || (finite(item.meshScale, 200) && item.meshScale > 0.01))
+      && (item.phantom === undefined || typeof item.phantom === 'boolean')
       && (item.aperture === undefined || validAperture(item.aperture))
       && Array.isArray(item.colliders) && item.colliders.length > 0 && item.colliders.length <= 32
       && item.colliders.every(validCollider);
@@ -161,7 +162,7 @@ export function parseTrackPackage(value: unknown): TrackPackage {
     return createTrackPackage(cleanName(raw.name), raw.course);
   }
   if (raw.format !== 'fpvsim-track'
-    || ![1, 2, 3, 4, 5, TRACK_PACKAGE_VERSION].includes(raw.version as number)) {
+    || ![1, 2, 3, 4, 5, 6, TRACK_PACKAGE_VERSION].includes(raw.version as number)) {
     throw new Error('unsupported track format');
   }
   if (typeof raw.id !== 'string' || !OBJECT_ID.test(raw.id)) throw new Error('invalid track id');

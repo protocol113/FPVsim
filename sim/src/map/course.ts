@@ -53,6 +53,14 @@ export interface CourseItem {
   /** Editor factory identity; optional for legacy/directly-authored items. */
   assetId?: CourseAssetId;
   /**
+   * A direction checkpoint that VelociDrone keeps invisible: a pass-through
+   * timing trigger, not a solid gate. During flight it is neither drawn nor
+   * collided; the editor shows it as a pipe frame with a green (entry) /
+   * red (exit) translucent panel so the authored crossing direction is
+   * visible. Still a real checkpoint — `aperture` defines its timing plane.
+   */
+  phantom?: boolean;
+  /**
    * Real asset mesh reference (velocidrone-meshes.ts). When present and the
    * manifest knows it, the renderer draws the GLB instead of collider-derived
    * primitives; colliders still define physics exactly.

@@ -131,7 +131,7 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     const byId = new Map(track.course.map((item) => [item.id, item]));
     const checkpoints = track.race!.checkpointIds.map((id) => byId.get(id)!);
     // 150 -> MultiGP square (visible), 170 -> MGP 4m flag (visible),
-    // 88/2231 -> invisible triggers rendered as primitive gates.
+    // 88/2231 -> invisible triggers -> phantom direction checkpoints.
     const squares = checkpoints.filter((item) => item.mesh === 'DefaultMultiGPSquare');
     const flags = checkpoints.filter((item) => item.mesh === 'DefaultMGP4MFlag');
     expect(squares).toHaveLength(13);
@@ -144,6 +144,25 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     // flag checkpoint: crossing zone offset beside the pole, pole collider only
     expect(flags[0].aperture?.center).toEqual([-2, 2.5, 0]);
     expect(flags[0].colliders).toEqual(VELOCIDRONE_MESHES.DefaultMGP4MFlag.colliders);
+  });
+
+  it('imports VelociDrone invisible checkpoints as pass-through phantom triggers', () => {
+    const byId = new Map(track.course.map((item) => [item.id, item]));
+    const checkpoints = track.race!.checkpointIds.map((id) => byId.get(id)!);
+    // The fixture's 8 invisible checkpoints (prefabs 88 + 2231) become phantom
+    // direction gates: still ordered timing planes, but not solid or drawn.
+    const phantoms = checkpoints.filter((item) => item.phantom);
+    expect(phantoms).toHaveLength(8);
+    expect(phantoms.every((item) => item.mesh === undefined)).toBe(true);
+    expect(phantoms.every((item) => item.aperture !== undefined)).toBe(true);
+    // A phantom is a checkpoint, so it must carry the minimal placeholder
+    // collider the schema requires, and it must be a gate (never solid frame).
+    expect(phantoms.every((item) => item.type === 'gate')).toBe(true);
+    expect(phantoms.every((item) => item.colliders.length === 1)).toBe(true);
+    // No visible gate is ever flagged phantom.
+    expect(track.course.filter((item) => item.mesh && item.phantom)).toEqual([]);
+    // The whole package still validates and round-trips.
+    expect(parseTrackPackage(track).course.filter((item) => item.phantom)).toHaveLength(8);
   });
 
   it('places race checkpoints at the authored aperture, not the item origin', () => {
