@@ -19,6 +19,7 @@ describe('multiplayer track transfer', () => {
     const transfer = await encodeLobbyTrack(track);
     const fields = {
       ...transfer, raceMode: 'race' as const, laps: 3, gridSlots: 8, aircraft: 'justin-5' as const,
+      batteryMode: 'realistic' as const,
       terrain: { profile: 'rolling' as const, theme: 'grass' as const, seed: 9, amplitudeScale: 1 },
       damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
       wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0.25, seed: 4815 },
@@ -30,6 +31,8 @@ describe('multiplayer track transfer', () => {
     await expect(verifyLobbyConfiguration({ ...rules, wind: { ...rules.wind, speedMs: 4 } }))
       .rejects.toThrow('configuration');
     await expect(verifyLobbyConfiguration({ ...rules, videoLink: { ...rules.videoLink, interference: 0.5 } }))
+      .rejects.toThrow('configuration');
+    await expect(verifyLobbyConfiguration({ ...rules, batteryMode: 'ideal' }))
       .rejects.toThrow('configuration');
   });
 

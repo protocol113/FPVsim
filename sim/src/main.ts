@@ -39,6 +39,7 @@ import {
   DAMAGE_PRESETS, damagePresetFor, sanitizeDamagePolicy, type DamagePolicy, type DamagePresetId,
 } from './physics/damage-policy';
 import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from './physics/wind';
+import { sanitizeBatteryMode, type BatteryMode } from './physics/battery-mode';
 import {
   DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES, TerrainField,
   type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
@@ -266,6 +267,14 @@ function applyWindSettings(next: WindSettings): void {
   localStorage.setItem(WIND_KEY, JSON.stringify(windSettings));
   renderer.setWind(windSettings);
   worker.postMessage({ type: 'wind-settings', settings: windSettings });
+}
+const BATTERY_MODE_KEY = 'fpvsim-battery-mode-v1';
+let batteryMode: BatteryMode = sanitizeBatteryMode(localStorage.getItem(BATTERY_MODE_KEY));
+function applyBatteryMode(next: BatteryMode): void {
+  batteryMode = sanitizeBatteryMode(next);
+  localStorage.setItem(BATTERY_MODE_KEY, batteryMode);
+  worker.postMessage({ type: 'battery-mode', mode: batteryMode });
+  refreshActiveGhost();
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
 const adaptiveResolution = new AdaptiveResolutionController(settings.resolutionScale);
@@ -511,7 +520,10 @@ function refreshActiveGhost(): void {
 }
 
 function currentGhostEnvironmentId(): string {
-  return JSON.stringify({ trackId: currentRaceTrackId, terrain: terrainSettings, wind: windSettings, damage: damagePolicy });
+  return JSON.stringify({
+    trackId: currentRaceTrackId, terrain: terrainSettings, wind: windSettings,
+    damage: damagePolicy, batteryMode,
+  });
 }
 
 function beginGhostLap(atUs: number): void {
@@ -677,6 +689,7 @@ function lobbyConfigurationReady(): boolean {
     && JSON.stringify(terrainSettings) === JSON.stringify(rules!.terrain)
     && JSON.stringify(damagePolicy) === JSON.stringify(rules!.damage)
     && JSON.stringify(windSettings) === JSON.stringify(rules!.wind)
+    && batteryMode === rules!.batteryMode
     && JSON.stringify(videoLinkSettings) === JSON.stringify(rules!.videoLink)));
 }
 
@@ -704,6 +717,7 @@ function setLobbyConfigurationLocked(locked: boolean): void {
     'p-aircraft', 'p-damage-preset', 'p-damage-threshold', 'p-damage-severity', 'p-damage-optical',
     'p-terrain-profile', 'p-terrain-theme', 'p-terrain-amplitude', 'p-terrain-seed',
     'p-wind-enabled', 'p-wind-direction', 'p-wind-speed', 'p-wind-gust', 'p-wind-seed',
+    'p-battery-mode',
     'p-video-enabled', 'p-video-power', 'p-video-range', 'p-video-interference',
   ]) {
     const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
@@ -736,6 +750,7 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
     applyTerrainSettings(rules.terrain);
     applyDamagePolicy(rules.damage);
     applyWindSettings(rules.wind);
+    applyBatteryMode(rules.batteryMode);
     applyVideoLinkSettings(rules.videoLink);
     raceMode = rules.raceMode === 'qualify' ? 'qualifying' : rules.raceMode;
     raceModeSelect.value = raceMode;
@@ -793,6 +808,7 @@ async function lobbyRules(): Promise<LobbyRules> {
     laps,
     gridSlots: Math.min(12, raceForLobby.startGrid.slots),
     aircraft: activeAircraftId,
+    batteryMode,
     terrain: { ...terrainSettings },
     damage: { ...damagePolicy },
     wind: { ...windSettings },
@@ -925,7 +941,9 @@ multiplayer.onState((state) => {
   const modeRule = rules.raceMode === 'qualify' ? 'QUALIFY · 2 min'
     : rules.raceMode === 'practice' ? 'PRACTICE · open laps'
       : `${rules.raceMode.toUpperCase()} · ${rules.laps} laps`;
-  multiRule.textContent = `${modeRule} · ${state.rules.aircraft} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.rules.wind.enabled ? `${state.rules.wind.speedMs.toFixed(1)} m/s wind` : 'calm'} · ${state.rules.videoLink.enabled ? `${state.rules.videoLink.powerMw} mW video` : 'clean video'} · ${state.roundTripMs.toFixed(0)} ms`;
+  const batteryRule = state.rules.batteryMode === 'ideal' ? 'infinite/no-sag battery'
+    : state.rules.batteryMode === 'lap-two' ? 'infinite/lap-two battery' : 'realistic battery';
+  multiRule.textContent = `${modeRule} · ${state.rules.aircraft} · ${batteryRule} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.rules.wind.enabled ? `${state.rules.wind.speedMs.toFixed(1)} m/s wind` : 'calm'} · ${state.rules.videoLink.enabled ? `${state.rules.videoLink.powerMw} mW video` : 'clean video'} · ${state.roundTripMs.toFixed(0)} ms`;
   multiRoster.replaceChildren(...state.pilots.map((pilot) => {
     const row = document.createElement('li');
     const label = document.createElement('span');
@@ -1191,6 +1209,9 @@ function buildPanel(): void {
     <label>lens effect <input id="p-fisheye" type="range" min="0" max="100" value="${Math.round(settings.fisheyeStrength * 100)}"><span id="p-fisheye-v">${Math.round(settings.fisheyeStrength * 100)}%</span></label>
     <label>Betaflight OSD <input id="p-osd" type="checkbox" ${settings.osdEnabled !== false ? 'checked' : ''}><span>real osd.c overlay</span></label>
     <label>practice reset <button id="p-reset-set">Set here (L)</button><button id="p-reset-clear">Clear</button><span id="p-reset-status">default</span></label>
+    <h3>battery</h3>
+    <label>pack behavior <select id="p-battery-mode" style="width:180px"><option value="realistic" ${batteryMode === 'realistic' ? 'selected' : ''}>Realistic · depletes</option><option value="ideal" ${batteryMode === 'ideal' ? 'selected' : ''}>Infinite · no sag</option><option value="lap-two" ${batteryMode === 'lap-two' ? 'selected' : ''}>Infinite · lap-two feel</option></select></label>
+    <div id="p-battery-mode-note" style="color:#8fbf8f"></div>
     <h3>damage</h3>
     <label>preset <select id="p-damage-preset" style="width:110px"><option value="off">Off</option><option value="forgiving">Forgiving</option><option value="realistic">Realistic</option><option value="custom">Custom</option></select></label>
     <label>damage threshold <input id="p-damage-threshold" type="range" min="100" max="400" step="5" value="${Math.round(damagePolicy.thresholdScale * 100)}"><span id="p-damage-threshold-v">${Math.round(damagePolicy.thresholdScale * 100)}%</span></label>
@@ -1297,6 +1318,21 @@ function buildPanel(): void {
       : adaptiveResolution.reset(settings.resolutionScale));
   }, 'res', () => renderer.resolutionDescription());
   bind('p-fisheye', (v) => (settings.fisheyeStrength = v / 100), 'fisheye', (v) => `${v}%`);
+  const batterySelect = document.getElementById('p-battery-mode') as HTMLSelectElement;
+  const batteryNote = document.getElementById('p-battery-mode-note')!;
+  const syncBatteryNote = (): void => {
+    batteryNote.textContent = batteryMode === 'ideal'
+      ? '25.2 V forever · unlimited current · no sag'
+      : batteryMode === 'lap-two'
+        ? 'infinite capacity · long pulls droop · throttle relief recovers'
+        : 'full LiPo sag, recovery, depletion, and brownout';
+  };
+  syncBatteryNote();
+  batterySelect.addEventListener('change', () => {
+    applyBatteryMode(batterySelect.value as BatteryMode);
+    syncBatteryNote();
+    toast(`battery: ${batterySelect.options[batterySelect.selectedIndex].text}`);
+  });
   (document.getElementById('p-lens') as HTMLSelectElement).addEventListener('change', (e) => {
     settings.lensProfile = (e.currentTarget as HTMLSelectElement).value as LensProfileId;
     renderer.applySettings();
@@ -1735,6 +1771,7 @@ worker.onmessage = (e) => {
     worker.postMessage({ type: 'aircraft-profile', id: activeAircraftId, applyFc: false });
     worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
     worker.postMessage({ type: 'wind-settings', settings: windSettings });
+    worker.postMessage({ type: 'battery-mode', mode: batteryMode });
     void loadInitialParams();
   } else if (msg?.type === 'sim-error') {
     fatal(`sim worker failed:\n${msg.error}`);
@@ -1970,6 +2007,7 @@ worker.onmessage = (e) => {
 
 worker.postMessage({ type: 'init', sab });
 worker.postMessage({ type: 'damage-policy', policy: damagePolicy });
+worker.postMessage({ type: 'battery-mode', mode: batteryMode });
 // Debugging defaults to forgiving bounce-only contacts. The panel can turn
 // full prop-strike/motor-kill behavior back on when crash realism is wanted.
 worker.postMessage({ type: 'crash-mode', enabled: false });

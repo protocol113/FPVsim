@@ -70,6 +70,15 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `poweredDiskDragCdA` | 0 | m² | Retired powered axial-drag approximation. Keep zero for every model: large values can falsely arrest downward momentum while pitched forward. Top speed is fitted with one-sided prop unloading instead. |
 
 ### "Battery feels wrong" — sag & endurance
+The CONFIG panel also has three pack behaviors. **Realistic** uses the full
+model below and depletes. **Infinite · no sag** holds 4.20 V/cell regardless
+of current and never loses charge. **Infinite · lap-two feel** holds its SoC
+at a recovered ~4.05 V/cell while keeping the two polarization branches live:
+short throttle hits stay healthy, sustained maximum load can cross Betaflight's
+low-voltage warning, and backing off lets the voltage rebound. These modes do
+not bypass Betaflight—each still feeds real virtual VBAT/IBAT into the FC—and
+the selected mode is part of ghost and multiplayer configuration identity.
+
 2-RC LiPo model: sag = instant ohmic part (per amp, right now) + two
 polarization parts that BUILD under sustained amp load and relax after.
 Feel-language: "pack feels tired / sags on every punch" → raise `cellR0`.

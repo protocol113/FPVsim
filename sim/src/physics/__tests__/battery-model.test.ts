@@ -11,6 +11,7 @@
 import { describe, it, expect } from 'vitest';
 import { QuadDynamics } from '../quad';
 import { defaultParams } from '../params';
+import { LAP_TWO_BATTERY_SOC } from '../battery-mode';
 
 /** Free-air quad with battery under direct motor command (no FC needed). */
 function makeQuad(): QuadDynamics {
@@ -168,5 +169,49 @@ describe('battery gate: real-LiPo sag dynamics', () => {
     // 6 × 2 mΩ + 8 mΩ wiring = 20 mΩ → 2.0 V at 100 A
     expect(sag).toBeGreaterThan(1.5);
     expect(sag).toBeLessThan(2.6);
+  });
+});
+
+describe('selectable infinite battery modes', () => {
+  it('ideal mode supplies unlimited current at full voltage without charge loss or sag', () => {
+    const quad = makeQuad();
+    quad.setBatteryMode('ideal');
+    const fullV = defaultParams.cellVoltageFull * defaultParams.batteryCells;
+    run(quad, 1, 30);
+    expect(quad.s.batteryCurrentLp).toBeGreaterThan(100);
+    expect(quad.s.batteryVterm).toBeCloseTo(fullV, 8);
+    expect(quad.s.batterySoC).toBe(1);
+    expect(quad.s.batteryVrc1).toBe(0);
+    expect(quad.s.batteryVrc2).toBe(0);
+  });
+
+  it('lap-two mode has infinite capacity but keeps load droop and recovery', () => {
+    const quad = makeQuad();
+    quad.setBatteryMode('lap-two');
+    const restingV = quad.s.batteryVterm;
+    const shortPull = run(quad, 1, 0.4).endV;
+    const longPull = run(quad, 1, 4.6).endV;
+    run(quad, 0.25, 2);
+    const recoveredV = quad.s.batteryVterm;
+
+    // A quick hit stays above Betaflight's ~3.5 V/cell warning band, while
+    // sustained static WOT can dip into it; backing off rebounds clearly.
+    expect(shortPull).toBeGreaterThan(3.5 * defaultParams.batteryCells);
+    expect(longPull).toBeLessThan(3.5 * defaultParams.batteryCells);
+    expect(longPull).toBeGreaterThan(3.1 * defaultParams.batteryCells);
+    expect(recoveredV).toBeGreaterThan(longPull + 1);
+    expect(recoveredV).toBeLessThan(restingV);
+    expect(quad.s.batterySoC).toBe(LAP_TWO_BATTERY_SOC);
+  });
+
+  it('reset restores the selected infinite pack instead of reverting modes', () => {
+    const quad = makeQuad();
+    quad.setBatteryMode('lap-two');
+    run(quad, 1, 2);
+    quad.reset(500);
+    expect(quad.activeBatteryMode).toBe('lap-two');
+    expect(quad.s.batterySoC).toBe(LAP_TWO_BATTERY_SOC);
+    expect(quad.s.batteryVrc1).toBe(0);
+    expect(quad.s.batteryVrc2).toBe(0);
   });
 });

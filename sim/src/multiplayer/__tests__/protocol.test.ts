@@ -14,6 +14,7 @@ import { encodeHeightmapLuma, HEIGHTMAP_RESOLUTION } from '../../map/terrain';
 const rules: LobbyRules = {
   trackId: 'multigp-field', trackHash: 'a'.repeat(64), configurationHash: 'b'.repeat(64), trackShare: 'abcdefghijklmnop', raceMode: 'race', laps: 3, gridSlots: 8,
   aircraft: 'aer-elite-11',
+  batteryMode: 'realistic',
   terrain: { profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1 },
   damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
   wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0.25, seed: 4815 },
@@ -96,6 +97,7 @@ describe('multiplayer protocol boundary', () => {
   it('bounds lobby rules used by the authoritative host', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules }))).not.toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, laps: 100 } }))).toBeNull();
+    expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, batteryMode: 'magic' } }))).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, terrain: { ...rules.terrain, profile: 'lava' } } }))).toBeNull();
     const heightmap = encodeHeightmapLuma(new Uint8ClampedArray(HEIGHTMAP_RESOLUTION * HEIGHTMAP_RESOLUTION * 4));
     expect(parseClientMessage(JSON.stringify({

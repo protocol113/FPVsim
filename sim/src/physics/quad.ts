@@ -23,6 +23,10 @@ import {
 import { DAMAGE_PRESETS, sanitizeDamagePolicy, type DamagePolicy } from './damage-policy';
 import { DEFAULT_WIND, WindField, type WindSettings } from './wind';
 import {
+  DEFAULT_BATTERY_MODE, LAP_TWO_BATTERY_SOC, LAP_TWO_SAG_SCALE,
+  sanitizeBatteryMode, type BatteryMode,
+} from './battery-mode';
+import {
   Vec3,
   Quat,
   v3,
@@ -192,10 +196,19 @@ export class QuadDynamics {
   private cameraDamageCooldownRemaining = 0;
   private damagePolicy: DamagePolicy = { ...DAMAGE_PRESETS.realistic };
   private terrain = new TerrainField(DEFAULT_TERRAIN);
+  private batteryMode: BatteryMode = DEFAULT_BATTERY_MODE;
 
   setDamagePolicy(policy: DamagePolicy): void {
     this.damagePolicy = sanitizeDamagePolicy(policy);
     if (!this.damagePolicy.enabled || this.damagePolicy.severityScale === 0) this.repairDamage();
+  }
+
+  get activeBatteryMode(): BatteryMode { return this.batteryMode; }
+
+  /** Switching modes starts a fresh instance of that pack without resetting flight. */
+  setBatteryMode(mode: BatteryMode): void {
+    this.batteryMode = sanitizeBatteryMode(mode);
+    this.resetBatteryState();
   }
 
   repairDamage(): void {
@@ -480,13 +493,20 @@ export class QuadDynamics {
     this.groundContactActive = false;
     this.groundSkimTravel = 0;
     this.groundCatchCooldownRemaining = 0;
-    this.s.batterySoC = 1.0;
-    this.s.batteryVrc1 = 0;
-    this.s.batteryVrc2 = 0;
-    this.s.batteryCurrent = 0;
-    this.s.batteryCurrentLp = 0;
-    this.s.mahDrawn = 0;
-    this.s.batteryVterm = this.openCircuitVoltage();
+    this.resetBatteryState();
+  }
+
+  private resetBatteryState(): void {
+    const s = this.s;
+    s.batterySoC = this.batteryMode === 'lap-two' ? LAP_TWO_BATTERY_SOC : 1;
+    s.batteryVrc1 = 0;
+    s.batteryVrc2 = 0;
+    s.batteryCurrent = 0;
+    s.batteryCurrentLp = 0;
+    s.mahDrawn = 0;
+    s.batteryVterm = this.batteryMode === 'ideal'
+      ? this.p.cellVoltageFull * this.p.batteryCells
+      : this.openCircuitVoltage();
   }
 
   /** Clean level practice spawn at an authored NED location and heading. */
@@ -580,10 +600,17 @@ export class QuadDynamics {
     // forms a non-physical 8 kHz relaxation oscillator (V crashes → current
     // reverses → V recovers → clamp again). Real bulk capacitors buffer
     // exactly this chop.
-    const vOC = this.openCircuitVoltage();
+    const idealBattery = this.batteryMode === 'ideal';
+    const infiniteRaceBattery = this.batteryMode === 'lap-two';
+    const sagScale = infiniteRaceBattery ? LAP_TWO_SAG_SCALE : 1;
+    const vOC = idealBattery
+      ? p.cellVoltageFull * p.batteryCells
+      : this.openCircuitVoltage();
     const rSoc = this.socResistanceScale();
-    const rOhmic = p.batteryCells * p.cellR0 * rSoc + p.packWiringR;
-    let vTerm = vOC - s.batteryCurrentLp * rOhmic - s.batteryVrc1 - s.batteryVrc2;
+    const rOhmic = (p.batteryCells * p.cellR0 * rSoc + p.packWiringR) * sagScale;
+    let vTerm = idealBattery
+      ? vOC
+      : vOC - s.batteryCurrentLp * rOhmic - s.batteryVrc1 - s.batteryVrc2;
     if (vTerm < 0.1) vTerm = 0.1;
     s.batteryVterm = vTerm;
 
@@ -831,15 +858,25 @@ export class QuadDynamics {
     // Polarization branches relax toward I·R with their own time constants:
     // V' = (I·R − V)/τ. Sub-second blips barely charge them; sustained amp
     // load droops progressively and recovers only partially on release.
-    const r1 = p.batteryCells * p.cellR1 * rSoc;
-    const r2 = p.batteryCells * p.cellR2 * rSoc;
-    s.batteryVrc1 += ((s.batteryCurrentLp * r1 - s.batteryVrc1) / p.batteryTau1S) * dt;
-    s.batteryVrc2 += ((s.batteryCurrentLp * r2 - s.batteryVrc2) / p.batteryTau2S) * dt;
-    s.batterySoC -= (packCurrent / (3600 * p.batteryCapacityAh)) * dt;
-    // no wall at "empty": the pack over-discharges through the collapse
-    // region until fully dead (see OVERDISCHARGE_SOC)
-    if (s.batterySoC < QuadDynamics.OVERDISCHARGE_SOC) {
-      s.batterySoC = QuadDynamics.OVERDISCHARGE_SOC;
+    if (idealBattery) {
+      s.batteryVrc1 = 0;
+      s.batteryVrc2 = 0;
+      s.batterySoC = 1;
+    } else {
+      const r1 = p.batteryCells * p.cellR1 * rSoc * sagScale;
+      const r2 = p.batteryCells * p.cellR2 * rSoc * sagScale;
+      s.batteryVrc1 += ((s.batteryCurrentLp * r1 - s.batteryVrc1) / p.batteryTau1S) * dt;
+      s.batteryVrc2 += ((s.batteryCurrentLp * r2 - s.batteryVrc2) / p.batteryTau2S) * dt;
+      if (infiniteRaceBattery) {
+        s.batterySoC = LAP_TWO_BATTERY_SOC;
+      } else {
+        s.batterySoC -= (packCurrent / (3600 * p.batteryCapacityAh)) * dt;
+        // no wall at "empty": the pack over-discharges through the collapse
+        // region until fully dead (see OVERDISCHARGE_SOC)
+        if (s.batterySoC < QuadDynamics.OVERDISCHARGE_SOC) {
+          s.batterySoC = QuadDynamics.OVERDISCHARGE_SOC;
+        }
+      }
     }
     s.mahDrawn += (packCurrent * dt * 1000) / 3600;
 

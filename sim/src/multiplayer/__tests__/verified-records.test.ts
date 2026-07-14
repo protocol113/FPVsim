@@ -9,6 +9,7 @@ const configurationHash = 'a'.repeat(64);
 const rules: LobbyRules = {
   trackId: 'track', trackHash: 'b'.repeat(64), configurationHash, trackShare: 'share',
   raceMode: 'race', laps: 3, gridSlots: 8, aircraft: 'justin-5',
+  batteryMode: 'realistic',
   terrain: { profile: 'flat', theme: 'grass', seed: 1, amplitudeScale: 1 },
   damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
   wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0, seed: 1 },
