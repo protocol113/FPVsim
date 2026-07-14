@@ -10,7 +10,7 @@ import { itemAxes } from '../../course-transform';
 import {
   nextAimDirection, nextSiblingLength, SnapBuildSession, quatFromTo, type BuildRay, type GroundHit,
 } from '../builder-controller';
-import { compileStructure, compileStructures, fabricItem } from '../compile';
+import { compileStructure, compileStructures, FABRIC_BAND, fabricItem } from '../compile';
 import { resolveFitting, structureIsIrlBuildable } from '../fittings';
 import { evaluateGrounding } from '../grounding';
 import { emptyStructure, PVC, type Quat, type Structure } from '../graph';
@@ -631,10 +631,21 @@ describe('built-in MultiGP presets: exact, grounded, composable checkpoints', ()
 
     const compiled = compileStructure(structure);
     expect(validCourse(compiled)).toBe(true);
-    const checkpoint = compiled.find((item) => item.phantom && item.type === 'gate');
+    const checkpoint = compiled.find((item) => item.type === 'gate');
     expect(checkpoint).toBeDefined();
     expect(checkpoint!.aperture!.width).toBeCloseTo(preset.aperture.width, 2);
     expect(checkpoint!.aperture!.height).toBeCloseTo(preset.aperture.height, 2);
+    if (preset.id.startsWith('mgp_gate_') || preset.id.startsWith('mgp_tower_')) {
+      expect(checkpoint!.phantom).not.toBe(true);
+      expect(checkpoint!.colliders).toHaveLength(4);
+      for (const band of checkpoint!.colliders) {
+        expect(band.kind).toBe('box');
+        if (band.kind !== 'box') continue;
+        expect(Math.min(band.size[0], band.size[1])).toBeCloseTo(FABRIC_BAND, 6);
+      }
+    } else {
+      expect(checkpoint!.phantom).toBe(true);
+    }
     const axes = itemAxes(checkpoint!);
     expect(Math.abs(axes.right[0])).toBeCloseTo(1, 6);
     expect(Math.abs(axes.up[1])).toBeCloseTo(1, 6);
@@ -657,7 +668,7 @@ describe('built-in MultiGP presets: exact, grounded, composable checkpoints', ()
     expect(placed.root.pos).toEqual([12, 3, -7]);
     expect(placed.pipes.size).toBe(template.pipes.length);
     expect(placed.fabricFaces).toHaveLength(template.fabric.length);
-    expect(placed.fabricFaces[0].pattern).toBe('open');
+    expect(placed.fabricFaces[0].pattern).toBe('gate');
   });
 
   it('lists built-ins before user groups and marks them immutable', async () => {

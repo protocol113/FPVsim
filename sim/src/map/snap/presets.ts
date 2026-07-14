@@ -4,6 +4,7 @@
  * compiled opening remains exact after the pipe-radius inset.
  */
 import { findFaces } from './faces';
+import { FABRIC_BAND } from './compile';
 import { emptyStructure, PVC, type FabricFace, type Pipe, type Quat, type Structure } from './graph';
 import { applyOps, type GraphOp } from './ops';
 import { serializeStructure, type SnapStructureJSON } from './serialize';
@@ -65,7 +66,7 @@ function addFrame(
     : [...face.junctionIds.slice(horizontalAt), ...face.junctionIds.slice(0, horizontalAt)];
   structure.fabricFaces.push({
     id: `${prefix}fabric`, cycleJunctionIds: ordered,
-    color: pattern === 'solid' ? '#e8622a' : '#56e37b', pattern, inset: d / 2,
+    color: pattern === 'open' ? '#56e37b' : '#e8622a', pattern, inset: d / 2,
   });
   return { leftBottomSocket: `${ids.left}:end0`, rightBottomSocket: `${ids.right}:end0` };
 }
@@ -73,11 +74,21 @@ function addFrame(
 function gatePreset(id: string, label: string, widthFt: number, heightFt: number, elevationFt = 0): MgpPresetSpec {
   const structure = emptyStructure(id);
   const elevation = elevationFt * FT;
-  const bottomCenterY = elevation > 0 ? elevation - PVC.diameter / 2 : PVC.diameter / 2;
-  const frame = addFrame(structure, `${id}_`, 0, bottomCenterY, widthFt * FT, heightFt * FT, 'open');
+  const clearWidth = widthFt * FT;
+  const clearHeight = heightFt * FT;
+  // MultiGP dimensions describe the clear opening INSIDE the four 1 ft cloth
+  // bands. Grow the PVC frame around those bands instead of covering part of
+  // the advertised opening. Ground gates put the lower band on the ground;
+  // tower elevation likewise refers to the lower edge of the clear opening.
+  const fabricWidth = clearWidth + 2 * FABRIC_BAND;
+  const fabricHeight = clearHeight + 2 * FABRIC_BAND;
+  const bottomCenterY = elevation > 0
+    ? elevation - FABRIC_BAND + PVC.diameter / 2
+    : PVC.diameter / 2;
+  const frame = addFrame(structure, `${id}_`, 0, bottomCenterY, fabricWidth, fabricHeight, 'gate');
   if (elevation > 0) {
     const supportLength = bottomCenterY - PVC.diameter / 2;
-    const span = widthFt * FT + PVC.diameter;
+    const span = fabricWidth + PVC.diameter;
     for (const [side, x, socket] of [
       ['ls', -span / 2, frame.leftBottomSocket],
       ['rs', span / 2, frame.rightBottomSocket],
@@ -90,7 +101,7 @@ function gatePreset(id: string, label: string, widthFt: number, heightFt: number
     }
   }
   return {
-    id, label, aperture: { width: widthFt * FT, height: heightFt * FT },
+    id, label, aperture: { width: clearWidth, height: clearHeight },
     structure: serializeStructure(structure, label, true),
   };
 }

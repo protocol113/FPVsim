@@ -22,9 +22,9 @@ import { add, cross, dist, dot, normalize, scale, sub, type Vec3 } from './vec';
 export type HeightAt = (x: number, z: number) => number;
 const FLAT: HeightAt = () => 0;
 
-/** Fabric panel thickness (m) and 'gate'-pattern border band width (m). */
+/** Fabric panel thickness (m) and regulation-style 1 ft gate band width (m). */
 export const FABRIC_THICKNESS = 0.02;
-export const FABRIC_BAND = 0.35;
+export const FABRIC_BAND = 0.3048;
 
 /** Hamilton product a·b for [x,y,z,w] quaternions. */
 export function quatMul(a: Quat, b: Quat): Quat {
