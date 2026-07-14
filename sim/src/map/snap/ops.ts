@@ -74,6 +74,11 @@ export function applyOp(structure: Structure, op: GraphOp): GraphOp {
       }
       for (const sid of memberships) removeSocketFromJunctions(structure, sid);
       structure.pipes.delete(op.pipeId);
+      // A junction left with one socket is a deletion artifact: dissolve it so
+      // the survivor's socket reads as OPEN again (snappable, marker shown).
+      for (const j of [...structure.junctions.values()]) {
+        if (j.socketIds.length < 2) structure.junctions.delete(j.id);
+      }
       // drop fabric faces that referenced now-gone junctions
       structure.fabricFaces = structure.fabricFaces.filter((f) =>
         f.cycleJunctionIds.every((jid) => structure.junctions.has(jid)));
