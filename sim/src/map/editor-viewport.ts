@@ -114,7 +114,11 @@ export class TrackEditorViewport {
     geometry.computeVertexNormals();
     const color = { grass: 0x244c30, 'dry-grass': 0x665c32, rock: 0x41484c, sand: 0x776642 }[settings.theme];
     this.terrainMesh.geometry = geometry;
-    this.terrainMesh.material = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
+    // Push the editor ground back in depth so floor-level slabs/decals win the
+    // depth test instead of z-fighting it (mirrors the flight renderer).
+    this.terrainMesh.material = new THREE.MeshLambertMaterial({
+      color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2,
+    });
     this.grid.visible = this.terrain.isFlat;
   }
   setSnap(increment: number): void {

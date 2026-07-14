@@ -772,7 +772,12 @@ export function buildCourseAssets(
 
   const ground = new THREE.Mesh(
     terrainGeometry(terrain),
-    new THREE.MeshLambertMaterial({ map: grassTex }),
+    // Push ground fragments slightly back in the depth buffer so surfaces that
+    // sit exactly at ground level (VelociDrone floor slabs/carpets, the launch
+    // pad, painted decals) win the depth test instead of z-fighting the
+    // terrain. Render-only; colliders and terrain height are unchanged. The
+    // factor term matters most at the grazing angles an FPV camera sees.
+    new THREE.MeshLambertMaterial({ map: grassTex, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }),
   );
 
   const objects: THREE.Object3D[] = flagsMesh
