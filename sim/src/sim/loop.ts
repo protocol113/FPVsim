@@ -63,6 +63,22 @@ export class SimLoop {
   /** Called after every SITL tick (8 kHz) — spectrum tests, blackbox taps. */
   onSitlTick: (() => void) | null = null;
 
+  /**
+   * FC power rail. The 5 V regulator feeding the FC needs headroom above its
+   * dropout; as a dying pack collapses toward ~6 V the rail turns marginal
+   * and below ~5 V it is gone. Modeled as a deterministic voltage-deficit
+   * integral: brief dips may ride through, deep or sustained ones brown the
+   * FC out. While unpowered the firmware does not run and the ESCs see no
+   * signal (motors cut). When the unloaded pack floats back above recovery,
+   * the REAL firmware cold-boots — gyro cal, arming latches, the lot.
+   */
+  fcPowered = true;
+  private brownoutIntegralVs = 0;
+  private static readonly BROWNOUT_RISK_V = 6.0;
+  private static readonly BROWNOUT_TRIP_VS = 0.02; // 5.0 V trips in ~20 ms
+  private static readonly BROWNOUT_RECOVER_V = 6.5;
+  private static readonly MOTORS_OFF = new Float32Array(8);
+
   constructor(bf: Betaflight, params: PhysicsParams) {
     this.bf = bf;
     this.params = params;
@@ -201,21 +217,46 @@ export class SimLoop {
       st[StateIndex.GYRO_PITCH] = q.omega[1] + vibPitch + (this.vibRand() * 2 - 1) * noiseAmp;
       st[StateIndex.GYRO_YAW] = q.omega[2] + vibYaw + (this.vibRand() * 2 - 1) * noiseAmp;
 
-      // synthetic eRPM at the gyro tick rate (matches bidir DShot cadence)
-      for (let m = 0; m < 4; m++) {
-        this.bf.setMotorRpm(m, (q.motorOmega[m] * 60) / (2 * Math.PI));
+      // ---- FC power rail vs collapsing pack ----
+      if (this.fcPowered) {
+        const deficit = SimLoop.BROWNOUT_RISK_V - q.batteryVterm;
+        if (deficit > 0) {
+          this.brownoutIntegralVs += deficit * tickDtS;
+          if (this.brownoutIntegralVs >= SimLoop.BROWNOUT_TRIP_VS) {
+            this.fcPowered = false; // FC just lost its rail
+          }
+        } else if (this.brownoutIntegralVs > 0) {
+          this.brownoutIntegralVs = Math.max(0, this.brownoutIntegralVs - 0.05 * tickDtS);
+        }
+      } else if (q.batteryVterm >= SimLoop.BROWNOUT_RECOVER_V) {
+        this.bf.powerCycle(); // rail restored: real firmware cold boot
+        this.fcPowered = true;
+        this.brownoutIntegralVs = 0;
       }
-      this.bf.setBattery(q.batteryVterm, q.batteryCurrent);
 
-      if (this.virtualUs >= this.nextRcFrameUs) {
-        this.bf.rcFrame();
-        this.nextRcFrameUs += this.params.rcFrameIntervalUs;
+      if (this.fcPowered) {
+        // synthetic eRPM at the gyro tick rate (matches bidir DShot cadence)
+        for (let m = 0; m < 4; m++) {
+          this.bf.setMotorRpm(m, (q.motorOmega[m] * 60) / (2 * Math.PI));
+        }
+        this.bf.setBattery(q.batteryVterm, q.batteryCurrentLp);
+
+        if (this.virtualUs >= this.nextRcFrameUs) {
+          this.bf.rcFrame();
+          this.nextRcFrameUs += this.params.rcFrameIntervalUs;
+        }
+        this.bf.step(this.sitlDtUs);
+      } else if (this.virtualUs >= this.nextRcFrameUs) {
+        this.nextRcFrameUs += this.params.rcFrameIntervalUs; // keep cadence
       }
-      this.bf.step(this.sitlDtUs);
       this.virtualUs += this.sitlDtUs;
       this.onSitlTick?.();
     }
-    this.quad.step(this.bf.motors, this.physicsDtS, this.bf.crashFlipActive);
+    this.quad.step(
+      this.fcPowered ? this.bf.motors : SimLoop.MOTORS_OFF,
+      this.physicsDtS,
+      this.fcPowered && this.bf.crashFlipActive,
+    );
   }
 
   /** Advance `ms` of virtual time. */

@@ -123,9 +123,11 @@ export interface QuadState {
   cameraDefocus: number;
   grassSnagged: boolean[]; // tall grass wrapped around each prop/motor
   batterySoC: number; // 0..1
-  batteryVrc: number; // RC-branch voltage
+  batteryVrc1: number; // charge-transfer polarization voltage (~1-2 s)
+  batteryVrc2: number; // diffusion polarization voltage (tens of seconds)
   batteryVterm: number; // last terminal voltage
-  batteryCurrent: number; // last pack current
+  batteryCurrent: number; // last raw pack current (per-step demand)
+  batteryCurrentLp: number; // cap/inductance-smoothed current the pack sees
   mahDrawn: number;
   crashed: boolean;
 }
@@ -411,9 +413,11 @@ export class QuadDynamics {
       cameraDefocus: 0,
       grassSnagged: [false, false, false, false],
       batterySoC: 1.0,
-      batteryVrc: 0,
+      batteryVrc1: 0,
+      batteryVrc2: 0,
       batteryVterm: 0,
       batteryCurrent: 0,
+      batteryCurrentLp: 0,
       mahDrawn: 0,
       crashed: false,
     };
@@ -477,8 +481,10 @@ export class QuadDynamics {
     this.groundSkimTravel = 0;
     this.groundCatchCooldownRemaining = 0;
     this.s.batterySoC = 1.0;
-    this.s.batteryVrc = 0;
+    this.s.batteryVrc1 = 0;
+    this.s.batteryVrc2 = 0;
     this.s.batteryCurrent = 0;
+    this.s.batteryCurrentLp = 0;
     this.s.mahDrawn = 0;
     this.s.batteryVterm = this.openCircuitVoltage();
   }
@@ -493,11 +499,64 @@ export class QuadDynamics {
     qSet(this.s.quat, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2));
   }
 
+  /**
+   * Per-cell resting OCV vs SoC, normalized 0..1 between cellVoltageEmpty
+   * and cellVoltageFull. Shape from published LiPo resting-voltage charts:
+   * steep at the very top, flat ~3.75-3.85 V through the middle, knee near
+   * 15-20%, cliff below. Anchors: 3.30 V empty, 4.20 V full.
+   */
+  private static readonly OCV_SOC = [0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+  private static readonly OCV_NORM = [
+    0, 0.211, 0.333, 0.389, 0.433, 0.478, 0.511, 0.544, 0.589, 0.644, 0.711, 0.833, 1,
+  ]; // = (V − 3.30) / 0.90 for V = 3.30 3.49 3.60 3.65 3.69 3.73 3.76 3.79 3.83 3.88 3.94 4.05 4.20
+
+  private ocvNorm(soc: number): number {
+    const S = QuadDynamics.OCV_SOC;
+    const N = QuadDynamics.OCV_NORM;
+    if (soc <= 0) return 0;
+    if (soc >= 1) return 1;
+    let i = 1;
+    while (S[i] < soc) i++;
+    const f = (soc - S[i - 1]) / (S[i] - S[i - 1]);
+    return N[i - 1] + f * (N[i] - N[i - 1]);
+  }
+
+  // Over-discharge region: SoC 0 is the 3.30 V/cell resting knee, not a wall.
+  // Real cells keep delivering a few percent past it while the voltage
+  // collapses toward chemistry-damage territory; without this the sim finds
+  // a stable low-voltage plateau and flies forever. The pack is fully dead
+  // (and would be permanently damaged) at OVERDISCHARGE_SOC.
+  private static readonly OVERDISCHARGE_SOC = -0.05;
+  private static readonly CELL_DEAD_V = 1.9;
+
   private openCircuitVoltage(): number {
     const p = this.p;
-    const perCell =
-      p.cellVoltageEmpty + (p.cellVoltageFull - p.cellVoltageEmpty) * this.s.batterySoC;
+    const soc = this.s.batterySoC;
+    let perCell: number;
+    if (soc < 0) {
+      // past empty: plunge from the resting knee toward dead
+      const depth = Math.min(soc / QuadDynamics.OVERDISCHARGE_SOC, 1);
+      perCell = p.cellVoltageEmpty
+        - (p.cellVoltageEmpty - QuadDynamics.CELL_DEAD_V) * depth;
+    } else {
+      perCell = p.cellVoltageEmpty
+        + (p.cellVoltageFull - p.cellVoltageEmpty) * this.ocvNorm(soc);
+    }
     return perCell * p.batteryCells;
+  }
+
+  /** Cell resistance multiplier: climbs below the low-SoC knee (tired pack),
+   *  and runs away through over-discharge — a dying cell cannot source amps,
+   *  which is what finally puts the quad on the ground rather than letting an
+   *  overpowered build hover forever on a destroyed pack. */
+  private socResistanceScale(): number {
+    const p = this.p;
+    const knee = Math.max(p.lowSocKnee, 1e-3);
+    const depth = Math.min(Math.max((knee - this.s.batterySoC) / knee, 0), 1.5);
+    const scale = 1 + (p.lowSocRScale - 1) * Math.pow(depth, 1.5);
+    if (this.s.batterySoC >= 0) return scale;
+    const over = Math.min(this.s.batterySoC / QuadDynamics.OVERDISCHARGE_SOC, 1);
+    return scale * (1 + 5 * over);
   }
 
   /** Kv in SI: rad/s per volt. */
@@ -515,9 +574,16 @@ export class QuadDynamics {
     this.groundCatchCooldownRemaining = Math.max(0, this.groundCatchCooldownRemaining - dt);
     this.cameraDamageCooldownRemaining = Math.max(0, this.cameraDamageCooldownRemaining - dt);
 
-    // ---- battery terminal voltage from last step's current (1-step lag) ----
+    // ---- battery terminal voltage from the smoothed pack current ----
+    // The ohmic drop uses the ESC-cap/inductance-filtered current, not the
+    // raw per-step demand: with a 1-step lag, raw current at the phase clamp
+    // forms a non-physical 8 kHz relaxation oscillator (V crashes → current
+    // reverses → V recovers → clamp again). Real bulk capacitors buffer
+    // exactly this chop.
     const vOC = this.openCircuitVoltage();
-    let vTerm = vOC - s.batteryCurrent * p.batteryR0 - s.batteryVrc;
+    const rSoc = this.socResistanceScale();
+    const rOhmic = p.batteryCells * p.cellR0 * rSoc + p.packWiringR;
+    let vTerm = vOC - s.batteryCurrentLp * rOhmic - s.batteryVrc1 - s.batteryVrc2;
     if (vTerm < 0.1) vTerm = 0.1;
     s.batteryVterm = vTerm;
 
@@ -759,10 +825,22 @@ export class QuadDynamics {
 
     // ---- battery integration ----
     s.batteryCurrent = packCurrent;
-    const dVrc = -s.batteryVrc / (p.batteryR1 * p.batteryC1) + packCurrent / p.batteryC1;
-    s.batteryVrc += dVrc * dt;
+    // ESC bulk caps + pack/wiring inductance smooth the chopped demand
+    // before the cells see it (~2 ms).
+    s.batteryCurrentLp += ((packCurrent - s.batteryCurrentLp) / 0.002) * dt;
+    // Polarization branches relax toward I·R with their own time constants:
+    // V' = (I·R − V)/τ. Sub-second blips barely charge them; sustained amp
+    // load droops progressively and recovers only partially on release.
+    const r1 = p.batteryCells * p.cellR1 * rSoc;
+    const r2 = p.batteryCells * p.cellR2 * rSoc;
+    s.batteryVrc1 += ((s.batteryCurrentLp * r1 - s.batteryVrc1) / p.batteryTau1S) * dt;
+    s.batteryVrc2 += ((s.batteryCurrentLp * r2 - s.batteryVrc2) / p.batteryTau2S) * dt;
     s.batterySoC -= (packCurrent / (3600 * p.batteryCapacityAh)) * dt;
-    if (s.batterySoC < 0) s.batterySoC = 0;
+    // no wall at "empty": the pack over-discharges through the collapse
+    // region until fully dead (see OVERDISCHARGE_SOC)
+    if (s.batterySoC < QuadDynamics.OVERDISCHARGE_SOC) {
+      s.batterySoC = QuadDynamics.OVERDISCHARGE_SOC;
+    }
     s.mahDrawn += (packCurrent * dt * 1000) / 3600;
 
     // ---- linear dynamics ----

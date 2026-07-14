@@ -38,14 +38,27 @@ export interface PhysicsParams {
   rotorInertia: number; // kg·m², prop + bell
   maxPhaseCurrent: number; // A, clamps accel AND braking torque
 
-  // battery (1-RC Thevenin)
+  // battery — 2-RC Thevenin per cell + pack wiring, tabulated OCV(SoC).
+  // Sag = I·(cells·cellR0·rScale + packWiringR) instantly, plus two
+  // polarization branches that BUILD under sustained amp load: charge
+  // transfer (tau1, ~1-2 s) and diffusion (tau2, tens of seconds). This is
+  // why a fresh race pack shrugs off a corner blip but droops progressively
+  // through a long full-throttle pull, and recovers only partially right
+  // after. rScale raises cell resistance as the pack empties (tired-pack
+  // cliff). Structure/time constants follow standard HPPC battery
+  // characterization practice.
   batteryCells: number;
   batteryCapacityAh: number;
-  batteryR0: number; // Ω, total pack ohmic (cells + wiring + ESC path)
-  batteryR1: number; // Ω, RC branch
-  batteryC1: number; // F, RC branch
-  cellVoltageFull: number; // V, OCV at SoC 1
-  cellVoltageEmpty: number; // V, OCV at SoC 0
+  cellR0: number; // Ω per cell, ohmic (fresh race pack ≈ 0.002, tired ≈ 0.004+)
+  packWiringR: number; // Ω pack-level: leads + XT60 + PCB + ESC path
+  cellR1: number; // Ω per cell, charge-transfer polarization
+  batteryTau1S: number; // s, charge-transfer time constant
+  cellR2: number; // Ω per cell, diffusion polarization
+  batteryTau2S: number; // s, diffusion time constant
+  lowSocRScale: number; // cell resistance multiplier as SoC → 0 (1 = none)
+  lowSocKnee: number; // SoC below which resistance starts climbing
+  cellVoltageFull: number; // V, resting OCV at SoC 1
+  cellVoltageEmpty: number; // V, resting OCV at SoC 0
 
   // drag
   rotorDragCoeff: [number, number, number]; // mass-normalized 1/s (dx, dy, dz)
@@ -141,12 +154,17 @@ export const defaultParams: PhysicsParams = {
   maxPhaseCurrent: 60,
 
   batteryCells: 6,
-  batteryCapacityAh: 1.4, // owner's pack: 6S 1400
-  batteryR0: 0.035,
-  batteryR1: 0.01,
-  batteryC1: 1.0,
+  batteryCapacityAh: 1.4, // owner's pack: fresh 6S 1400 race pack
+  cellR0: 0.002, // ~2 mΩ/cell — healthy 120C-class racing cell
+  packWiringR: 0.008, // 12AWG leads + XT60 + PCB + FET path
+  cellR1: 0.0011,
+  batteryTau1S: 1.5,
+  cellR2: 0.0024,
+  batteryTau2S: 22,
+  lowSocRScale: 2.5,
+  lowSocKnee: 0.25,
   cellVoltageFull: 4.2,
-  cellVoltageEmpty: 3.5,
+  cellVoltageEmpty: 3.3,
 
   // xy raised 0.3 -> 0.45 (owner: momentum carried too long vs real 5"
   // racers); z stays low so gravity feels honest

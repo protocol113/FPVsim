@@ -56,6 +56,10 @@ interface BfModule {
   _bf_gyro_prefilter(axis: number): number;
   _bf_motor_hz(motor: number): number;
   _bf_gyro_postfilter(axis: number): number;
+  _bf_osd_ptr(): number;
+  _bf_osd_rows(): number;
+  _bf_osd_cols(): number;
+  _bf_osd_frame(): number;
   HEAPU8: Uint8Array;
   HEAPU16: Uint16Array;
   HEAPF32: Float32Array;
@@ -140,6 +144,19 @@ export class Betaflight {
     this.mod._bf_rc_frame();
   }
 
+  /** Cold boot after a power loss (brownout): same path as a soft reboot.
+   *  The motor output buffer is cleared — real ESCs failsafe to motors-off
+   *  on DShot signal loss and stay off until the booted mixer writes again;
+   *  without this the stale pre-brownout outputs (often full throttle)
+   *  re-slam the dead pack and cause a reboot storm. */
+  powerCycle(): void {
+    this.mod._bf_init();
+    this.rebootCount++;
+    this.refreshViews();
+    this.motors.fill(0);
+    this.mod._bf_rc_frame();
+  }
+
   get armed(): boolean {
     return this.mod._bf_armed() === 1;
   }
@@ -193,6 +210,27 @@ export class Betaflight {
 
   gyroPostfilter(axis: number): number {
     return this.mod._bf_gyro_postfilter(axis);
+  }
+
+  // ---- OSD (virtual character grid drawn by the real osd.c) ----
+
+  get osdRows(): number {
+    return this.mod._bf_osd_rows();
+  }
+
+  get osdCols(): number {
+    return this.mod._bf_osd_cols();
+  }
+
+  /** Bumped whenever grid content changes; redraw only when it moves. */
+  get osdFrame(): number {
+    return this.mod._bf_osd_frame();
+  }
+
+  /** Live view into the rows×cols MAX7456-style char grid (row-major). */
+  osdGrid(): Uint8Array {
+    const n = this.osdRows * this.osdCols;
+    return new Uint8Array(this.mod.HEAPU8.buffer, this.mod._bf_osd_ptr(), n);
   }
 
   readEeprom(): Uint8Array {

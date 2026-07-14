@@ -36,11 +36,33 @@ const EEPROM_STORE = 'kv';
 const EEPROM_KEY = 'eeprom-v4'; // bump when applyDefaultSimConfig changes
 const HOST_ARM_AUX = 'aux 0 0 0 1700 2100 0 0';
 const HOST_TURTLE_AUX = 'aux 1 35 1 1700 2100 0 0';
+// One-time OSD seed marker: seeds run once so later user edits to the OSD
+// layout (CLI/CMS) are never stomped on boot.
+const OSD_SEED_KEY = 'osd-seeded-v1';
+
+// Betaflight OSD position encoding: x | y<<5, bit 11 = visible in profile 1.
+const osdPos = (x: number, y: number): number => (x | (y << 5)) | 0x800;
+// Default racing layout on the 30x16 SD grid (positions are user-tunable
+// afterwards via CLI `set osd_*_pos` or the CMS stick menu).
+const OSD_SEED_COMMANDS = [
+  'feature OSD',
+  // top rows stay clear of the app's debug HUD text
+  `set osd_flymode_pos = ${osdPos(1, 13)}`,
+  `set osd_tim_2_pos = ${osdPos(23, 1)}`, // fly time, top right
+  `set osd_crosshairs_pos = ${osdPos(13, 7)}`,
+  `set osd_warnings_pos = ${osdPos(9, 10)}`,
+  `set osd_vbat_pos = ${osdPos(1, 14)}`,
+  `set osd_current_pos = ${osdPos(11, 14)}`,
+  `set osd_mah_drawn_pos = ${osdPos(21, 14)}`,
+];
 
 let ctrl: Int32Array;
 let rcReader: SeqlockReader;
 let poseWriter: SeqlockWriter;
 let telemWriter: SeqlockWriter;
+let osdWriter: SeqlockWriter;
+let osdFramePrev = -1;
+let fcPoweredPrev = true;
 let loop: SimLoop | null = null;
 let activeProfileId: AircraftProfileId = 'justin-5';
 let tuningOverrides: Partial<PhysicsParams> = {};
@@ -166,6 +188,14 @@ function applyDefaultSimConfig(bf: Betaflight): void {
   bf.cliCommand('set ibata_scale = 100'); // 10 mV/A, 0-330 A range
   bf.cliCommand('set force_battery_cell_count = 6');
   bf.cliCommand('set small_angle = 180'); // allow arming at any attitude
+  for (const cmd of OSD_SEED_COMMANDS) bf.cliCommand(cmd);
+  bf.cliCommand('save', 500);
+}
+
+/** Seed the default OSD layout once on eeproms that predate the feature. */
+function applyOsdSeed(bf: Betaflight): void {
+  bf.cliEnter();
+  for (const cmd of OSD_SEED_COMMANDS) bf.cliCommand(cmd);
   bf.cliCommand('save', 500);
 }
 
@@ -207,11 +237,18 @@ async function bootFC(): Promise<Betaflight> {
     applyDefaultSimConfig(bf);
     bf.run(2000);
     await idbSet(EEPROM_KEY, bf.readEeprom());
+    await idbSetValue(OSD_SEED_KEY, 1);
   } else {
     // Persisted EEPROM predates or may have lost the required ARM range. Do
     // not bump the seed (that wipes user config); repair only host-owned keys.
     repairHostRequiredConfig(bf);
     bf.run(6000); // complete reboot grace before declaring the sim ready
+    if (!(await idbGetValue<number>(OSD_SEED_KEY).catch(() => undefined))) {
+      post({ type: 'status', text: 'enabling Betaflight OSD (one-time layout seed)' });
+      applyOsdSeed(bf);
+      bf.run(6000);
+      await idbSetValue(OSD_SEED_KEY, 1);
+    }
     await idbSet(EEPROM_KEY, bf.readEeprom());
   }
   return bf;
@@ -384,7 +421,7 @@ function cancelStandingStart(text: string, falseStart = false): void {
 
 function updateRaceSessionAfterStep(): void {
   if (!loop) return;
-  const armed = loop.bf.armed;
+  const armed = loop.fcPowered && loop.bf.armed;
   if (countdown) {
     if (!armed) {
       cancelStandingStart('start cancelled — arm switch went low');
@@ -557,11 +594,11 @@ function tick(): void {
   const speed = Math.hypot(q.velocity[0], q.velocity[1], q.velocity[2]);
   session.minVbat = Math.min(session.minVbat, q.batteryVterm);
   session.maxSpeed = Math.max(session.maxSpeed, speed);
-  session.maxCurrent = Math.max(session.maxCurrent, q.batteryCurrent);
+  session.maxCurrent = Math.max(session.maxCurrent, q.batteryCurrentLp);
   for (let i = 0; i < 4; i++) {
     session.maxRpm = Math.max(session.maxRpm, (q.motorOmega[i] * 60) / (2 * Math.PI));
   }
-  if (loop.bf.armed && Math.abs(q.velocity[2]) < 0.3 && -q.position[2] > 0.5) {
+  if (loop.fcPowered && loop.bf.armed && Math.abs(q.velocity[2]) < 0.3 && -q.position[2] > 0.5) {
     if (session.throttleSamplesNearHover.length < 5000) {
       session.throttleSamplesNearHover.push((loop.bf.rc[2] - 1000) / 10);
     }
@@ -591,9 +628,43 @@ function tick(): void {
     p[POSE_F64.CAMERA_DEFOCUS] = q.cameraDefocus;
   });
 
-  Atomics.store(ctrl, CTRL_I32.ARMED, loop.bf.armed ? 1 : 0);
+  // A browned-out FC's memory still reads "armed"; the aircraft is not.
+  Atomics.store(ctrl, CTRL_I32.ARMED, loop.fcPowered && loop.bf.armed ? 1 : 0);
   Atomics.store(ctrl, CTRL_I32.CRASHED, q.crashed ? 1 : 0);
   Atomics.store(ctrl, CTRL_I32.FC_REBOOTS, loop.bf.rebootCount);
+
+  if (loop.fcPowered !== fcPoweredPrev) {
+    fcPoweredPrev = loop.fcPowered;
+    post({
+      type: 'status',
+      text: loop.fcPowered
+        ? 'FC power restored — flight controller rebooting'
+        : 'FC BROWNOUT — pack collapsed below the regulator dropout',
+    });
+    if (!loop.fcPowered) {
+      // the OSD chip lost power with the FC: blank the goggle overlay
+      osdWriter.write(() => {
+        osdWriter.payloadU32[0] = 0xffffffff;
+        osdWriter.payloadU32[1] = (loop!.bf.osdRows << 8) | loop!.bf.osdCols;
+        osdWriter.payloadU8.fill(0x20, 8);
+      });
+      osdFramePrev = -1; // republish the firmware grid on power-up
+    }
+  }
+
+  // OSD grid out — only when the firmware actually changed a cell
+  const osdFrame = loop.fcPowered ? loop.bf.osdFrame : osdFramePrev;
+  if (osdFrame !== osdFramePrev) {
+    osdFramePrev = osdFrame;
+    const grid = loop.bf.osdGrid();
+    const rows = loop.bf.osdRows;
+    const cols = loop.bf.osdCols;
+    osdWriter.write(() => {
+      osdWriter.payloadU32[0] = osdFrame;
+      osdWriter.payloadU32[1] = (rows << 8) | cols;
+      osdWriter.payloadU8.set(grid, 8);
+    });
+  }
 
   // crash bookkeeping (rising edge)
   if (q.crashed && !crashedPrev) session.crashes++;
@@ -607,8 +678,8 @@ function tick(): void {
       t[TELEM_F32.PHYS_HZ] = physHzAchieved;
       t[TELEM_F32.REALTIME_FACTOR] = physHzAchieved / params.physicsRateHz;
       t[TELEM_F32.VBAT] = q.batteryVterm;
-      t[TELEM_F32.SOC] = q.batterySoC;
-      t[TELEM_F32.CURRENT] = q.batteryCurrent;
+      t[TELEM_F32.SOC] = Math.max(0, q.batterySoC); // over-discharge shows as 0%
+      t[TELEM_F32.CURRENT] = q.batteryCurrentLp;
       t[TELEM_F32.MAH] = q.mahDrawn;
       for (let i = 0; i < 4; i++) {
         t[TELEM_F32.RPM_0 + i] = (q.motorOmega[i] * 60) / (2 * Math.PI);
@@ -626,7 +697,7 @@ function tick(): void {
   }
 
   // disarm edge → emit tuning session summary
-  const armedNow = loop.bf.armed;
+  const armedNow = loop.fcPowered && loop.bf.armed;
   if (armedPrev && !armedNow) {
     post({ type: 'telemetry-session', summary: sessionSummary() });
     void idbSet(EEPROM_KEY, loop.bf.readEeprom());
@@ -657,6 +728,7 @@ self.onmessage = async (e: MessageEvent) => {
       REGION.TELEMETRY.byteOffset,
       REGION.TELEMETRY.byteLength,
     );
+    osdWriter = new SeqlockWriter(msg.sab, REGION.OSD.byteOffset, REGION.OSD.byteLength);
     Atomics.store(ctrl, CTRL_I32.RUN, 1);
     try {
       const bf = await bootFC();

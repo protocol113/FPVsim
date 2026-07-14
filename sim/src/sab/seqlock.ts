@@ -16,6 +16,8 @@ export class SeqlockWriter {
   /** Raw payload view; index with the typed views you create over it. */
   readonly payloadF32: Float32Array;
   readonly payloadF64: Float64Array;
+  readonly payloadU8: Uint8Array;
+  readonly payloadU32: Uint32Array;
 
   constructor(sab: SharedArrayBuffer, byteOffset: number, byteLength: number) {
     this.seq = new Int32Array(sab, byteOffset, 1);
@@ -23,6 +25,8 @@ export class SeqlockWriter {
     const payloadLength = byteLength - SEQLOCK_PAYLOAD_BYTE_OFFSET;
     this.payloadF32 = new Float32Array(sab, payloadOffset, payloadLength >> 2);
     this.payloadF64 = new Float64Array(sab, payloadOffset, payloadLength >> 3);
+    this.payloadU8 = new Uint8Array(sab, payloadOffset, payloadLength);
+    this.payloadU32 = new Uint32Array(sab, payloadOffset, payloadLength >> 2);
   }
 
   /** Run `fill` while the lock is held odd. Keep `fill` allocation-free. */
@@ -38,6 +42,8 @@ export class SeqlockReader {
   private seq: Int32Array;
   readonly payloadF32: Float32Array;
   readonly payloadF64: Float64Array;
+  readonly payloadU8: Uint8Array;
+  readonly payloadU32: Uint32Array;
 
   constructor(sab: SharedArrayBuffer, byteOffset: number, byteLength: number) {
     this.seq = new Int32Array(sab, byteOffset, 1);
@@ -45,6 +51,8 @@ export class SeqlockReader {
     const payloadLength = byteLength - SEQLOCK_PAYLOAD_BYTE_OFFSET;
     this.payloadF32 = new Float32Array(sab, payloadOffset, payloadLength >> 2);
     this.payloadF64 = new Float64Array(sab, payloadOffset, payloadLength >> 3);
+    this.payloadU8 = new Uint8Array(sab, payloadOffset, payloadLength);
+    this.payloadU32 = new Uint32Array(sab, payloadOffset, payloadLength >> 2);
   }
 
   /**
