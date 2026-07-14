@@ -21,9 +21,14 @@ import {
   identifyCourse, inferRaceCheckpointIds, newCourseObjectId, type AuthoredRace, type TrackPackage,
 } from './track-package';
 import { itemQuaternion } from './course-transform';
+import { SnapBuildSession } from './snap/builder-controller';
+import { compileStructure } from './snap/compile';
+import { structureIsIrlBuildable } from './snap/fittings';
+import { evaluateGrounding } from './snap/grounding';
+import type { SnapStructureJSON } from './snap/serialize';
 import {
   DEFAULT_TERRAIN, encodeHeightmapLuma, HEIGHTMAP_RESOLUTION, sanitizeTerrainSettings,
-  TERRAIN_PROFILES, TERRAIN_THEMES, type TerrainSettings,
+  TERRAIN_PROFILES, TERRAIN_THEMES, TerrainField, type TerrainSettings,
 } from './terrain';
 import {
   TRACK_DIFFICULTY_LABELS, type TrackDifficultyRating,
@@ -52,9 +57,15 @@ export class TrackEditor {
   private communityLoaded = false;
   private velocidroneTracks: VelocidroneLibrarySummary[] = [];
   private velocidroneLoaded = false;
+  private readonly buildSession = new SnapBuildSession();
+  private buildMode = false;
+  private hoverSocketId: string | null = null;
+  private terrainField: TerrainField | null = null;
+  private terrainFieldKey: TerrainSettings | null = null;
 
   constructor(private readonly onApply: (
     course: CourseItem[], name: string, race: AuthoredRace | null, trackId: string, terrain: TerrainSettings,
+    structures: SnapStructureJSON[],
   ) => void, initialTerrain: TerrainSettings = DEFAULT_TERRAIN) {
     this.terrain = sanitizeTerrainSettings(initialTerrain);
     this.root = document.createElement('div');
@@ -73,6 +84,7 @@ export class TrackEditor {
         <div style="color:#7393a8;font-size:10px">black = 0 m · white = 30 m at 100% relief · center-cropped</div>
         <h3>assets</h3><div style="color:#8fc8ef;font-size:11px;margin-bottom:5px">drag into the world · or click then click terrain</div>
         <div id="te-palette" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">${COURSE_ASSET_CATALOG.map((a) => `<button type="button" draggable="true" data-asset="${a.id}" title="Drag ${a.label} into the world" style="min-height:42px;padding:5px;cursor:grab;background:#172b3a;color:#d7e6ef;border:1px solid #385267;border-radius:4px;font:11px/1.2 ui-monospace,monospace">${a.label}</button>`).join('')}</div>
+        <div style="margin-top:8px"><button id="te-build" title="Snap-together PVC structure builder">BUILD PVC</button><span id="te-build-info" style="margin-left:6px;color:#8fc8ef;font-size:11px"></span></div>
         <div style="margin-top:8px"><button id="te-move">move W</button><button id="te-rotate">rotate E</button><button id="te-scale">scale S</button></div>
         <div style="margin-top:8px"><button id="te-undo">undo</button><button id="te-redo">redo</button><label style="margin-left:8px">snap <select id="te-snap"><option value="0">off</option><option value="0.1" selected>0.1 m</option><option value="0.25">0.25 m</option><option value="0.5">0.5 m</option><option value="1">1 m</option></select></label></div>
         <h3>selected object(s)</h3><div id="te-none">select an object · shift-click adds</div><div id="te-fields" style="display:none">
@@ -113,6 +125,8 @@ export class TrackEditor {
       select: (index, additive) => this.select3D(index, additive),
       place: (x, z) => this.place3D(x, z),
       transform: (updates) => this.transform3D(updates),
+      buildHover: (pick) => this.buildHover3D(pick),
+      buildAction: (pick, modifiers) => this.buildAction3D(pick, modifiers),
     }, this.terrain);
     this.bind();
     this.syncTerrainFields();
@@ -163,6 +177,7 @@ export class TrackEditor {
       };
       button.ondragend = () => { button.style.opacity = ''; this.endAssetDrag(); };
     }
+    q<HTMLButtonElement>('te-build').onclick = () => this.toggleBuildMode();
     this.canvas.addEventListener('dragover', (event) => {
       const asset = this.draggingAsset;
       if (!asset || !assetIds.has(asset)) return;
@@ -251,7 +266,7 @@ export class TrackEditor {
     };
     for (const id of ['te-x', 'te-y', 'te-z', 'te-pitch', 'te-yaw', 'te-roll', 'te-size']) {
       const input = q<HTMLInputElement>(id);
-      input.onfocus = () => this.history.capture(this.course, this.selectedSet);
+      input.onfocus = () => this.captureHistory();
       input.oninput = update;
     }
     q('te-delete').onclick = () => this.deleteSelected();
@@ -266,8 +281,8 @@ export class TrackEditor {
     for (const id of ['te-race-laps', 'te-grid-slots', 'te-grid-spacing', 'te-grid-setback']) {
       q<HTMLInputElement>(id).oninput = () => this.updateRaceSettings();
     }
-    q('te-default').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.race = null; this.routeMode = false; this.course = identifyCourse(COURSE); this.setTerrain(DEFAULT_TERRAIN); this.clearSelection(); this.fit(); this.syncFields(); this.syncRaceFields(); this.draw(); };
-    q('te-blank').onclick = () => { this.history.capture(this.course, this.selectedSet); this.currentTrack = null; this.race = null; this.routeMode = false; this.course = []; this.clearSelection(); this.syncFields(); this.syncRaceFields(); this.fit(); };
+    q('te-default').onclick = () => { this.captureHistory(); this.currentTrack = null; this.race = null; this.routeMode = false; this.course = identifyCourse(COURSE); this.buildSession.load([]); this.setTerrain(DEFAULT_TERRAIN); this.clearSelection(); this.fit(); this.syncFields(); this.syncRaceFields(); this.draw(); };
+    q('te-blank').onclick = () => { this.captureHistory(); this.currentTrack = null; this.race = null; this.routeMode = false; this.course = []; this.buildSession.load([]); this.clearSelection(); this.syncFields(); this.syncRaceFields(); this.fit(); };
     q('te-fit').onclick = () => this.fit();
     q('te-save').onclick = () => this.saveToLibrary();
     q('te-load').onclick = () => { const id = q<HTMLSelectElement>('te-library').value; const track = loadTrackLibrary().find((entry) => entry.id === id); if (track) this.loadTrack(track, 'loaded from library'); else q('te-status').textContent = 'choose a saved track'; };
@@ -284,14 +299,14 @@ export class TrackEditor {
     q('te-community-publish').onclick = () => void this.publishToCommunity();
     q('te-velo-refresh').onclick = () => void this.refreshVelocidrone();
     q('te-velo-load').onclick = () => void this.loadVelocidroneTrack();
-    q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
+    q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain, this.buildSession.serializeAll()); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
     q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { const parsed = JSON.parse(await file.text()); if (isVelocidroneTrack(parsed)) { let skipped = 0; this.loadTrack(importVelocidroneTrack(parsed, { name: file.name.replace(/\.[^.]+$/, ''), onSkip: () => { skipped++; } }), `VelociDrone track imported${skipped ? ` (${skipped} unsupported props skipped)` : ''} — save to keep it`); } else { this.loadTrack(parseTrackPackage(parsed), 'imported — save to keep it in this browser'); } } catch { q('te-status').textContent = 'invalid or unsupported track file'; } finally { (e.currentTarget as HTMLInputElement).value = ''; } };
     q('te-fly').onclick = () => {
       try {
-        this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain);
+        this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain, this.buildSession.serializeAll());
         this.course = cloneCourse(this.currentTrack.course);
         this.race = this.currentTrack.race ? this.cloneRace() : null;
-        this.onApply(cloneCourse(this.course), this.name, this.cloneRace(), this.currentTrack.id, { ...this.terrain });
+        this.onApply(cloneCourse(this.course), this.name, this.cloneRace(), this.currentTrack.id, { ...this.terrain }, this.buildSession.serializeAll());
         this.close();
       } catch {
         q('te-status').textContent = 'finish or fix the race route before flying';
@@ -304,6 +319,7 @@ export class TrackEditor {
       if (command && e.key.toLowerCase() === 'z') { e.preventDefault(); this.restore(e.shiftKey ? this.history.redo(this.snapshot()) : this.history.undo(this.snapshot())); }
       else if (command && e.key.toLowerCase() === 'c') { e.preventDefault(); this.clipboard = cloneCourse([...this.selectedSet].map((i) => this.course[i]).filter(Boolean)); }
       else if (command && e.key.toLowerCase() === 'v') { e.preventDefault(); this.pasteClipboard(); }
+      else if (e.key === 'Escape' && this.buildMode) { this.buildSession.release(); this.viewport.updateBuildGhost(null); this.syncBuildHighlights(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelected(); }
       else if (e.key.toLowerCase() === 'w') mode('translate');
       else if (e.key.toLowerCase() === 'e') mode('rotate');
@@ -342,7 +358,8 @@ export class TrackEditor {
   private draw(): void {
     const routeOrder = new Map((this.race?.checkpointIds ?? []).map((id, index) => [id, index]));
     this.viewport.sync(this.course, this.selectedSet, this.selected, routeOrder);
-    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.routeMode ? 'ROUTE: CLICK START ARCH, THEN GATES IN FLOWN ORDER' : this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
+    this.refreshBuild();
+    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.buildMode ? 'BUILD: GROUND=NEW · SOCKET=ANCHOR · AIM+CLICK=PIPE · SHIFT-CLICK=REMOVE · ESC=RELEASE' : this.routeMode ? 'ROUTE: CLICK START ARCH, THEN GATES IN FLOWN ORDER' : this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
   }
 
   private select3D(index: number, additive: boolean): void {
@@ -361,7 +378,7 @@ export class TrackEditor {
   }
 
   private placeAssetAt(asset: CourseAssetId, x: number, z: number): void {
-    this.history.capture(this.course, this.selectedSet);
+    this.captureHistory();
     const item = createSnappedCourseItem(asset, x, z, this.snapIncrement, newCourseObjectId());
     this.course.push(item);
     this.selected = this.course.length - 1; this.selectedSet = new Set([this.selected]);
@@ -378,35 +395,128 @@ export class TrackEditor {
 
   private transform3D(updates: readonly EditorTransformUpdate[]): void {
     if (!updates.some((update) => Boolean(this.course[update.index]))) return;
-    this.history.capture(this.course, this.selectedSet);
+    this.captureHistory();
     // TransformControls already snaps the shared pivot. Re-snapping every
     // child independently here would deform a rotated multi-object selection.
     this.course = applyCourseTransformUpdates(this.course, updates, 0);
     this.syncFields(); this.draw();
   }
 
-  private snapshot() { return { course: this.course, selected: [...this.selectedSet] }; }
+  private snapshot() {
+    return { course: this.course, selected: [...this.selectedSet], structures: this.buildSession.serializeAll() };
+  }
 
-  private restore(snapshot: { course: CourseItem[]; selected: number[] } | null): void {
+  private captureHistory(): void {
+    this.history.capture(this.course, this.selectedSet, this.buildSession.serializeAll());
+  }
+
+  private restore(snapshot: { course: CourseItem[]; selected: number[]; structures?: SnapStructureJSON[] } | null): void {
     if (!snapshot) return;
     this.course = cloneCourse(snapshot.course);
     this.selectedSet = new Set(snapshot.selected.filter((i) => i >= 0 && i < this.course.length));
     this.selected = [...this.selectedSet].at(-1) ?? -1;
+    this.buildSession.load(snapshot.structures ?? []);
     this.syncFields(); this.draw();
+  }
+
+  // --- snap builder (PVC structures) -----------------------------------------
+
+  private toggleBuildMode(): void {
+    this.buildMode = !this.buildMode;
+    this.placing = false;
+    this.routeMode = false;
+    this.viewport.setPlacing(false);
+    this.viewport.setBuildMode(this.buildMode);
+    if (!this.buildMode) { this.buildSession.release(); this.hoverSocketId = null; }
+    const button = this.root.querySelector('#te-build') as HTMLButtonElement;
+    button.setAttribute('aria-pressed', String(this.buildMode));
+    button.style.background = this.buildMode ? '#245f3a' : '';
+    this.root.querySelector('#te-status')!.textContent = this.buildMode
+      ? 'build mode: click ground to start a structure · click a socket to anchor · shift-click removes a pipe'
+      : 'build mode off';
+    this.draw();
+  }
+
+  /** Terrain height lookup, cached per terrain-settings object identity. */
+  private heightAt = (x: number, z: number): number => {
+    if (this.terrainFieldKey !== this.terrain) {
+      this.terrainField = new TerrainField(this.terrain);
+      this.terrainFieldKey = this.terrain;
+    }
+    return this.terrainField!.heightAtWorld(x, z);
+  };
+
+  private buildHover3D(pick: { ray: { origin: [number, number, number]; dir: [number, number, number] }; ground: { x: number; y: number; z: number } | null }): void {
+    if (!this.buildMode) return;
+    const hover = this.buildSession.hover(pick.ray, pick.ground);
+    this.hoverSocketId = hover.socket?.socketId ?? null;
+    this.viewport.updateBuildGhost(hover.ghost);
+    this.syncBuildHighlights();
+  }
+
+  private buildAction3D(
+    pick: { ray: { origin: [number, number, number]; dir: [number, number, number] }; ground: { x: number; y: number; z: number } | null },
+    modifiers: { delete: boolean; secondary: boolean },
+  ): void {
+    if (!this.buildMode) return;
+    const status = this.root.querySelector('#te-status')!;
+    if (modifiers.secondary) {
+      this.buildSession.release();
+      this.viewport.updateBuildGhost(null);
+      this.syncBuildHighlights();
+      status.textContent = 'anchor released';
+      return;
+    }
+    const planned = this.buildSession.plan(pick.ray, pick.ground, { delete: modifiers.delete });
+    if (!planned) return;
+    if (planned.mutates) this.captureHistory();
+    this.buildSession.apply(planned);
+    this.draw();
+    this.buildHover3D(pick); // refresh ghost/anchor feedback immediately
+    status.textContent = {
+      anchor: 'anchored — aim and click to run a pipe · click the socket again to let go',
+      release: 'anchor released',
+      ground: 'structure started · a new pipe stands on the ground — click its top socket to keep building',
+      pipe: 'pipe committed · fittings derive automatically — undo reverts the whole click',
+      delete: 'pipe removed',
+    }[planned.kind];
+  }
+
+  /** Structures render whether or not build mode is active (they are track). */
+  private refreshBuild(): void {
+    const items = this.buildSession.all().flatMap((structure) => compileStructure(structure, this.heightAt));
+    this.viewport.renderBuildItems(items);
+    this.viewport.renderBuildSockets(this.buildMode
+      ? this.buildSession.openSockets().map((socket) => ({ socketId: socket.socketId, pos: socket.pos, kind: socket.kind }))
+      : []);
+    this.syncBuildHighlights();
+    const info = this.root.querySelector('#te-build-info')!;
+    if (this.buildSession.isEmpty) { info.textContent = ''; return; }
+    const structures = this.buildSession.all();
+    const pipes = structures.reduce((total, s) => total + s.pipes.size, 0);
+    const floating = structures.reduce((total, s) => total + evaluateGrounding(s).floating.size, 0);
+    const irl = structures.every((s) => structureIsIrlBuildable(s));
+    info.textContent = `${structures.length}× · ${pipes} pipes · ${floating === 0 ? 'grounded ✓' : `⚠ ${floating} floating`} · ${irl ? 'IRL ✓' : '⚠ not IRL-buildable'}`;
+  }
+
+  private syncBuildHighlights(): void {
+    this.viewport.highlightSockets([
+      this.buildSession.anchored?.socketId, this.hoverSocketId,
+    ].filter((id): id is string => Boolean(id)));
   }
 
   private clearSelection(): void { this.selected = -1; this.selectedSet.clear(); }
 
   private deleteSelected(): void {
     if (!this.selectedSet.size) return;
-    this.history.capture(this.course, this.selectedSet);
+    this.captureHistory();
     for (const index of [...this.selectedSet].sort((a, b) => b - a)) this.course.splice(index, 1);
     this.clearSelection(); this.syncFields(); this.draw();
   }
 
   private pasteClipboard(): void {
     if (!this.clipboard.length) return;
-    this.history.capture(this.course, this.selectedSet);
+    this.captureHistory();
     const start = this.course.length;
     const pasted = cloneCourse(this.clipboard);
     for (const item of pasted) { item.id = newCourseObjectId(); item.position[0] += 3; item.position[2] += 3; }
@@ -416,9 +526,10 @@ export class TrackEditor {
   }
 
   private loadTrack(track: TrackPackage, status: string): void {
-    this.history.capture(this.course, this.selectedSet);
+    this.captureHistory();
     this.currentTrack = track;
     this.course = cloneCourse(track.course);
+    this.buildSession.load(track.structures ?? []);
     this.race = track.race ? { ...track.race, checkpointIds: [...track.race.checkpointIds], startGrid: { ...track.race.startGrid } } : null;
     this.terrain = { ...track.terrain };
     this.viewport.setTerrain(this.terrain);
@@ -431,7 +542,7 @@ export class TrackEditor {
 
   private saveToLibrary(): void {
     try {
-      this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain);
+      this.currentTrack = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain, this.buildSession.serializeAll());
       this.course = cloneCourse(this.currentTrack.course);
       this.race = this.currentTrack.race ? { ...this.currentTrack.race, checkpointIds: [...this.currentTrack.race.checkpointIds], startGrid: { ...this.currentTrack.race.startGrid } } : null;
       storeTrack(this.currentTrack); this.refreshLibrary(this.currentTrack.id);
@@ -535,7 +646,7 @@ export class TrackEditor {
     localStorage.setItem('fpvsim-pilot-name-v1', author.slice(0, 24));
     status.textContent = 'validating and publishing immutable track copy…';
     try {
-      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain);
+      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain, this.buildSession.serializeAll());
       const published = await publishTrackToCommunity(track, author);
       (this.root.querySelector('#te-community-search') as HTMLInputElement).value = '';
       await this.refreshCommunity(published.id);
@@ -549,7 +660,7 @@ export class TrackEditor {
     const status = this.root.querySelector('#te-status')!;
     try {
       status.textContent = 'building share link…';
-      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain);
+      const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain, this.buildSession.serializeAll());
       const code = await encodeTrackShare(track);
       const url = `${location.origin}${location.pathname}#track=${code}`;
       const result = this.root.querySelector('#te-share-result') as HTMLDivElement;

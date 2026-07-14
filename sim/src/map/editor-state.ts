@@ -4,6 +4,7 @@ import {
   type CourseAssetId, type CourseItem,
 } from './course';
 import type { CourseQuaternion } from './course-transform';
+import type { SnapStructureJSON } from './snap/serialize';
 
 export interface EditorTransformUpdate {
   index: number;
@@ -15,6 +16,16 @@ export interface EditorTransformUpdate {
 export interface TrackEditSnapshot {
   course: CourseItem[];
   selected: number[];
+  /** Snap-built structures, serialized (the graph is the undo truth too). */
+  structures?: SnapStructureJSON[];
+}
+
+function cloneSnapshot(snapshot: TrackEditSnapshot): TrackEditSnapshot {
+  return {
+    course: cloneCourse(snapshot.course),
+    selected: [...snapshot.selected],
+    structures: (snapshot.structures ?? []).map((entry) => structuredClone(entry)),
+  };
 }
 
 /** Viewport-independent edit history shared by the 2D and future 3D editor. */
@@ -24,8 +35,8 @@ export class TrackEditHistory {
 
   constructor(private readonly limit = 80) {}
 
-  capture(course: CourseItem[], selected: Iterable<number>): void {
-    this.undoStack.push({ course: cloneCourse(course), selected: [...selected] });
+  capture(course: CourseItem[], selected: Iterable<number>, structures?: readonly SnapStructureJSON[]): void {
+    this.undoStack.push(cloneSnapshot({ course, selected: [...selected], structures: [...structures ?? []] }));
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack.length = 0;
   }
@@ -33,15 +44,15 @@ export class TrackEditHistory {
   undo(current: TrackEditSnapshot): TrackEditSnapshot | null {
     const previous = this.undoStack.pop();
     if (!previous) return null;
-    this.redoStack.push({ course: cloneCourse(current.course), selected: [...current.selected] });
-    return { course: cloneCourse(previous.course), selected: [...previous.selected] };
+    this.redoStack.push(cloneSnapshot(current));
+    return cloneSnapshot(previous);
   }
 
   redo(current: TrackEditSnapshot): TrackEditSnapshot | null {
     const next = this.redoStack.pop();
     if (!next) return null;
-    this.undoStack.push({ course: cloneCourse(current.course), selected: [...current.selected] });
-    return { course: cloneCourse(next.course), selected: [...next.selected] };
+    this.undoStack.push(cloneSnapshot(current));
+    return cloneSnapshot(next);
   }
 
   clear(): void {

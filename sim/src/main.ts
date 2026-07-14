@@ -40,9 +40,11 @@ import {
 } from './physics/damage-policy';
 import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from './physics/wind';
 import {
-  DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
+  DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES, TerrainField,
   type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
 } from './map/terrain';
+import { compileStructures } from './map/snap/compile';
+import type { SnapStructureJSON } from './map/snap/serialize';
 import { defaultMultiplayerUrl, MultiplayerClient, type MultiplayerState } from './multiplayer/client';
 import { RemotePilotBuffer, type RemotePose } from './multiplayer/interpolation';
 import type { LobbyRules, PilotSnapshot } from './multiplayer/protocol';
@@ -232,6 +234,17 @@ function applyTerrainSettings(next: TerrainSettings): void {
   videoLinkModel.setTerrain(terrainSettings);
   worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
   trackEditor?.setTerrain(terrainSettings);
+  // Snap-structure clearances are pre-compensated against a specific terrain;
+  // re-derive them whenever terrain changes so rigid builds cannot bend.
+  if (currentStructures.length > 0) {
+    const flightCourse = courseWithStructures(currentCourse, terrainSettings);
+    videoLinkModel.setCourse(flightCourse);
+    renderer.setCourse(flightCourse);
+    worker.postMessage({
+      type: 'course-update', course: flightCourse, name: currentRaceTrackName,
+      race: currentAuthoredRace, trackId: currentRaceTrackId,
+    });
+  }
 }
 const VIDEO_LINK_KEY = 'fpvsim-video-link-v1';
 let videoLinkSettings: VideoLinkSettings = (() => {
@@ -277,18 +290,35 @@ renderer.setTerrain(terrainSettings);
 renderer.setWind(windSettings);
 let currentCourse: CourseItem[] = cloneCourse(COURSE);
 let currentAuthoredRace: AuthoredRace | null = null;
+/** Snap-built PVC structures: authored graphs, kept OUT of currentCourse. */
+let currentStructures: SnapStructureJSON[] = [];
+
+/**
+ * The course the renderer/physics/video-link actually consume: the authored
+ * items plus the collider items derived from snap structures. The authored
+ * list stays clean for packaging/hashing; derived items are appended here at
+ * every application point so what you see is exactly what you hit.
+ */
+function courseWithStructures(course: CourseItem[], terrain: TerrainSettings): CourseItem[] {
+  if (currentStructures.length === 0) return course;
+  const field = new TerrainField(sanitizeTerrainSettings(terrain));
+  return [...course, ...compileStructures(currentStructures, (x, z) => field.heightAtWorld(x, z))];
+}
+
 const videoLinkModel = new VideoLinkModel(currentCourse, terrainSettings, videoLinkSettings);
 let videoLinkState: VideoLinkState = { quality: 1, distanceM: 0, obstacleHits: 0, terrainBlocked: false };
 let lastVideoLinkEvaluationMs = -Infinity;
-const trackEditor = new TrackEditor((course, name, race, trackId, trackTerrain) => {
+const trackEditor = new TrackEditor((course, name, race, trackId, trackTerrain, structures) => {
   currentCourse = cloneCourse(course);
   currentAuthoredRace = race ? { ...race, checkpointIds: [...race.checkpointIds], startGrid: { ...race.startGrid } } : null;
-  videoLinkModel.setCourse(currentCourse);
-  renderer.setCourse(course);
-  worker.postMessage({ type: 'course-update', course, name, race, trackId });
+  currentStructures = structures;
+  const flightCourse = courseWithStructures(currentCourse, trackTerrain);
+  videoLinkModel.setCourse(flightCourse);
+  renderer.setCourse(flightCourse);
+  worker.postMessage({ type: 'course-update', course: flightCourse, name, race, trackId });
   applyTerrainSettings(trackTerrain);
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
-  toast(`track applied: ${name} · ${course.length} objects`);
+  toast(`track applied: ${name} · ${flightCourse.length} objects`);
 }, terrainSettings);
 trackToggle.addEventListener('click', () => {
   if (multiplayer.state.status === 'lobby') { toast('leave the multiplayer room before editing the track'); return; }
@@ -696,10 +726,12 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
       : null;
     currentRaceTrackId = track.id;
     currentRaceTrackName = track.name;
-    videoLinkModel.setCourse(currentCourse);
-    renderer.setCourse(currentCourse);
+    currentStructures = track.structures ?? [];
+    const flightCourse = courseWithStructures(currentCourse, rules.terrain);
+    videoLinkModel.setCourse(flightCourse);
+    renderer.setCourse(flightCourse);
     worker.postMessage({
-      type: 'course-update', course: currentCourse, name: track.name, race: currentAuthoredRace, trackId: track.id,
+      type: 'course-update', course: flightCourse, name: track.name, race: currentAuthoredRace, trackId: track.id,
     });
     applyTerrainSettings(rules.terrain);
     applyDamagePolicy(rules.damage);
@@ -734,6 +766,7 @@ async function lobbyRules(): Promise<LobbyRules> {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION, id: currentRaceTrackId, name: currentRaceTrackName,
     createdAt: timestamp, updatedAt: timestamp, course: cloneCourse(currentCourse), race: currentAuthoredRace,
     terrain: { ...terrainSettings },
+    structures: currentStructures,
   };
   let track = createTrackPackage(currentRaceTrackName, currentCourse, previous, currentAuthoredRace, terrainSettings);
   const inferredIds = currentAuthoredRace ? [] : inferRaceCheckpointIds(track.course);
@@ -747,9 +780,10 @@ async function lobbyRules(): Promise<LobbyRules> {
   track = createTrackPackage(currentRaceTrackName, track.course, track, raceForLobby, terrainSettings);
   currentCourse = cloneCourse(track.course);
   currentAuthoredRace = raceForLobby;
-  videoLinkModel.setCourse(currentCourse);
+  const flightCourse = courseWithStructures(currentCourse, terrainSettings);
+  videoLinkModel.setCourse(flightCourse);
   worker.postMessage({
-    type: 'course-update', course: currentCourse, name: track.name, race: raceForLobby, trackId: track.id,
+    type: 'course-update', course: flightCourse, name: track.name, race: raceForLobby, trackId: track.id,
   });
   const trackFields = await encodeLobbyTrack(track);
   const raceModeRule: LobbyRules['raceMode'] = raceMode === 'qualifying' ? 'qualify' : raceMode;
