@@ -367,6 +367,75 @@ describe('race: snap fabric gates are directional checkpoints', () => {
   });
 });
 
+describe('element groups: save, place, live sockets', () => {
+  function memoryStorage(): Pick<Storage, 'getItem' | 'setItem'> {
+    const backing = new Map<string, string>();
+    return {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => { backing.set(key, value); },
+    };
+  }
+
+  function lSession(): SnapBuildSession {
+    // ground pipe + 90° top beam = a two-pipe L with an elbow
+    const session = new SnapBuildSession();
+    session.apply(session.plan(rayTo([0, 0, 0]), GROUND)!);
+    session.apply(session.plan(rayTo([0, 1, 0]), GROUND)!); // anchor top
+    session.apply(session.plan({ origin: [1.5, 5, 0], dir: [0, -1, 0] }, GROUND)!); // +X beam
+    return session;
+  }
+
+  it('normalizes to an origin template and instantiates with fresh, consistent ids', async () => {
+    const { normalizeGroupStructure, storeSnapGroup, loadSnapGroups } = await import('../groups');
+    const session = lSession();
+    const template = normalizeGroupStructure(session.all()[0]);
+    expect(template.root.pos).toEqual([0, 0, 0]);
+
+    const storage = memoryStorage();
+    storeSnapGroup('practice L', template, storage);
+    const groups = loadSnapGroups(storage);
+    expect(groups).toHaveLength(1);
+
+    const placedA = session.placeGroup(groups[0].structure, { x: 10, y: 2, z: -5 })!;
+    const placedB = session.placeGroup(groups[0].structure, { x: 20, y: 0, z: -5 })!;
+    expect(session.all()).toHaveLength(3);
+    // no id collisions anywhere
+    const pipeIds = session.all().flatMap((s) => [...s.pipes.keys()]);
+    expect(new Set(pipeIds).size).toBe(pipeIds.length);
+    // junction socket references resolve to remapped pipes
+    for (const placed of [placedA, placedB]) {
+      for (const junction of placed.junctions.values()) {
+        for (const socketId of junction.socketIds) {
+          expect(placed.pipes.has(socketId.split(':')[0])).toBe(true);
+        }
+      }
+      expect(resolveFitting(placed, [...placed.junctions.values()][0]).type).toBe('elbow90');
+    }
+    // placed at the anchor ground height
+    expect(placedA.root.pos).toEqual([10, 2, -5]);
+  });
+
+  it('placed copies keep live sockets: building continues from them', () => {
+    const session = lSession();
+    const template = JSON.parse(JSON.stringify(session.serializeAll()[0]));
+    const placed = session.placeGroup(template, { x: 30, y: 0, z: 0 })!;
+    session.release(); // let go of the build anchor left over from the L
+    const openBefore = session.openSockets().filter((s) => s.structureId === placed.id);
+    expect(openBefore.length).toBeGreaterThan(0);
+    // anchor the placed copy's first open socket through the normal pointer path
+    const target = openBefore[0];
+    const anchorPlan = session.plan(rayTo(target.pos), GROUND);
+    expect(anchorPlan).toMatchObject({ kind: 'anchor', structureId: placed.id });
+  });
+
+  it('rejects malformed stored groups on load', async () => {
+    const { loadSnapGroups, SNAP_GROUP_KEY } = await import('../groups');
+    const storage = memoryStorage();
+    storage.setItem(SNAP_GROUP_KEY, JSON.stringify([{ name: 'bad', savedAt: 'x', structure: { schemaVersion: 99 } }, 42]));
+    expect(loadSnapGroups(storage)).toEqual([]);
+  });
+});
+
 describe('track package v8: structures travel with the track', () => {
   function structuresFixture() {
     const session = new SnapBuildSession();

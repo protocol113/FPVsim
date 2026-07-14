@@ -25,6 +25,7 @@ import { SnapBuildSession } from './snap/builder-controller';
 import { compileStructure, fabricItem } from './snap/compile';
 import { structureIsIrlBuildable } from './snap/fittings';
 import { evaluateGrounding } from './snap/grounding';
+import { loadSnapGroups, normalizeGroupStructure, removeSnapGroup, storeSnapGroup } from './snap/groups';
 import type { SnapStructureJSON } from './snap/serialize';
 import {
   DEFAULT_TERRAIN, encodeHeightmapLuma, HEIGHTMAP_RESOLUTION, sanitizeTerrainSettings,
@@ -62,6 +63,7 @@ export class TrackEditor {
   private hoverSocketId: string | null = null;
   private lastBuildPick: { ray: { origin: [number, number, number]; dir: [number, number, number] }; ground: { x: number; y: number; z: number } | null } | null = null;
   private compiledSnapItems: CourseItem[] = [];
+  private placingGroup: string | null = null;
   private terrainField: TerrainField | null = null;
   private terrainFieldKey: TerrainSettings | null = null;
 
@@ -87,6 +89,10 @@ export class TrackEditor {
         <h3>assets</h3><div style="color:#8fc8ef;font-size:11px;margin-bottom:5px">drag into the world · or click then click terrain</div>
         <div id="te-palette" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">${COURSE_ASSET_CATALOG.map((a) => `<button type="button" draggable="true" data-asset="${a.id}" title="Drag ${a.label} into the world" style="min-height:42px;padding:5px;cursor:grab;background:#172b3a;color:#d7e6ef;border:1px solid #385267;border-radius:4px;font:11px/1.2 ui-monospace,monospace">${a.label}</button>`).join('')}</div>
         <div style="margin-top:8px"><button id="te-build" title="Snap-together PVC structure builder">BUILD PVC</button><span id="te-build-info" style="margin-left:6px;color:#8fc8ef;font-size:11px"></span></div>
+        <div id="te-group-block" style="display:none;margin-top:5px">
+          <div style="display:flex;gap:4px"><input id="te-group-name" placeholder="group name" maxlength="40" style="min-width:0;flex:1"><button id="te-group-save">save group</button></div>
+          <div style="display:flex;gap:4px;margin-top:4px"><select id="te-group-list" style="min-width:0;flex:1"><option value="">saved groups…</option></select><button id="te-group-place">place</button><button id="te-group-remove">del</button></div>
+        </div>
         <div style="margin-top:8px"><button id="te-move">move W</button><button id="te-rotate">rotate E</button><button id="te-scale">scale S</button></div>
         <div style="margin-top:8px"><button id="te-undo">undo</button><button id="te-redo">redo</button><label style="margin-left:8px">snap <select id="te-snap"><option value="0">off</option><option value="0.1" selected>0.1 m</option><option value="0.25">0.25 m</option><option value="0.5">0.5 m</option><option value="1">1 m</option></select></label></div>
         <h3>selected object(s)</h3><div id="te-none">select an object · shift-click adds</div><div id="te-fields" style="display:none">
@@ -181,6 +187,20 @@ export class TrackEditor {
       button.ondragend = () => { button.style.opacity = ''; this.endAssetDrag(); };
     }
     q<HTMLButtonElement>('te-build').onclick = () => this.toggleBuildMode();
+    q('te-group-save').onclick = () => this.saveGroup();
+    q('te-group-place').onclick = () => {
+      const name = q<HTMLSelectElement>('te-group-list').value;
+      if (!name) { q('te-status').textContent = 'choose a saved group first'; return; }
+      this.placingGroup = name;
+      q('te-status').textContent = `click the ground to place “${name}” · esc cancels`;
+    };
+    q('te-group-remove').onclick = () => {
+      const name = q<HTMLSelectElement>('te-group-list').value;
+      if (!name) return;
+      removeSnapGroup(name);
+      this.refreshGroupList();
+      q('te-status').textContent = `group “${name}” removed from this browser`;
+    };
     this.canvas.addEventListener('dragover', (event) => {
       const asset = this.draggingAsset;
       if (!asset || !assetIds.has(asset)) return;
@@ -322,7 +342,7 @@ export class TrackEditor {
       if (command && e.key.toLowerCase() === 'z') { e.preventDefault(); this.restore(e.shiftKey ? this.history.redo(this.snapshot()) : this.history.undo(this.snapshot())); }
       else if (command && e.key.toLowerCase() === 'c') { e.preventDefault(); this.clipboard = cloneCourse([...this.selectedSet].map((i) => this.course[i]).filter(Boolean)); }
       else if (command && e.key.toLowerCase() === 'v') { e.preventDefault(); this.pasteClipboard(); }
-      else if (e.key === 'Escape' && this.buildMode) { this.buildSession.release(); this.viewport.updateBuildGhost(null); this.syncBuildHighlights(); }
+      else if (e.key === 'Escape' && this.buildMode) { this.buildSession.release(); this.placingGroup = null; this.viewport.updateBuildGhost(null); this.syncBuildHighlights(); }
       else if (e.key.toLowerCase() === 'f' && this.buildMode) { e.preventDefault(); this.toggleFabric(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelected(); }
       else if (e.key.toLowerCase() === 'w') mode('translate');
@@ -429,16 +449,44 @@ export class TrackEditor {
     this.buildMode = !this.buildMode;
     this.placing = false;
     this.routeMode = false;
+    this.placingGroup = null;
     this.viewport.setPlacing(false);
     this.viewport.setBuildMode(this.buildMode);
     if (!this.buildMode) { this.buildSession.release(); this.hoverSocketId = null; }
     const button = this.root.querySelector('#te-build') as HTMLButtonElement;
     button.setAttribute('aria-pressed', String(this.buildMode));
     button.style.background = this.buildMode ? '#245f3a' : '';
+    (this.root.querySelector('#te-group-block') as HTMLDivElement).style.display = this.buildMode ? 'block' : 'none';
+    if (this.buildMode) this.refreshGroupList();
     this.root.querySelector('#te-status')!.textContent = this.buildMode
       ? 'build mode: click ground to start a structure · click a socket to anchor · shift-click removes a pipe'
       : 'build mode off';
     this.draw();
+  }
+
+  private saveGroup(): void {
+    const status = this.root.querySelector('#te-status')!;
+    const source = this.buildSession.groupSource();
+    if (!source) {
+      status.textContent = 'anchor a socket on the structure you want to save (or keep exactly one structure)';
+      return;
+    }
+    const nameField = this.root.querySelector('#te-group-name') as HTMLInputElement;
+    const name = nameField.value.trim() || `group ${loadSnapGroups().length + 1}`;
+    storeSnapGroup(name, normalizeGroupStructure(source));
+    nameField.value = '';
+    this.refreshGroupList(name);
+    status.textContent = `group “${name}” saved · ${source.pipes.size} pipes — place copies from the list`;
+  }
+
+  private refreshGroupList(selected = ''): void {
+    const select = this.root.querySelector('#te-group-list') as HTMLSelectElement;
+    const groups = loadSnapGroups();
+    select.replaceChildren(new Option(groups.length ? 'saved groups…' : 'no saved groups', ''));
+    for (const group of groups) {
+      select.add(new Option(`${group.name} · ${group.structure.pipes.length} pipes`, group.name));
+    }
+    select.value = selected;
   }
 
   /** Terrain height lookup, cached per terrain-settings object identity. */
@@ -490,9 +538,22 @@ export class TrackEditor {
     const status = this.root.querySelector('#te-status')!;
     if (modifiers.secondary) {
       this.buildSession.release();
+      this.placingGroup = null;
       this.viewport.updateBuildGhost(null);
       this.syncBuildHighlights();
       status.textContent = 'anchor released';
+      return;
+    }
+    if (this.placingGroup && pick.ground && !modifiers.delete) {
+      const group = loadSnapGroups().find((entry) => entry.name === this.placingGroup);
+      this.placingGroup = null;
+      if (!group) { status.textContent = 'that saved group is gone'; return; }
+      this.captureHistory();
+      const placed = this.buildSession.placeGroup(group.structure, pick.ground);
+      this.draw();
+      status.textContent = placed
+        ? `“${group.name}” placed · its open sockets are live — keep building from them`
+        : 'the saved group could not be placed';
       return;
     }
     const planned = this.buildSession.plan(pick.ray, pick.ground, { delete: modifiers.delete });

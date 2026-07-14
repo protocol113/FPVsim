@@ -22,6 +22,7 @@
 import { rotateVector } from '../course-transform';
 import { quatMul } from './compile';
 import { findFaces, makeFabricFace } from './faces';
+import { instantiateGroup } from './groups';
 import {
   emptyStructure, endSockets, midSocket, midSocketParams, PVC, resolveSocket,
   socketAxis, socketPos, type Pipe, type Quat, type Socket, type Structure,
@@ -180,6 +181,31 @@ export class SnapBuildSession {
   get anchored(): { structureId: string; socketId: string } | null { return this.anchor; }
 
   release(): void { this.anchor = null; }
+
+  /** The structure a "save as group" refers to: the anchored one, else the only one. */
+  groupSource(): Structure | null {
+    if (this.anchor) return this.structures.get(this.anchor.structureId) ?? null;
+    return this.structures.size === 1 ? [...this.structures.values()][0] : null;
+  }
+
+  /**
+   * Place a saved group template as a fresh structure at a ground point.
+   * All ids remap through the session counters, so the copy's open sockets
+   * are live and further building continues normally.
+   */
+  placeGroup(template: SnapStructureJSON, at: GroundHit): Structure | null {
+    try {
+      const structure = instantiateGroup(template, at, {
+        structureId: () => `st${++this.structureCounter}`,
+        pipeId: () => `p${++this.pipeCounter}`,
+        fabricId: () => `fab${++this.fabricCounter}`,
+      });
+      this.structures.set(structure.id, structure);
+      return structure;
+    } catch {
+      return null;
+    }
+  }
 
   /** World position of a socket (root transform applied). */
   socketWorld(structure: Structure, socket: Socket): Vec3 {

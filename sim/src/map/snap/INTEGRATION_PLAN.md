@@ -48,10 +48,10 @@ All under `sim/src/map/snap/` (pure, no imports from editor/physics so it can't 
 | `grounding.ts` | grounded/reachable BFS → floating set | 1 ✅ |
 | `colliders.ts` | `structureColliders(graph)` → `ColliderSpec[]` (pipes/fittings/fabric) | 1 ✅ |
 | `serialize.ts` | graph ↔ versioned JSON, round-trip | 1 ✅ |
-| `builder-controller.ts` | pointer→snap candidates→ghost→commit, hooks viewport raycaster | 2 |
-| `render.ts` | instanced pipe/fitting meshes + fabric; editor + flight | 3 |
-| `constraints.ts` | DirectionalGate/Orbit/Corridor eval inside `RaceTracker` tick | 4 |
-| `groups.ts` | ElementGroup save/place/live-sockets + library entry | 5 |
+| `builder-controller.ts` | pointer→snap candidates→ghost→commit, hooks viewport raycaster | 2 ✅ |
+| ~~`render.ts`~~ | folded into collider paths: fabric compiles to real colliders, flight draws snap items via a merged branch in `map/assets.ts` (visuals==physics) | 3 ✅ |
+| ~~`constraints.ts`~~ | DirectionalGate = fabric gates are type-`gate` checkpoints (tracker is already directional); Orbit/Corridor deferred — product semantics undefined, see DECISIONS 2026-07-14 | 4 ✅ (partial) |
+| `groups.ts` | ElementGroup save/place/live-sockets + library entry | 5 ✅ |
 
 ## Integration points (later turns)
 
