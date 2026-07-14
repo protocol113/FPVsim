@@ -5,7 +5,7 @@ import {
   type EditorTransformUpdate,
 } from './editor-state';
 import {
-  TrackEditorViewport, type EditorTransformMode,
+  TrackEditorViewport, type BuildPick, type EditorTransformMode,
 } from './editor-viewport';
 import { loadTrackLibrary, removeTrack, storeTrack } from './track-library';
 import { importVelocidroneTrack, isVelocidroneTrack } from './velocidrone-import';
@@ -21,7 +21,7 @@ import {
   identifyCourse, inferRaceCheckpointIds, newCourseObjectId, type AuthoredRace, type TrackPackage,
 } from './track-package';
 import { itemQuaternion } from './course-transform';
-import { SnapBuildSession } from './snap/builder-controller';
+import { nextAimDirection, SnapBuildSession, type AimKey } from './snap/builder-controller';
 import { compileStructure, fabricItem } from './snap/compile';
 import { structureIsIrlBuildable } from './snap/fittings';
 import { evaluateGrounding } from './snap/grounding';
@@ -61,9 +61,13 @@ export class TrackEditor {
   private readonly buildSession = new SnapBuildSession();
   private buildMode = false;
   private hoverSocketId: string | null = null;
-  private lastBuildPick: { ray: { origin: [number, number, number]; dir: [number, number, number] }; ground: { x: number; y: number; z: number } | null } | null = null;
+  private lastBuildPick: BuildPick | null = null;
   private compiledSnapItems: CourseItem[] = [];
   private placingGroup: string | null = null;
+  private keyboardAim: { dir: [number, number, number]; length: number } | null = null;
+  private keyboardAimClient: [number, number] | null = null;
+  private pendingFarPlant: [number, number] | null = null;
+  private lastMouseGhost: { dir: [number, number, number]; length: number } | null = null;
   private terrainField: TerrainField | null = null;
   private terrainFieldKey: TerrainSettings | null = null;
 
@@ -337,12 +341,26 @@ export class TrackEditor {
     };
     q('te-close').onclick = () => this.close();
     window.addEventListener('keydown', (e) => {
-      if (this.root.style.display === 'none' || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (this.root.style.display === 'none' || tag === 'INPUT' || tag === 'SELECT') return;
+      const aimKeys: Record<string, AimKey | 'grow' | 'shrink' | 'commit'> = {
+        ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+        '+': 'grow', '=': 'grow', '-': 'shrink', '_': 'shrink', Enter: 'commit',
+      };
+      if (this.buildMode && (e.key === 'q' || e.key === 'e')) {
+        e.preventDefault();
+        this.viewport.spinAboutTarget((e.key === 'q' ? 1 : -1) * Math.PI / 12);
+        return;
+      }
+      if (this.buildMode && aimKeys[e.key] !== undefined && this.keyboardAim3D(aimKeys[e.key])) {
+        e.preventDefault();
+        return;
+      }
       const command = e.metaKey || e.ctrlKey;
       if (command && e.key.toLowerCase() === 'z') { e.preventDefault(); this.restore(e.shiftKey ? this.history.redo(this.snapshot()) : this.history.undo(this.snapshot())); }
       else if (command && e.key.toLowerCase() === 'c') { e.preventDefault(); this.clipboard = cloneCourse([...this.selectedSet].map((i) => this.course[i]).filter(Boolean)); }
       else if (command && e.key.toLowerCase() === 'v') { e.preventDefault(); this.pasteClipboard(); }
-      else if (e.key === 'Escape' && this.buildMode) { this.buildSession.release(); this.placingGroup = null; this.viewport.updateBuildGhost(null); this.syncBuildHighlights(); }
+      else if (e.key === 'Escape' && this.buildMode) { this.buildSession.release(); this.placingGroup = null; this.keyboardAim = null; this.keyboardAimClient = null; this.viewport.updateBuildGhost(null); this.syncBuildHighlights(); }
       else if (e.key.toLowerCase() === 'f' && this.buildMode) { e.preventDefault(); this.toggleFabric(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelected(); }
       else if (e.key.toLowerCase() === 'w') mode('translate');
@@ -383,7 +401,7 @@ export class TrackEditor {
     const routeOrder = new Map((this.race?.checkpointIds ?? []).map((id, index) => [id, index]));
     this.viewport.sync(this.course, this.selectedSet, this.selected, routeOrder);
     this.refreshBuild();
-    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.buildMode ? 'BUILD: GROUND=NEW · SOCKET=ANCHOR · AIM+CLICK=PIPE · F=FABRIC · SHIFT-CLICK=REMOVE · ESC=RELEASE' :this.routeMode ? 'ROUTE: CLICK START ARCH, THEN GATES IN FLOWN ORDER' : this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
+    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.buildMode ? 'BUILD: GROUND=NEW · SOCKET/CORNER=ANCHOR · AIM+CLICK=PIPE · ARROWS=SNAP-AIM+ENTER · F=FABRIC · SHIFT-CLICK=REMOVE · ESC=RELEASE' :this.routeMode ? 'ROUTE: CLICK START ARCH, THEN GATES IN FLOWN ORDER' : this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
   }
 
   private select3D(index: number, additive: boolean): void {
@@ -457,9 +475,14 @@ export class TrackEditor {
     button.setAttribute('aria-pressed', String(this.buildMode));
     button.style.background = this.buildMode ? '#245f3a' : '';
     (this.root.querySelector('#te-group-block') as HTMLDivElement).style.display = this.buildMode ? 'block' : 'none';
-    if (this.buildMode) this.refreshGroupList();
+    if (this.buildMode) {
+      this.refreshGroupList();
+      // jump straight into the close-up build view on the existing work
+      const first = this.buildSession.all()[0];
+      if (first) this.focusStructure(first.id);
+    }
     this.root.querySelector('#te-status')!.textContent = this.buildMode
-      ? 'build mode: click ground to start a structure · click a socket to anchor · shift-click removes a pipe'
+      ? 'build mode: click ground to start a structure · click a socket to anchor · q/e spin the view · shift-click removes a pipe'
       : 'build mode off';
     this.draw();
   }
@@ -498,14 +521,67 @@ export class TrackEditor {
     return this.terrainField!.heightAtWorld(x, z);
   };
 
-  private buildHover3D(pick: { ray: { origin: [number, number, number]; dir: [number, number, number] }; ground: { x: number; y: number; z: number } | null }): void {
+  private buildHover3D(pick: BuildPick): void {
     if (!this.buildMode) return;
+    // While keyboard-aiming, background pointer noise must not steal the
+    // ghost — only a deliberate mouse move (>25 px) hands it back.
+    if (this.keyboardAim) {
+      const [ax, ay] = this.keyboardAimClient ?? pick.client;
+      if (Math.hypot(pick.client[0] - ax, pick.client[1] - ay) < 25) return;
+      this.keyboardAim = null;
+      this.keyboardAimClient = null;
+    }
     this.lastBuildPick = pick;
     const hover = this.buildSession.hover(pick.ray, pick.ground);
     this.hoverSocketId = hover.socket?.socketId ?? null;
+    if (hover.ghost) {
+      const [sx, sy, sz] = hover.ghost.start, [ex, ey, ez] = hover.ghost.end;
+      const length = Math.hypot(ex - sx, ey - sy, ez - sz) || 1;
+      this.lastMouseGhost = { dir: [(ex - sx) / length, (ey - sy) / length, (ez - sz) / length], length };
+    }
     this.viewport.updateBuildGhost(hover.ghost);
     this.viewport.updateFaceHighlight(hover.face?.polygon ?? null, hover.face?.hasFabric ?? false);
     this.syncBuildHighlights();
+  }
+
+  /**
+   * Arrow-key aiming: jump the anchored ghost between snap directions
+   * (↑/↓ elevation rings, ←/→ heading within a ring), +/- length, Enter
+   * commits. Any real mouse movement hands the ghost back to the pointer.
+   */
+  private keyboardAim3D(key: AimKey | 'grow' | 'shrink' | 'commit'): boolean {
+    if (!this.buildMode || !this.buildSession.anchored) return false;
+    const status = this.root.querySelector('#te-status')!;
+    if (key === 'commit') {
+      if (!this.keyboardAim) return false;
+      const planned = this.buildSession.planGhost(this.keyboardAim.dir, this.keyboardAim.length);
+      if (!planned) return false;
+      this.captureHistory();
+      this.buildSession.apply(planned);
+      this.keyboardAim = null;
+      this.keyboardAimClient = null;
+      this.draw();
+      if (planned.kind === 'pipe') this.focusStructure(planned.structureId);
+      status.textContent = 'pipe committed · still anchored at its far end — keep aiming';
+      return true;
+    }
+    const seed = this.keyboardAim ?? this.lastMouseGhost ?? { dir: [0, 1, 0] as [number, number, number], length: 1 };
+    if (key === 'grow' || key === 'shrink') {
+      this.keyboardAim = { dir: seed.dir, length: Math.max(0.25, seed.length + (key === 'grow' ? 0.25 : -0.25)) };
+    } else {
+      const next = nextAimDirection(this.buildSession.aimCandidates(), seed.dir, key);
+      if (!next) return false;
+      this.keyboardAim = { dir: [next[0], next[1], next[2]], length: seed.length };
+    }
+    this.keyboardAimClient ??= this.lastBuildPick?.client ?? [0, 0];
+    const ghost = this.buildSession.ghostAt(this.keyboardAim.dir, this.keyboardAim.length);
+    if (!ghost) return false;
+    this.keyboardAim.length = Math.hypot(
+      ghost.end[0] - ghost.start[0], ghost.end[1] - ghost.start[1], ghost.end[2] - ghost.start[2]);
+    this.viewport.updateBuildGhost(ghost);
+    const elevation = Math.round(Math.asin(Math.max(-1, Math.min(1, this.keyboardAim.dir[1]))) * 180 / Math.PI);
+    status.textContent = `aim ${elevation > 0 ? '↑' : elevation < 0 ? '↓' : '→'} ${Math.abs(elevation)}° · ${this.keyboardAim.length.toFixed(2)} m · ${ghost.irl ? 'IRL fitting' : 'not a catalogue fitting'} · arrows aim · +/- length · enter commits`;
+    return true;
   }
 
   /** F while hovering a planar frame cycle: toggle its fabric fill. */
@@ -530,10 +606,7 @@ export class TrackEditor {
     }
   }
 
-  private buildAction3D(
-    pick: { ray: { origin: [number, number, number]; dir: [number, number, number] }; ground: { x: number; y: number; z: number } | null },
-    modifiers: { delete: boolean; secondary: boolean },
-  ): void {
+  private buildAction3D(pick: BuildPick, modifiers: { delete: boolean; secondary: boolean }): void {
     if (!this.buildMode) return;
     const status = this.root.querySelector('#te-status')!;
     if (modifiers.secondary) {
@@ -551,25 +624,44 @@ export class TrackEditor {
       this.captureHistory();
       const placed = this.buildSession.placeGroup(group.structure, pick.ground);
       this.draw();
+      if (placed) this.focusStructure(placed.id);
       status.textContent = placed
         ? `“${group.name}” placed · its open sockets are live — keep building from them`
         : 'the saved group could not be placed';
       return;
     }
-    const planned = this.buildSession.plan(pick.ray, pick.ground, { delete: modifiers.delete });
+    // While keyboard-aiming, a click commits exactly the ghost on screen.
+    if (this.keyboardAim && !modifiers.delete) {
+      this.keyboardAim3D('commit');
+      return;
+    }
+    const confirmFar = this.pendingFarPlant !== null && pick.ground !== null
+      && Math.hypot(pick.ground.x - this.pendingFarPlant[0], pick.ground.z - this.pendingFarPlant[1]) < 2;
+    const planned = this.buildSession.plan(pick.ray, pick.ground, { delete: modifiers.delete, confirmFar });
+    this.pendingFarPlant = planned?.kind === 'reject' && planned.confirmable && pick.ground
+      ? [pick.ground.x, pick.ground.z] : null;
     if (!planned) return;
     if (planned.mutates) this.captureHistory();
     this.buildSession.apply(planned);
     this.draw();
+    if (planned.kind === 'ground') this.focusStructure(planned.structure.id);
+    else if (planned.kind === 'anchor' || planned.kind === 'pipe') this.focusStructure(planned.structureId);
     this.buildHover3D(pick); // refresh ghost/anchor feedback immediately
     status.textContent = {
-      anchor: 'anchored — aim and click to run a pipe · click the socket again to let go',
+      anchor: 'anchored — aim and click to run a pipe · arrows snap-aim · click the socket again to let go',
       release: 'anchor released',
       ground: 'structure started · a new pipe stands on the ground — click its top socket to keep building',
       pipe: 'pipe committed · fittings derive automatically — undo reverts the whole click',
       fabric: 'fabric toggled',
       delete: 'pipe removed',
+      reject: planned.kind === 'reject' ? planned.reason : '',
     }[planned.kind];
+  }
+
+  /** Re-centre the build camera on the structure being worked on. */
+  private focusStructure(structureId: string): void {
+    const bounds = this.buildSession.bounds(structureId);
+    if (bounds) this.viewport.focusBuild(bounds.center, bounds.radius);
   }
 
   /** Route authoring accepts derived snap fabric gates as ordered checkpoints. */

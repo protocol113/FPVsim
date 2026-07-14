@@ -12,6 +12,8 @@ export type EditorTransformMode = 'translate' | 'rotate' | 'scale';
 export interface BuildPick {
   ray: { origin: [number, number, number]; dir: [number, number, number] };
   ground: { x: number; y: number; z: number } | null;
+  /** Raw client pixels, for pointer-noise guards on the editor side. */
+  client: [number, number];
 }
 
 export interface BuildGhostView {
@@ -25,7 +27,7 @@ export interface BuildGhostView {
 export interface BuildSocketView {
   socketId: string;
   pos: [number, number, number];
-  kind: 'end' | 'mid';
+  kind: 'end' | 'mid' | 'corner';
 }
 
 export interface EditorViewportCallbacks {
@@ -53,6 +55,9 @@ export class TrackEditorViewport {
   private readonly socketMeshes = new Map<string, THREE.Mesh>();
   private faceHighlight: THREE.Mesh | null = null;
   private buildMode = false;
+  private lastHoverX = -Infinity;
+  private lastHoverY = -Infinity;
+  private savedView: { target: THREE.Vector3; position: THREE.Vector3 } | null = null;
   private readonly selectionPivot = new THREE.Group();
   private dropPreviewShapeKey = '';
   private readonly raycaster = new THREE.Raycaster();
@@ -119,7 +124,12 @@ export class TrackEditorViewport {
     this.scene.add(this.transform.getHelper());
     canvas.addEventListener('pointerdown', (event) => this.pointerDown(event));
     canvas.addEventListener('pointermove', (event) => {
-      if (this.buildMode && !this.gizmoDragging) this.callbacks.buildHover(this.buildPick(event));
+      if (!this.buildMode || this.gizmoDragging) return;
+      // Ignore sub-3px jitter so keyboard aiming isn't stolen back by noise.
+      if (Math.hypot(event.clientX - this.lastHoverX, event.clientY - this.lastHoverY) < 3) return;
+      this.lastHoverX = event.clientX;
+      this.lastHoverY = event.clientY;
+      this.callbacks.buildHover(this.buildPick(event));
     });
     canvas.addEventListener('contextmenu', (event) => {
       if (!this.buildMode) return;
@@ -150,12 +160,53 @@ export class TrackEditorViewport {
       this.transform.detach();
       this.transform.enabled = false;
       this.placing = false;
+      // Build view: remember the track-scale camera so leaving build mode
+      // puts the author right back where they were.
+      this.savedView = {
+        target: this.orbit.target.clone(),
+        position: this.camera.position.clone(),
+      };
     } else {
       this.transform.enabled = true;
       this.updateBuildGhost(null);
       this.renderBuildSockets([]);
       this.updateFaceHighlight(null, false);
+      if (this.savedView) {
+        this.orbit.target.copy(this.savedView.target);
+        this.camera.position.copy(this.savedView.position);
+        this.orbit.update();
+        this.savedView = null;
+      }
     }
+  }
+
+  /**
+   * Close-in build framing: orbit target moves onto the structure so a drag
+   * (or Q/E) spins AROUND the piece; the camera keeps its current viewing
+   * direction and dollies to a working distance scaled by the piece size.
+   */
+  focusBuild(center: readonly [number, number, number], radius: number): void {
+    const target = new THREE.Vector3(...center);
+    const direction = this.camera.position.clone().sub(this.orbit.target);
+    if (direction.lengthSq() < 1e-6) direction.set(1, 0.8, 1);
+    direction.normalize();
+    const distance = Math.min(14, Math.max(2.5, radius * 2.6));
+    this.orbit.target.copy(target);
+    this.camera.position.copy(target.clone().add(direction.multiplyScalar(distance)));
+    // keep the camera meaningfully above the deck so the piece reads in 3D
+    this.camera.position.y = Math.max(this.camera.position.y, target.y + distance * 0.35);
+    this.orbit.update();
+  }
+
+  /** Spin the camera about the orbit target's vertical axis (Q/E keys). */
+  spinAboutTarget(deltaRad: number): void {
+    const offset = this.camera.position.clone().sub(this.orbit.target);
+    const sin = Math.sin(deltaRad), cos = Math.cos(deltaRad);
+    const x = offset.x * cos - offset.z * sin;
+    const z = offset.x * sin + offset.z * cos;
+    offset.x = x; offset.z = z;
+    this.camera.position.copy(this.orbit.target.clone().add(offset));
+    this.orbit.update();
   }
 
   /** Rebuild the derived-structure preview (cylinders/hubs from colliders). */
@@ -198,9 +249,9 @@ export class TrackEditorViewport {
     }
     this.socketMeshes.clear();
     for (const socket of sockets) {
-      const base = socket.kind === 'end' ? 0xffc65c : 0x8fb7d1;
+      const base = socket.kind === 'end' ? 0xffc65c : socket.kind === 'corner' ? 0x6cecff : 0x8fb7d1;
       const mesh = new THREE.Mesh(
-        new THREE.SphereGeometry(socket.kind === 'end' ? 0.06 : 0.045, 10, 8),
+        new THREE.SphereGeometry(socket.kind === 'end' ? 0.06 : socket.kind === 'corner' ? 0.075 : 0.045, 10, 8),
         new THREE.MeshBasicMaterial({ color: base, depthWrite: false, transparent: true, opacity: 0.85 }),
       );
       mesh.position.set(...socket.pos);
@@ -275,6 +326,7 @@ export class TrackEditorViewport {
     return {
       ray: { origin: [origin.x, origin.y, origin.z], dir: [direction.x, direction.y, direction.z] },
       ground: hit ? { x: hit.point.x, y: hit.point.y, z: hit.point.z } : null,
+      client: [event.clientX, event.clientY],
     };
   }
   setTerrain(settings: TerrainSettings): void {

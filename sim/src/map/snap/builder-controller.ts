@@ -22,9 +22,10 @@
 import { rotateVector } from '../course-transform';
 import { quatMul } from './compile';
 import { findFaces, makeFabricFace } from './faces';
+import { classifyFitting } from './fittings';
 import { instantiateGroup } from './groups';
 import {
-  emptyStructure, endSockets, midSocket, midSocketParams, PVC, resolveSocket,
+  emptyStructure, endSockets, junctionDirs, midSocket, midSocketParams, PVC, resolveSocket,
   socketAxis, socketPos, type Pipe, type Quat, type Socket, type Structure,
 } from './graph';
 import { applyOps, type GraphOp } from './ops';
@@ -59,7 +60,8 @@ export interface SocketMarker {
   structureId: string;
   socketId: string;
   pos: Vec3; // world
-  kind: 'end' | 'mid';
+  /** 'corner' = an occupied junction — always snappable, the fitting upgrades. */
+  kind: 'end' | 'mid' | 'corner';
 }
 
 export interface GhostPipe {
@@ -94,7 +96,9 @@ export type PlannedBuild =
   | { kind: 'ground'; structure: Structure; mutates: true }
   | { kind: 'pipe'; structureId: string; ops: GraphOp[]; mutates: true }
   | { kind: 'fabric'; structureId: string; ops: GraphOp[]; mutates: true }
-  | { kind: 'delete'; structureId: string; pipeId: string; mutates: true };
+  | { kind: 'delete'; structureId: string; pipeId: string; mutates: true }
+  /** Nothing happens; `reason` tells the user why (e.g. misclick guard). */
+  | { kind: 'reject'; reason: string; confirmable?: boolean; mutates: false };
 
 // ---------------------------------------------------------------------------
 // quaternion + ray helpers (local: vec.ts stays scalar-only, THREE stays out)
@@ -219,12 +223,28 @@ export class SnapBuildSession {
     return normalize(rotateVector(structure.root.quat, socketAxis(pipe, socket)) as Vec3);
   }
 
-  /** Every currently open (junction-free) socket, as world-space markers. */
+  /**
+   * Every snappable point as a world-space marker: open pipe ends, open mid
+   * sockets, AND occupied junctions ('corner') — a real PVC corner always
+   * accepts another leg; committing there upgrades the fitting (elbow → tee
+   * → side-outlet → cross…). A corner marker carries one member socket id;
+   * anchoring through it lands new pipes in the same junction.
+   */
   openSockets(): SocketMarker[] {
     const out: SocketMarker[] = [];
     for (const s of this.structures.values()) {
       const taken = new Set<string>();
-      for (const j of s.junctions.values()) for (const id of j.socketIds) taken.add(id);
+      for (const j of s.junctions.values()) {
+        for (const id of j.socketIds) taken.add(id);
+        if (j.socketIds.length >= 2) {
+          const member = [...j.socketIds].sort()[0];
+          out.push({
+            structureId: s.id, socketId: member,
+            pos: add(s.root.pos, rotateVector(s.root.quat, j.position) as Vec3),
+            kind: 'corner',
+          });
+        }
+      }
       for (const pipe of s.pipes.values()) {
         for (const socket of endSockets(pipe)) {
           if (!taken.has(socket.id)) {
@@ -274,22 +294,114 @@ export class SnapBuildSession {
   }
 
   /**
-   * Canonical continuation directions at a socket (world space): the fitting
-   * angles a real PVC catalogue offers. End sockets: straight extension
-   * (coupler), the four perpendiculars (elbow90/tee) and the four gentle 45°
-   * bends (elbow45, outward axes 135° apart). Mid sockets: perpendiculars
-   * only (tee/cross).
+   * Canonical continuation directions at a socket (world space).
+   *
+   * Sources, merged and de-duplicated:
+   *  - per-pipe fitting angles for EVERY pipe meeting the anchor point
+   *    (straight extension, perpendiculars, gentle 45° bends; mid sockets
+   *    perpendiculars only) — at a corner all member pipes contribute;
+   *  - a world-aligned lattice (±X/±Y/±Z plus the four 45° risers each way),
+   *    so world-vertical/horizontal is ALWAYS aimable no matter how the
+   *    anchor pipe is oriented.
+   *
+   * Directions already occupied by a pipe body at the point are removed —
+   * you cannot run a new pipe through an existing one.
    */
   candidateDirections(structure: Structure, socket: Socket): Vec3[] {
-    const pipe = structure.pipes.get(socket.pipeId)!;
-    const worldQuat = quatMul(structure.root.quat, pipe.pose.quat);
-    const u = normalize(rotateVector(worldQuat, [1, 0, 0]) as Vec3);
-    const v = normalize(rotateVector(worldQuat, [0, 0, 1]) as Vec3);
-    const out = this.socketWorldAxis(structure, socket);
-    const perpendicular = [u, scale(u, -1), v, scale(v, -1)];
-    if (socket.kind === 'mid') return perpendicular;
-    const gentle = perpendicular.map((p) => normalize(add(out, p)));
-    return [out, ...perpendicular, ...gentle];
+    const junction = this.junctionOf(structure, socket.id);
+    const memberSockets: Socket[] = junction
+      ? junction.socketIds
+        .map((id) => resolveSocket(structure, id))
+        .filter((entry): entry is Socket => entry !== null)
+      : [socket];
+
+    const raw: Vec3[] = [];
+    const occupied: Vec3[] = [];
+    for (const member of memberSockets) {
+      const pipe = structure.pipes.get(member.pipeId);
+      if (!pipe) continue;
+      const worldQuat = quatMul(structure.root.quat, pipe.pose.quat);
+      const u = normalize(rotateVector(worldQuat, [1, 0, 0]) as Vec3);
+      const v = normalize(rotateVector(worldQuat, [0, 0, 1]) as Vec3);
+      const out = this.socketWorldAxis(structure, member);
+      const perpendicular = [u, scale(u, -1), v, scale(v, -1)];
+      if (member.kind === 'mid') {
+        raw.push(...perpendicular);
+        occupied.push(out, scale(out, -1)); // the body runs both ways
+      } else {
+        raw.push(out, ...perpendicular, ...perpendicular.map((p) => normalize(add(out, p))));
+        occupied.push(scale(out, -1)); // the body lies behind the socket
+      }
+    }
+    for (const h of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as Vec3[]) {
+      raw.push(h, normalize(add(h, [0, 1, 0])), normalize(add(h, [0, -1, 0])));
+    }
+    raw.push([0, 1, 0], [0, -1, 0]);
+
+    const NEAR = 0.996; // ~5°
+    const BLOCKED = 0.985; // ~10°
+    const out: Vec3[] = [];
+    for (const candidate of raw) {
+      if (occupied.some((body) => dot(candidate, body) > BLOCKED)) continue;
+      if (out.some((kept) => dot(candidate, kept) > NEAR)) continue;
+      out.push(candidate);
+    }
+    return out;
+  }
+
+  /** Distance from a world point to the nearest pipe segment (∞ when empty). */
+  private nearestPipeDistance(point: Vec3): number {
+    let best = Infinity;
+    for (const s of this.structures.values()) {
+      for (const pipe of s.pipes.values()) {
+        const a = this.socketWorld(s, { id: '', pipeId: pipe.id, kind: 'end', t: 0 });
+        const b = this.socketWorld(s, { id: '', pipeId: pipe.id, kind: 'end', t: 1 });
+        const ab = sub(b, a);
+        const t = Math.max(0, Math.min(1, dot(sub(point, a), ab) / (dot(ab, ab) || 1)));
+        best = Math.min(best, dist(point, add(a, scale(ab, t))));
+      }
+    }
+    return best;
+  }
+
+  /** Centre + bounding radius of one structure (for the build camera). */
+  bounds(structureId: string): { center: Vec3; radius: number } | null {
+    const structure = this.structures.get(structureId);
+    if (!structure || structure.pipes.size === 0) return null;
+    const points: Vec3[] = [];
+    for (const pipe of structure.pipes.values()) {
+      points.push(
+        this.socketWorld(structure, { id: '', pipeId: pipe.id, kind: 'end', t: 0 }),
+        this.socketWorld(structure, { id: '', pipeId: pipe.id, kind: 'end', t: 1 }),
+      );
+    }
+    const center = scale(points.reduce((acc, p) => add(acc, p), [0, 0, 0] as Vec3), 1 / points.length);
+    const radius = points.reduce((max, p) => Math.max(max, dist(center, p)), 0.5);
+    return { center, radius };
+  }
+
+  private junctionOf(structure: Structure, socketId: string) {
+    for (const junction of structure.junctions.values()) {
+      if (junction.socketIds.includes(socketId)) return junction;
+    }
+    return null;
+  }
+
+  /** Would running a new pipe along `dir` keep this joint a catalogue fitting? */
+  private wouldBeBuildable(structure: Structure, socket: Socket, dir: Vec3): boolean {
+    const junction = this.junctionOf(structure, socket.id);
+    let existing: Vec3[];
+    if (junction) {
+      existing = junctionDirs(structure, junction)
+        .map((d) => normalize(rotateVector(structure.root.quat, d) as Vec3));
+    } else if (socket.kind === 'mid') {
+      const axis = this.socketWorldAxis(structure, socket);
+      existing = [axis, scale(axis, -1)];
+    } else {
+      existing = [this.socketWorldAxis(structure, socket)];
+    }
+    // the new pipe's socket at the joint faces back along the run
+    return classifyFitting([...existing, scale(normalize(dir), -1)]) !== 'generic';
   }
 
   /** Ghost + snap state for the current pointer, without mutating anything. */
@@ -403,7 +515,10 @@ export class SnapBuildSession {
   }
 
   /** Decide what a click would do. Mutating plans are applied via apply(). */
-  plan(ray: BuildRay, ground: GroundHit | null, opts: { delete?: boolean } = {}): PlannedBuild | null {
+  plan(
+    ray: BuildRay, ground: GroundHit | null,
+    opts: { delete?: boolean; confirmFar?: boolean } = {},
+  ): PlannedBuild | null {
     if (opts.delete) {
       const hit = this.pickPipe(ray);
       return hit ? { kind: 'delete', ...hit, mutates: true } : null;
@@ -414,7 +529,24 @@ export class SnapBuildSession {
       if (hoverState.socket) {
         return { kind: 'anchor', structureId: hoverState.socket.structureId, socketId: hoverState.socket.socketId, mutates: false };
       }
-      if (ground) return { kind: 'ground', structure: this.groundStructure(ground), mutates: true };
+      if (ground) {
+        // Misclick guards. Within arm's reach of a pipe = a missed socket,
+        // never a new build. Anywhere else, once structures exist, starting a
+        // NEW structure takes a confirming second click on the same spot —
+        // in the zoomed build view most stray clicks graze ground you did
+        // not mean, and an unwanted structure is worse than one extra click.
+        const nearest = this.nearestPipeDistance([ground.x, ground.y, ground.z]);
+        if (nearest < 1.2) {
+          return { kind: 'reject', reason: 'too close to an existing structure — click one of its sockets or corners instead', mutates: false };
+        }
+        if (this.structures.size > 0 && !opts.confirmFar) {
+          return {
+            kind: 'reject', confirmable: true, mutates: false,
+            reason: 'click the same spot again to start a separate structure there',
+          };
+        }
+        return { kind: 'ground', structure: this.groundStructure(ground), mutates: true };
+      }
       return null;
     }
 
@@ -520,7 +652,7 @@ export class SnapBuildSession {
     return ops;
   }
 
-  /** Snap an aim direction to the nearest canonical fitting direction. */
+  /** Snap an aim direction to the nearest candidate; IRL judged per joint. */
   private snapDirection(
     structure: Structure, socket: Socket, aim: Vec3,
   ): { dir: Vec3; irl: boolean; snapped: boolean } {
@@ -530,9 +662,99 @@ export class SnapBuildSession {
       const angle = Math.acos(Math.max(-1, Math.min(1, dot(candidate, aim)))) * 180 / Math.PI;
       if (angle < bestAngle) { bestAngle = angle; best = candidate; }
     }
-    if (best && bestAngle <= this.config.snapCaptureDeg) return { dir: best, irl: true, snapped: true };
-    return { dir: aim, irl: false, snapped: false };
+    const snapped = best !== null && bestAngle <= this.config.snapCaptureDeg;
+    const dir = snapped ? best! : aim;
+    return { dir, irl: this.wouldBeBuildable(structure, socket, dir), snapped };
   }
+
+  // --- keyboard aiming ------------------------------------------------------
+
+  /** All candidate directions at the current anchor (empty when idle). */
+  aimCandidates(): Vec3[] {
+    const anchored = this.resolveAnchor();
+    return anchored ? this.candidateDirections(anchored.structure, anchored.socket) : [];
+  }
+
+  /** Ghost along an explicit direction — the arrow-key aiming path. */
+  ghostAt(dir: Vec3, length: number): GhostPipe | null {
+    const anchored = this.resolveAnchor();
+    if (!anchored) return null;
+    const unit = normalize(dir);
+    const start = this.socketWorld(anchored.structure, anchored.socket);
+    const snapped = Math.min(PVC.maxLength, Math.max(PVC.minLength,
+      Math.round(length / this.config.lengthSnap) * this.config.lengthSnap));
+    return {
+      start, end: add(start, scale(unit, snapped)), radius: PVC.diameter / 2,
+      ok: true, irl: this.wouldBeBuildable(anchored.structure, anchored.socket, unit),
+    };
+  }
+
+  /** Commit plan for a keyboard-aimed ghost. */
+  planGhost(dir: Vec3, length: number): PlannedBuild | null {
+    const anchored = this.resolveAnchor();
+    const ghost = this.ghostAt(dir, length);
+    if (!anchored || !ghost) return null;
+    return {
+      kind: 'pipe', structureId: anchored.structure.id,
+      ops: this.pipeOps(anchored.structure, anchored.socket, ghost, null), mutates: true,
+    };
+  }
+}
+
+export type AimKey = 'up' | 'down' | 'left' | 'right';
+
+const ELEVATION_BUCKET = Math.PI / 12; // 15°
+
+/**
+ * Arrow-key navigation over a candidate set, organized the way a builder
+ * thinks: candidates group into elevation rings (down / 45° down / level /
+ * 45° up / up); ↑/↓ step between rings keeping the closest heading, ←/→
+ * rotate within the current ring. `current` is where the ghost points now
+ * (any direction — it is first matched to its nearest candidate).
+ */
+export function nextAimDirection(candidates: readonly Vec3[], current: Vec3, key: AimKey): Vec3 | null {
+  if (candidates.length === 0) return null;
+  const elevation = (d: Vec3): number => Math.asin(Math.max(-1, Math.min(1, d[1])));
+  const azimuth = (d: Vec3): number => Math.atan2(d[0], d[2]);
+  const ringOf = (d: Vec3): number => Math.round(elevation(d) / ELEVATION_BUCKET);
+  const azimuthGap = (a: number, b: number): number => {
+    const gap = Math.abs(a - b) % (2 * Math.PI);
+    return gap > Math.PI ? 2 * Math.PI - gap : gap;
+  };
+
+  const unit = normalize(current);
+  let reference = candidates[0];
+  for (const candidate of candidates) {
+    if (dot(candidate, unit) > dot(reference, unit)) reference = candidate;
+  }
+
+  const rings = new Map<number, Vec3[]>();
+  for (const candidate of candidates) {
+    const ring = ringOf(candidate);
+    rings.set(ring, [...(rings.get(ring) ?? []), candidate]);
+  }
+  const ringKeys = [...rings.keys()].sort((a, b) => a - b);
+  const referenceRing = ringOf(reference);
+
+  if (key === 'up' || key === 'down') {
+    const index = ringKeys.indexOf(referenceRing);
+    const nextIndex = key === 'up' ? index + 1 : index - 1;
+    if (nextIndex < 0 || nextIndex >= ringKeys.length) return reference; // already at the pole
+    const ring = rings.get(ringKeys[nextIndex])!;
+    let best = ring[0];
+    for (const candidate of ring) {
+      if (azimuthGap(azimuth(candidate), azimuth(reference)) < azimuthGap(azimuth(best), azimuth(reference))) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  const ring = [...rings.get(referenceRing)!].sort((a, b) => azimuth(a) - azimuth(b));
+  if (ring.length === 1) return ring[0];
+  const position = ring.findIndex((candidate) => candidate === reference);
+  const step = key === 'right' ? 1 : -1;
+  return ring[(position + step + ring.length) % ring.length];
 }
 
 /** Winding-free crossing test: is `p` (on the polygon's plane) inside it? */

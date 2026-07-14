@@ -6,7 +6,9 @@ import {
 } from '../../track-package';
 import { definitionFromAuthoredRace, deriveRaceDefinition } from '../../../race/tracker';
 import { DEFAULT_TERRAIN } from '../../terrain';
-import { SnapBuildSession, quatFromTo, type BuildRay, type GroundHit } from '../builder-controller';
+import {
+  nextAimDirection, SnapBuildSession, quatFromTo, type BuildRay, type GroundHit,
+} from '../builder-controller';
 import { compileStructure, compileStructures, fabricItem } from '../compile';
 import { resolveFitting } from '../fittings';
 import { evaluateGrounding } from '../grounding';
@@ -206,6 +208,105 @@ describe('compile: terrain-rigid clearance + scoped ids', () => {
     const items = compileStructures([good, { schemaVersion: 99 } as never]);
     expect(items).toHaveLength(1);
     expect(items[0].colliders[0].kind).toBe('cylinder');
+  });
+});
+
+describe('corners, world-vertical, keyboard aim', () => {
+  /** Ground pipe + 90° top beam: an L with an elbow corner at [0,1,0]. */
+  function lSession(): SnapBuildSession {
+    const session = new SnapBuildSession();
+    session.apply(session.plan(rayTo([0, 0, 0]), GROUND)!);
+    session.apply(session.plan(rayTo([0, 1, 0]), GROUND)!);
+    session.apply(session.plan({ origin: [1.5, 5, 0], dir: [0, -1, 0] }, GROUND)!);
+    session.release();
+    return session;
+  }
+
+  it('occupied corners stay snappable and upgrade the fitting on commit', () => {
+    const session = lSession();
+    const corner = session.openSockets().find((marker) => marker.kind === 'corner')!;
+    expect(corner).toBeDefined();
+    expect(corner.pos[0]).toBeCloseTo(0, 6);
+    expect(corner.pos[1]).toBeCloseTo(1, 6);
+    // the pointer can anchor there
+    const planned = session.plan(rayTo(corner.pos), GROUND);
+    expect(planned).toMatchObject({ kind: 'anchor', socketId: corner.socketId });
+    session.apply(planned!);
+    // commit a +Z leg out of the elbow: three mutually orthogonal directions
+    session.apply(session.planGhost([0, 0, 1], 1)!);
+    const structure = session.all()[0];
+    const junction = [...structure.junctions.values()].find((j) => j.socketIds.length === 3)!;
+    expect(junction).toBeDefined();
+    expect(resolveFitting(structure, junction).type).toBe('sideOutletElbow');
+  });
+
+  it('excludes directions already occupied by pipe bodies at a corner', () => {
+    const session = lSession();
+    const corner = session.openSockets().find((marker) => marker.kind === 'corner')!;
+    session.apply(session.plan(rayTo(corner.pos), GROUND)!);
+    const candidates = session.aimCandidates();
+    // vertical pipe body lies at -Y from the elbow, beam body at +X
+    for (const blocked of [[0, -1, 0], [1, 0, 0]] as Vec3[]) {
+      expect(candidates.some((c) => c[0] * blocked[0] + c[1] * blocked[1] + c[2] * blocked[2] > 0.985)).toBe(false);
+    }
+    // straight continuations remain offered (up through the corner, back along -X)
+    expect(candidates.some((c) => c[1] > 0.996)).toBe(true);
+    expect(candidates.some((c) => c[0] < -0.996)).toBe(true);
+  });
+
+  it('world-vertical is aimable from a 45° pipe end and judged honestly', () => {
+    const { session } = groundedSession();
+    anchoredAtTop(session, session.all()[0]);
+    session.apply(session.plan(equidistantRay([0, 1, 0], add([0, 1, 0], normalize([1, 1, 0]))), GROUND)!);
+    // anchored at the 45° pipe's far end now — vertical must be offered
+    const candidates = session.aimCandidates();
+    expect(candidates.some((c) => c[1] > 0.996)).toBe(true);
+    // up from a 45° run = a 135° direction change: no such catalogue elbow
+    expect(session.ghostAt([0, -1, 0], 1)!.irl).toBe(false);
+    // straight up IS a 45° elbow (run direction change of 45°)
+    expect(session.ghostAt([0, 1, 0], 1)!.irl).toBe(true);
+  });
+
+  it('arrow keys walk elevation rings and rotate headings sensibly', () => {
+    const { session } = groundedSession();
+    anchoredAtTop(session, session.all()[0]);
+    const candidates = session.aimCandidates();
+    // from a level heading, ↑ climbs to the 45° ring, ↑ again to vertical
+    const level: Vec3 = [1, 0, 0];
+    const ring45 = nextAimDirection(candidates, level, 'up')!;
+    expect(Math.asin(ring45[1]) * 180 / Math.PI).toBeCloseTo(45, 0);
+    const vertical = nextAimDirection(candidates, ring45, 'up')!;
+    expect(vertical[1]).toBeCloseTo(1, 5);
+    // at the pole, ↑ stays put rather than wrapping
+    expect(nextAimDirection(candidates, vertical, 'up')![1]).toBeCloseTo(1, 5);
+    // ←/→ rotate within the level ring and are inverses
+    const right = nextAimDirection(candidates, level, 'right')!;
+    expect(Math.abs(right[1])).toBeLessThan(0.01);
+    expect(nextAimDirection(candidates, right, 'left')![0]).toBeCloseTo(1, 5);
+  });
+
+  it('guards misclick ground plants: sockets nearby never plant, elsewhere needs confirmation', () => {
+    const { session } = groundedSession();
+    // 0.5 m from the pipe: a missed socket, not a new build — never plants
+    const near = session.plan(rayTo([0.5, 0, 0]), { x: 0.5, y: 0, z: 0 });
+    expect(near).toMatchObject({ kind: 'reject' });
+    expect((near as { confirmable?: boolean }).confirmable).toBeUndefined();
+    // any other spot: one click warns (confirmable), the confirmed repeat plants
+    for (const spot of [{ x: 5, y: 0, z: 0 }, { x: 30, y: 0, z: 0 }]) {
+      const first = session.plan(rayTo([spot.x, 0, spot.z]), spot);
+      expect(first).toMatchObject({ kind: 'reject', confirmable: true });
+      expect(session.plan(rayTo([spot.x, 0, spot.z]), spot, { confirmFar: true })?.kind).toBe('ground');
+    }
+  });
+
+  it('keyboard commit runs the same op pipeline as a click', () => {
+    const { session, structure } = groundedSession();
+    anchoredAtTop(session, structure);
+    session.apply(session.planGhost([0, 1, 0], 1.5)!);
+    expect(structure.pipes.size).toBe(2);
+    const junction = [...structure.junctions.values()].find((j) => j.socketIds.length === 2)!;
+    expect(resolveFitting(structure, junction).type).toBe('coupler');
+    expect(session.anchored?.socketId).toBe('p2:end1'); // aim continues from the tip
   });
 });
 
