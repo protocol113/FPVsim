@@ -1,0 +1,452 @@
+/**
+ * Interactive build session: pointer ray → snap candidates → ghost → committed
+ * GraphOps (integration plan turn 2). Deliberately THREE-free: the viewport
+ * translates pointer events into world-space rays + terrain hits, this module
+ * answers with pure data (hover state, planned actions), so the whole
+ * interaction loop is unit-testable without a DOM.
+ *
+ * Interaction model:
+ *  - click open ground        → new structure: one vertical grounded pipe
+ *  - click a socket           → anchor there (click the anchor again releases)
+ *  - anchored + aim + click   → commit a pipe from the anchor along the
+ *                               snapped direction (canonical fitting angles
+ *                               capture the pointer within SNAP_CAPTURE_DEG;
+ *                               beyond that the direction is free = generic)
+ *  - anchored + click socket  → bridge: exact pipe between the two sockets
+ *                               (same structure only; merging is a later turn)
+ *  - modifier(shift)-click    → delete the pipe under the pointer
+ *
+ * Mutating actions are split plan/apply so the editor can snapshot history
+ * BEFORE the structure changes.
+ */
+import { rotateVector } from '../course-transform';
+import { quatMul } from './compile';
+import {
+  emptyStructure, endSockets, midSocket, midSocketParams, PVC, resolveSocket,
+  socketAxis, socketPos, type Pipe, type Quat, type Socket, type Structure,
+} from './graph';
+import { applyOps, type GraphOp } from './ops';
+import { deserializeStructure, serializeStructure, type SnapStructureJSON } from './serialize';
+import { add, cross, dist, dot, normalize, scale, sub, type Vec3 } from './vec';
+
+export interface BuildRay { origin: Vec3; dir: Vec3 } // dir unit, world space
+export interface GroundHit { x: number; y: number; z: number } // y = terrain height
+
+export interface BuildConfig {
+  /** Fresh ground-placed pipe length, m. */
+  defaultLength: number;
+  /** Pipe length snap increment, m (real PVC is cut in coarse steps). */
+  lengthSnap: number;
+  /** Pointer-to-socket pick distance, m. */
+  socketPickRadius: number;
+  /** Extra slop around a pipe surface for delete picking, m. */
+  pipePickSlop: number;
+  /** Within this of a canonical fitting direction, the ghost snaps to it. */
+  snapCaptureDeg: number;
+}
+
+export const DEFAULT_BUILD_CONFIG: BuildConfig = {
+  defaultLength: 1,
+  lengthSnap: 0.25,
+  socketPickRadius: 0.3,
+  pipePickSlop: 0.12,
+  snapCaptureDeg: 30,
+};
+
+export interface SocketMarker {
+  structureId: string;
+  socketId: string;
+  pos: Vec3; // world
+  kind: 'end' | 'mid';
+}
+
+export interface GhostPipe {
+  start: Vec3; // world
+  end: Vec3;
+  radius: number;
+  /** Committable: length in range, bridge endpoints compatible, … */
+  ok: boolean;
+  /** Would every fitting it creates stay IRL-buildable? */
+  irl: boolean;
+  reason?: string;
+}
+
+export interface BuildHover {
+  socket: SocketMarker | null;
+  ghost: GhostPipe | null;
+}
+
+export type PlannedBuild =
+  | { kind: 'anchor'; structureId: string; socketId: string; mutates: false }
+  | { kind: 'release'; mutates: false }
+  | { kind: 'ground'; structure: Structure; mutates: true }
+  | { kind: 'pipe'; structureId: string; ops: GraphOp[]; mutates: true }
+  | { kind: 'delete'; structureId: string; pipeId: string; mutates: true };
+
+// ---------------------------------------------------------------------------
+// quaternion + ray helpers (local: vec.ts stays scalar-only, THREE stays out)
+// ---------------------------------------------------------------------------
+
+const conjugate = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
+const rotateInv = (q: Quat, v: Vec3): Vec3 => rotateVector(conjugate(q), v) as Vec3;
+
+/** Shortest-arc unit quaternion rotating unit vector `from` onto unit `to`. */
+export function quatFromTo(from: Vec3, to: Vec3): Quat {
+  const c = cross(from, to);
+  const d = dot(from, to);
+  if (d < -0.999999) {
+    // opposite: rotate 180° about any axis ⊥ from
+    const axis = normalize(Math.abs(from[0]) < 0.9 ? cross(from, [1, 0, 0]) : cross(from, [0, 0, 1]));
+    return [axis[0], axis[1], axis[2], 0];
+  }
+  const w = 1 + d;
+  const n = Math.hypot(c[0], c[1], c[2], w) || 1;
+  return [c[0] / n, c[1] / n, c[2] / n, w / n];
+}
+
+/** Parameter t of the point on the ray closest to p (t ≥ 0 clamp). */
+function rayClosestT(ray: BuildRay, p: Vec3): number {
+  return Math.max(0, dot(sub(p, ray.origin), ray.dir));
+}
+
+function rayPointDistance(ray: BuildRay, p: Vec3): number {
+  return dist(add(ray.origin, scale(ray.dir, rayClosestT(ray, p))), p);
+}
+
+/** Closest distance between a ray and a segment [a,b] (both world space). */
+function raySegmentDistance(ray: BuildRay, a: Vec3, b: Vec3): number {
+  // sample-based: robust, branch-free, plenty accurate for picking
+  let best = Infinity;
+  const STEPS = 16;
+  for (let i = 0; i <= STEPS; i++) {
+    const p = add(a, scale(sub(b, a), i / STEPS));
+    best = Math.min(best, rayPointDistance(ray, p));
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------
+// session
+// ---------------------------------------------------------------------------
+
+export class SnapBuildSession {
+  private structures = new Map<string, Structure>();
+  private anchor: { structureId: string; socketId: string } | null = null;
+  private structureCounter = 0;
+  private pipeCounter = 0;
+
+  constructor(private readonly config: BuildConfig = DEFAULT_BUILD_CONFIG) {}
+
+  /** Replace session contents from serialized track data (load/undo/redo). */
+  load(structures: readonly SnapStructureJSON[]): void {
+    this.structures.clear();
+    this.anchor = null;
+    for (const json of structures) {
+      try {
+        const s = deserializeStructure(json);
+        this.structures.set(s.id, s);
+      } catch { /* invalid entries are dropped; package validation runs upstream */ }
+    }
+    // keep generated ids clear of everything loaded
+    const numeric = (id: string, prefix: string): number =>
+      id.startsWith(prefix) ? Number(id.slice(prefix.length)) || 0 : 0;
+    for (const s of this.structures.values()) {
+      this.structureCounter = Math.max(this.structureCounter, numeric(s.id, 'st'));
+      for (const p of s.pipes.keys()) this.pipeCounter = Math.max(this.pipeCounter, numeric(p, 'p'));
+    }
+  }
+
+  serializeAll(): SnapStructureJSON[] {
+    return [...this.structures.values()].map((s) => serializeStructure(s));
+  }
+
+  all(): readonly Structure[] { return [...this.structures.values()]; }
+  get(id: string): Structure | undefined { return this.structures.get(id); }
+  get isEmpty(): boolean { return this.structures.size === 0; }
+  get anchored(): { structureId: string; socketId: string } | null { return this.anchor; }
+
+  release(): void { this.anchor = null; }
+
+  /** World position of a socket (root transform applied). */
+  socketWorld(structure: Structure, socket: Socket): Vec3 {
+    const pipe = structure.pipes.get(socket.pipeId)!;
+    return add(structure.root.pos, rotateVector(structure.root.quat, socketPos(pipe, socket.t)) as Vec3);
+  }
+
+  /** Outward world direction of a socket. */
+  private socketWorldAxis(structure: Structure, socket: Socket): Vec3 {
+    const pipe = structure.pipes.get(socket.pipeId)!;
+    return normalize(rotateVector(structure.root.quat, socketAxis(pipe, socket)) as Vec3);
+  }
+
+  /** Every currently open (junction-free) socket, as world-space markers. */
+  openSockets(): SocketMarker[] {
+    const out: SocketMarker[] = [];
+    for (const s of this.structures.values()) {
+      const taken = new Set<string>();
+      for (const j of s.junctions.values()) for (const id of j.socketIds) taken.add(id);
+      for (const pipe of s.pipes.values()) {
+        for (const socket of endSockets(pipe)) {
+          if (!taken.has(socket.id)) {
+            out.push({ structureId: s.id, socketId: socket.id, pos: this.socketWorld(s, socket), kind: 'end' });
+          }
+        }
+        midSocketParams(pipe).forEach((_, index) => {
+          const socket = midSocket(pipe, index + 1);
+          if (!taken.has(socket.id)) {
+            out.push({ structureId: s.id, socketId: socket.id, pos: this.socketWorld(s, socket), kind: 'mid' });
+          }
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Nearest open socket the pointer ray passes within pick radius of. */
+  pickSocket(ray: BuildRay): SocketMarker | null {
+    let best: SocketMarker | null = null;
+    let bestScore = Infinity;
+    for (const marker of this.openSockets()) {
+      const d = rayPointDistance(ray, marker.pos);
+      if (d > this.config.socketPickRadius) continue;
+      const score = d + rayClosestT(ray, marker.pos) * 0.001; // prefer nearer hits on ties
+      if (score < bestScore) { bestScore = score; best = marker; }
+    }
+    return best;
+  }
+
+  /** The pipe whose surface the ray passes closest to, within pick slop. */
+  pickPipe(ray: BuildRay): { structureId: string; pipeId: string } | null {
+    let best: { structureId: string; pipeId: string } | null = null;
+    let bestD = Infinity;
+    for (const s of this.structures.values()) {
+      for (const pipe of s.pipes.values()) {
+        const a = this.socketWorld(s, { id: '', pipeId: pipe.id, kind: 'end', t: 0 });
+        const b = this.socketWorld(s, { id: '', pipeId: pipe.id, kind: 'end', t: 1 });
+        const d = raySegmentDistance(ray, a, b) - pipe.diameter / 2;
+        if (d < this.config.pipePickSlop && d < bestD) {
+          bestD = d;
+          best = { structureId: s.id, pipeId: pipe.id };
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Canonical continuation directions at a socket (world space): the fitting
+   * angles a real PVC catalogue offers. End sockets: straight extension
+   * (coupler), the four perpendiculars (elbow90/tee) and the four gentle 45°
+   * bends (elbow45, outward axes 135° apart). Mid sockets: perpendiculars
+   * only (tee/cross).
+   */
+  candidateDirections(structure: Structure, socket: Socket): Vec3[] {
+    const pipe = structure.pipes.get(socket.pipeId)!;
+    const worldQuat = quatMul(structure.root.quat, pipe.pose.quat);
+    const u = normalize(rotateVector(worldQuat, [1, 0, 0]) as Vec3);
+    const v = normalize(rotateVector(worldQuat, [0, 0, 1]) as Vec3);
+    const out = this.socketWorldAxis(structure, socket);
+    const perpendicular = [u, scale(u, -1), v, scale(v, -1)];
+    if (socket.kind === 'mid') return perpendicular;
+    const gentle = perpendicular.map((p) => normalize(add(out, p)));
+    return [out, ...perpendicular, ...gentle];
+  }
+
+  /** Ghost + snap state for the current pointer, without mutating anything. */
+  hover(ray: BuildRay, ground: GroundHit | null): BuildHover {
+    const socket = this.pickSocket(ray);
+    if (!this.anchor) {
+      if (socket) return { socket, ghost: null };
+      if (ground) {
+        const start: Vec3 = [ground.x, ground.y, ground.z];
+        return {
+          socket: null,
+          ghost: {
+            start, end: add(start, [0, this.config.defaultLength, 0]),
+            radius: PVC.diameter / 2, ok: true, irl: true,
+          },
+        };
+      }
+      return { socket: null, ghost: null };
+    }
+
+    const anchored = this.resolveAnchor();
+    if (!anchored) { this.anchor = null; return { socket: null, ghost: null }; }
+    const { structure, socket: anchorSocket } = anchored;
+    const anchorPos = this.socketWorld(structure, anchorSocket);
+
+    // aiming at another open socket → exact bridge pipe
+    if (socket && socket.socketId !== anchorSocket.id) {
+      const sameStructure = socket.structureId === structure.id;
+      const length = dist(anchorPos, socket.pos);
+      const ok = sameStructure && length >= PVC.minLength && length <= PVC.maxLength;
+      return {
+        socket,
+        ghost: {
+          start: anchorPos, end: socket.pos, radius: PVC.diameter / 2, ok, irl: true,
+          reason: !sameStructure ? 'bridging separate structures lands in a later turn'
+            : !ok ? 'bridge length out of range' : undefined,
+        },
+      };
+    }
+
+    // Free aim. A 2D pointer under-determines a 3D direction, so: the free
+    // direction points from the anchor to the pointer ray at the anchor's
+    // camera distance (a point on the view sphere — intuitive under any camera
+    // angle); if a canonical fitting direction lies within snapCaptureDeg of
+    // it, snap to that candidate and slide the length along its axis to the
+    // ray's closest approach.
+    const viewPoint = add(ray.origin, scale(ray.dir, dist(anchorPos, ray.origin)));
+    const freeDir = normalize(sub(viewPoint, anchorPos));
+    const { dir, irl, snapped } = this.snapDirection(structure, anchorSocket, freeDir);
+    const rawLength = snapped
+      ? lineClosestParamToRay(anchorPos, dir, ray)
+      : dist(viewPoint, anchorPos);
+    const length = Math.min(PVC.maxLength, Math.max(PVC.minLength,
+      Math.round(Math.max(this.config.lengthSnap, rawLength) / this.config.lengthSnap) * this.config.lengthSnap));
+    return {
+      socket: null,
+      ghost: {
+        start: anchorPos, end: add(anchorPos, scale(dir, length)),
+        radius: PVC.diameter / 2, ok: true, irl,
+      },
+    };
+  }
+
+  /** Decide what a click would do. Mutating plans are applied via apply(). */
+  plan(ray: BuildRay, ground: GroundHit | null, opts: { delete?: boolean } = {}): PlannedBuild | null {
+    if (opts.delete) {
+      const hit = this.pickPipe(ray);
+      return hit ? { kind: 'delete', ...hit, mutates: true } : null;
+    }
+    const hoverState = this.hover(ray, ground);
+
+    if (!this.anchor) {
+      if (hoverState.socket) {
+        return { kind: 'anchor', structureId: hoverState.socket.structureId, socketId: hoverState.socket.socketId, mutates: false };
+      }
+      if (ground) return { kind: 'ground', structure: this.groundStructure(ground), mutates: true };
+      return null;
+    }
+
+    const anchored = this.resolveAnchor();
+    if (!anchored) return { kind: 'release', mutates: false };
+    if (hoverState.socket?.socketId === anchored.socket.id) return { kind: 'release', mutates: false };
+
+    const ghost = hoverState.ghost;
+    if (!ghost || !ghost.ok) return null;
+    const ops = this.pipeOps(anchored.structure, anchored.socket, ghost, hoverState.socket);
+    return { kind: 'pipe', structureId: anchored.structure.id, ops, mutates: true };
+  }
+
+  /** Execute a mutating plan (editor snapshots history first). */
+  apply(planned: PlannedBuild): void {
+    switch (planned.kind) {
+      case 'anchor':
+        this.anchor = { structureId: planned.structureId, socketId: planned.socketId };
+        return;
+      case 'release':
+        this.anchor = null;
+        return;
+      case 'ground':
+        this.structures.set(planned.structure.id, planned.structure);
+        return;
+      case 'pipe': {
+        const structure = this.structures.get(planned.structureId);
+        if (!structure) return;
+        applyOps(structure, planned.ops);
+        // continue building from the new pipe's far end
+        const addOp = planned.ops.find((op) => op.kind === 'addPipe');
+        const connectedFar = planned.ops.filter((op) => op.kind === 'connect').length > 1;
+        this.anchor = addOp && addOp.kind === 'addPipe' && !connectedFar
+          ? { structureId: structure.id, socketId: `${addOp.pipe.id}:end1` }
+          : null;
+        return;
+      }
+      case 'delete': {
+        const structure = this.structures.get(planned.structureId);
+        if (!structure) return;
+        applyOps(structure, [{ kind: 'removePipe', pipeId: planned.pipeId }]);
+        if (this.anchor?.structureId === structure.id
+          && this.anchor.socketId.startsWith(`${planned.pipeId}:`)) this.anchor = null;
+        if (structure.pipes.size === 0) this.structures.delete(structure.id);
+        return;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+
+  private resolveAnchor(): { structure: Structure; socket: Socket } | null {
+    if (!this.anchor) return null;
+    const structure = this.structures.get(this.anchor.structureId);
+    const socket = structure ? resolveSocket(structure, this.anchor.socketId) : null;
+    return structure && socket ? { structure, socket } : null;
+  }
+
+  /** New single-pipe structure standing vertically on the terrain hit. */
+  private groundStructure(ground: GroundHit): Structure {
+    const structure = emptyStructure(`st${++this.structureCounter}`, {
+      pos: [ground.x, ground.y, ground.z], quat: [0, 0, 0, 1],
+    });
+    const pipe: Pipe = {
+      id: `p${++this.pipeCounter}`,
+      length: this.config.defaultLength,
+      diameter: PVC.diameter,
+      pose: { pos: [0, this.config.defaultLength / 2, 0], quat: [0, 0, 0, 1] },
+    };
+    structure.pipes.set(pipe.id, pipe);
+    return structure;
+  }
+
+  /** Ops for a committed ghost: addPipe + connect(anchor) [+ connect(far)]. */
+  private pipeOps(
+    structure: Structure, anchorSocket: Socket, ghost: GhostPipe, farSocket: SocketMarker | null,
+  ): GraphOp[] {
+    const worldDir = normalize(sub(ghost.end, ghost.start));
+    const length = dist(ghost.start, ghost.end);
+    const localDir = rotateInv(structure.root.quat, worldDir);
+    const localStart = rotateInv(structure.root.quat, sub(ghost.start, structure.root.pos));
+    const pipe: Pipe = {
+      id: `p${++this.pipeCounter}`,
+      length,
+      diameter: PVC.diameter,
+      pose: {
+        pos: add(localStart, scale(localDir, length / 2)),
+        quat: quatFromTo([0, 1, 0], localDir),
+      },
+    };
+    const ops: GraphOp[] = [
+      { kind: 'addPipe', pipe },
+      { kind: 'connect', socketA: anchorSocket.id, socketB: `${pipe.id}:end0` },
+    ];
+    if (farSocket && farSocket.structureId === structure.id) {
+      ops.push({ kind: 'connect', socketA: farSocket.socketId, socketB: `${pipe.id}:end1` });
+    }
+    return ops;
+  }
+
+  /** Snap an aim direction to the nearest canonical fitting direction. */
+  private snapDirection(
+    structure: Structure, socket: Socket, aim: Vec3,
+  ): { dir: Vec3; irl: boolean; snapped: boolean } {
+    let best: Vec3 | null = null;
+    let bestAngle = Infinity;
+    for (const candidate of this.candidateDirections(structure, socket)) {
+      const angle = Math.acos(Math.max(-1, Math.min(1, dot(candidate, aim)))) * 180 / Math.PI;
+      if (angle < bestAngle) { bestAngle = angle; best = candidate; }
+    }
+    if (best && bestAngle <= this.config.snapCaptureDeg) return { dir: best, irl: true, snapped: true };
+    return { dir: aim, irl: false, snapped: false };
+  }
+}
+
+/** Param s ≥ 0 on the half-line J + s·d closest to the ray (o + t·r, t ≥ 0). */
+function lineClosestParamToRay(J: Vec3, d: Vec3, ray: BuildRay): number {
+  const w = sub(J, ray.origin);
+  const b = dot(d, ray.dir);
+  const denominator = 1 - b * b;
+  if (Math.abs(denominator) < 1e-6) return 1; // parallel: keep a sane default
+  const dw = dot(d, w), rw = dot(ray.dir, w);
+  return Math.max(0, (b * rw - dw) / denominator);
+}

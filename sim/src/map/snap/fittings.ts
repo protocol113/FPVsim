@@ -60,7 +60,10 @@ export function classifyFitting(dirs: Vec3[]): FittingType {
   if (n === 2) {
     if (isNear(angles[0], 180)) return 'coupler';
     if (isNear(angles[0], 90)) return 'elbow90';
-    if (isNear(angles[0], 45)) return 'elbow45';
+    // A real 45° elbow changes the RUN direction by 45°, so its outward
+    // socket axes sit 135° apart. (45° between outward axes would be a pipe
+    // doubling back on itself — no such fitting exists.)
+    if (isNear(angles[0], 135)) return 'elbow45';
     return 'generic';
   }
 
@@ -138,7 +141,7 @@ export const FITTING_PORTS: Record<FittingType, Vec3[]> = {
   endCap: [[0, 1, 0]],
   coupler: [[0, 1, 0], [0, -1, 0]],
   elbow90: [[0, 1, 0], [1, 0, 0]],
-  elbow45: [[0, 1, 0], [Math.SQRT1_2, Math.SQRT1_2, 0]],
+  elbow45: [[0, 1, 0], [Math.SQRT1_2, -Math.SQRT1_2, 0]],
   tee: [[0, 1, 0], [0, -1, 0], [1, 0, 0]],
   sideOutletElbow: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
   cross: [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]],

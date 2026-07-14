@@ -34,7 +34,10 @@ describe('connector inference table', () => {
     expect(classifyFitting([[0, 1, 0]])).toBe('endCap');
     expect(classifyFitting([[0, 1, 0], [0, -1, 0]])).toBe('coupler');
     expect(classifyFitting([[0, 1, 0], [1, 0, 0]])).toBe('elbow90');
-    expect(classifyFitting([[0, 1, 0], [Math.SQRT1_2, Math.SQRT1_2, 0]])).toBe('elbow45');
+    // outward axes 135° apart = the run bends by 45° = a real 45° elbow;
+    // axes 45° apart would be a doubled-back pipe no catalogue sells
+    expect(classifyFitting([[0, 1, 0], [Math.SQRT1_2, -Math.SQRT1_2, 0]])).toBe('elbow45');
+    expect(classifyFitting([[0, 1, 0], [Math.SQRT1_2, Math.SQRT1_2, 0]])).toBe('generic');
     expect(classifyFitting([[0, 1, 0], [0, -1, 0], [1, 0, 0]])).toBe('tee');
     expect(classifyFitting([[1, 0, 0], [0, 1, 0], [0, 0, 1]])).toBe('sideOutletElbow');
     expect(classifyFitting([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]])).toBe('cross');

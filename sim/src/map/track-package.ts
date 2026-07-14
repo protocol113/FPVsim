@@ -1,11 +1,15 @@
 import {
   COURSE_ASSET_CATALOG, cloneCourse, type ColliderSpec, type CourseAssetId, type CourseItem,
 } from './course';
+import { isSnapStructureJSON, type SnapStructureJSON } from './snap/serialize';
 import { DEFAULT_TERRAIN, isTerrainSettings, type TerrainSettings } from './terrain';
 
-export const TRACK_PACKAGE_VERSION = 7 as const;
+export const TRACK_PACKAGE_VERSION = 8 as const;
 export const MAX_TRACK_OBJECTS = 500;
 export const MAX_TRACK_NAME_LENGTH = 80;
+export const MAX_TRACK_STRUCTURES = 40;
+/** Combined pipe budget across all snap structures (physics collider count). */
+export const MAX_STRUCTURE_PIPES = 800;
 
 export interface RaceStartGrid {
   slots: number;
@@ -31,6 +35,12 @@ export interface TrackPackage {
   race: AuthoredRace | null;
   /** Landscape is part of the authored/shared track, not recipient preference. */
   terrain: TerrainSettings;
+  /**
+   * Snap-built PVC structures (v8+). The GRAPH is the serialized truth;
+   * colliders/fittings re-derive at load via snap/compile. Absent or empty ⇒
+   * none, so every pre-v8 track loads unchanged.
+   */
+  structures?: SnapStructureJSON[];
 }
 
 const OBJECT_ID = /^[a-zA-Z0-9_-]{6,80}$/;
@@ -140,6 +150,17 @@ function cloneRace(race: AuthoredRace | null | undefined): AuthoredRace | null {
   return race ? { ...race, checkpointIds: [...race.checkpointIds], startGrid: { ...race.startGrid } } : null;
 }
 
+export function validStructures(value: unknown): value is SnapStructureJSON[] {
+  if (!Array.isArray(value) || value.length > MAX_TRACK_STRUCTURES) return false;
+  if (!value.every(isSnapStructureJSON)) return false;
+  const pipes = value.reduce((total, entry) => total + entry.pipes.length, 0);
+  return pipes <= MAX_STRUCTURE_PIPES;
+}
+
+function cloneStructures(structures: readonly SnapStructureJSON[] | undefined): SnapStructureJSON[] {
+  return (structures ?? []).map((entry) => structuredClone(entry));
+}
+
 function cleanName(value: unknown): string {
   const name = typeof value === 'string' ? value.trim().slice(0, MAX_TRACK_NAME_LENGTH) : '';
   return name || 'Untitled Track';
@@ -154,6 +175,7 @@ export function parseTrackPackage(value: unknown): TrackPackage {
   const raw = value as {
     format?: unknown; version?: unknown; id?: unknown; name?: unknown;
     createdAt?: unknown; updatedAt?: unknown; course?: unknown; race?: unknown; terrain?: unknown;
+    structures?: unknown;
   };
 
   // Import the original editor's version-1 JSON shape as a deliberate legacy
@@ -162,7 +184,7 @@ export function parseTrackPackage(value: unknown): TrackPackage {
     return createTrackPackage(cleanName(raw.name), raw.course);
   }
   if (raw.format !== 'fpvsim-track'
-    || ![1, 2, 3, 4, 5, 6, TRACK_PACKAGE_VERSION].includes(raw.version as number)) {
+    || ![1, 2, 3, 4, 5, 6, 7, TRACK_PACKAGE_VERSION].includes(raw.version as number)) {
     throw new Error('unsupported track format');
   }
   if (typeof raw.id !== 'string' || !OBJECT_ID.test(raw.id)) throw new Error('invalid track id');
@@ -173,6 +195,11 @@ export function parseTrackPackage(value: unknown): TrackPackage {
     && raw.race !== null && raw.race !== undefined
     ? (validAuthoredRace(raw.race, course) ? cloneRace(raw.race) : (() => { throw new Error('invalid race definition'); })())
     : null;
+  const structures = (typeof raw.version === 'number' && raw.version >= 8)
+    && raw.structures !== undefined
+    ? (validStructures(raw.structures) ? cloneStructures(raw.structures)
+      : (() => { throw new Error('invalid snap structures'); })())
+    : [];
   return {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION, id: raw.id,
     name: cleanName(raw.name), createdAt: raw.createdAt, updatedAt: raw.updatedAt,
@@ -180,6 +207,7 @@ export function parseTrackPackage(value: unknown): TrackPackage {
     terrain: typeof raw.version === 'number' && raw.version >= 4
       ? (isTerrainSettings(raw.terrain) ? { ...raw.terrain } : (() => { throw new Error('invalid terrain'); })())
       : { ...DEFAULT_TERRAIN },
+    structures,
   };
 }
 
@@ -189,17 +217,20 @@ export function createTrackPackage(
   previous?: TrackPackage,
   race: AuthoredRace | null = previous?.race ?? null,
   terrain: TerrainSettings = previous?.terrain ?? DEFAULT_TERRAIN,
+  structures: readonly SnapStructureJSON[] = previous?.structures ?? [],
 ): TrackPackage {
   if (!validCourse(course)) throw new Error('invalid track geometry');
   const identified = identifyCourse(course);
   if (race && !validAuthoredRace(race, identified)) throw new Error('invalid race definition');
   if (!isTerrainSettings(terrain)) throw new Error('invalid terrain');
+  if (!validStructures([...structures])) throw new Error('invalid snap structures');
   const now = new Date().toISOString();
   return {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION,
     id: previous?.id ?? crypto.randomUUID().replaceAll('-', ''), name: cleanName(name),
     createdAt: previous?.createdAt ?? now, updatedAt: now, course: identified, race: cloneRace(race),
     terrain: { ...terrain },
+    structures: cloneStructures(structures),
   };
 }
 

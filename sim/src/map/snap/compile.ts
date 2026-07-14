@@ -5,12 +5,22 @@
  * the pipe's +Y axis); fittings → a small box hub at each junction. The graph
  * stays authoritative and serialized — these items are DERIVED, regenerated on
  * change, never persisted.
+ *
+ * Terrain: `CourseItem.position[1]` is CLEARANCE above the local terrain and
+ * every consumer conforms per item, which would bend a rigid structure on a
+ * slope. Pass `heightAt` and each emitted item's clearance is pre-compensated
+ * (worldY − terrainY at the item's own x/z) so per-item conforming restores
+ * the exact rigid world pose. Omitting `heightAt` assumes flat ground.
  */
 import type { ColliderSpec, CourseItem } from '../course';
 import { rotateVector } from '../course-transform';
 import { resolveFitting } from './fittings';
 import { type Pipe, type Quat, type Structure } from './graph';
+import { deserializeStructure, type SnapStructureJSON } from './serialize';
 import { add, type Vec3 } from './vec';
+
+export type HeightAt = (x: number, z: number) => number;
+const FLAT: HeightAt = () => 0;
 
 /** Hamilton product a·b for [x,y,z,w] quaternions. */
 export function quatMul(a: Quat, b: Quat): Quat {
@@ -36,14 +46,19 @@ function worldPose(structure: Structure, localPos: Vec3, localQuat: Quat): { pos
   };
 }
 
-function pipeItem(structure: Structure, pipe: Pipe): CourseItem {
+/** World position → CourseItem position (y becomes clearance above terrain). */
+function clearancePos(pos: Vec3, heightAt: HeightAt): [number, number, number] {
+  return [pos[0], pos[1] - heightAt(pos[0], pos[2]), pos[2]];
+}
+
+function pipeItem(structure: Structure, pipe: Pipe, heightAt: HeightAt): CourseItem {
   const { pos, quat } = worldPose(structure, pipe.pose.pos, pipe.pose.quat);
   const r = Math.max(0.01, pipe.diameter / 2);
   const collider: ColliderSpec = { kind: 'cylinder', center: [0, 0, 0], radius: r, height: Math.max(0.05, pipe.length) };
   return {
-    id: `snap_${pipe.id}`,
+    id: `snap_${structure.id}_${pipe.id}`,
     type: 'wall',
-    position: pos,
+    position: clearancePos(pos, heightAt),
     yaw: yawOf(quat),
     rotation: quat,
     size: Math.max(0.1, pipe.length),
@@ -51,7 +66,7 @@ function pipeItem(structure: Structure, pipe: Pipe): CourseItem {
   };
 }
 
-function fittingItem(structure: Structure, junctionId: string): CourseItem | null {
+function fittingItem(structure: Structure, junctionId: string, heightAt: HeightAt): CourseItem | null {
   const junction = structure.junctions.get(junctionId);
   if (!junction) return null;
   const fitting = resolveFitting(structure, junction);
@@ -60,9 +75,9 @@ function fittingItem(structure: Structure, junctionId: string): CourseItem | nul
   const anyPipe = [...structure.pipes.values()][0];
   const hub = Math.max(0.03, (anyPipe?.diameter ?? 0.0334) * 1.6);
   return {
-    id: `snap_fit_${junction.id}`,
+    id: `snap_fit_${structure.id}_${junction.id}`,
     type: 'wall',
-    position: pos,
+    position: clearancePos(pos, heightAt),
     yaw: yawOf(quat),
     rotation: quat,
     size: hub,
@@ -75,13 +90,30 @@ function fittingItem(structure: Structure, junctionId: string): CourseItem | nul
  * non-trivial junction (2+ sockets). Straight couplers still get a hub so the
  * joint is solid. Returns items in track-world space.
  */
-export function compileStructure(structure: Structure): CourseItem[] {
+export function compileStructure(structure: Structure, heightAt: HeightAt = FLAT): CourseItem[] {
   const items: CourseItem[] = [];
-  for (const pipe of structure.pipes.values()) items.push(pipeItem(structure, pipe));
+  for (const pipe of structure.pipes.values()) items.push(pipeItem(structure, pipe, heightAt));
   for (const junction of structure.junctions.values()) {
     if (junction.socketIds.length < 2) continue; // an open end needs no hub
-    const item = fittingItem(structure, junction.id);
+    const item = fittingItem(structure, junction.id, heightAt);
     if (item) items.push(item);
+  }
+  return items;
+}
+
+/**
+ * Flight-path entry point: compile every serialized structure in a track
+ * package into derived course items. A malformed entry is skipped (package
+ * validation upstream should have caught it) rather than sinking the track.
+ */
+export function compileStructures(
+  structures: readonly SnapStructureJSON[] | undefined, heightAt: HeightAt = FLAT,
+): CourseItem[] {
+  const items: CourseItem[] = [];
+  for (const json of structures ?? []) {
+    try {
+      items.push(...compileStructure(deserializeStructure(json), heightAt));
+    } catch { /* skip invalid */ }
   }
   return items;
 }
