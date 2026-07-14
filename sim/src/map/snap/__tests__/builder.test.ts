@@ -7,7 +7,7 @@ import {
 import { definitionFromAuthoredRace, deriveRaceDefinition } from '../../../race/tracker';
 import { DEFAULT_TERRAIN } from '../../terrain';
 import {
-  nextAimDirection, SnapBuildSession, quatFromTo, type BuildRay, type GroundHit,
+  nextAimDirection, nextSiblingLength, SnapBuildSession, quatFromTo, type BuildRay, type GroundHit,
 } from '../builder-controller';
 import { compileStructure, compileStructures, fabricItem } from '../compile';
 import { resolveFitting } from '../fittings';
@@ -15,7 +15,7 @@ import { evaluateGrounding } from '../grounding';
 import { emptyStructure, PVC, type Quat, type Structure } from '../graph';
 import { applyOps, resetJunctionCounter, type GraphOp } from '../ops';
 import { serializeStructure } from '../serialize';
-import { add, normalize, scale, sub, type Vec3 } from '../vec';
+import { add, dist, normalize, scale, sub, type Vec3 } from '../vec';
 
 const GROUND: GroundHit = { x: 0, y: 0, z: 0 };
 
@@ -346,6 +346,31 @@ describe('corners, world-vertical, keyboard aim', () => {
     const junction = [...structure.junctions.values()].find((j) => j.socketIds.length === 2)!;
     expect(resolveFitting(structure, junction).type).toBe('coupler');
     expect(session.anchored?.socketId).toBe('p2:end1'); // aim continues from the tip
+  });
+
+  it('magnetically matches a mouse ghost to a sibling length only within tolerance', () => {
+    const { session, structure } = groundedSession();
+    anchoredAtTop(session, structure); // existing sibling is 1.00 m
+    const inside = session.hover({ origin: [1.14, 5, 0], dir: [0, -1, 0] }, GROUND).ghost!;
+    expect(dist(inside.start, inside.end)).toBeCloseTo(1, 6);
+    expect(inside.matched).toBe(true);
+
+    const outside = session.hover({ origin: [1.21, 5, 0], dir: [0, -1, 0] }, GROUND).ghost!;
+    expect(dist(outside.start, outside.end)).toBeCloseTo(1.25, 6);
+    expect(outside.matched).toBe(false);
+  });
+
+  it('deduplicates sibling lengths and cycles them in ascending order', () => {
+    const { session, structure } = groundedSession();
+    applyOps(structure, [
+      { kind: 'addPipe', pipe: { id: 'same', length: 1, diameter: PVC.diameter, pose: { pos: [3, 0.5, 0], quat: [0, 0, 0, 1] } } },
+      { kind: 'addPipe', pipe: { id: 'long', length: 1.5, diameter: PVC.diameter, pose: { pos: [5, 0.75, 0], quat: [0, 0, 0, 1] } } },
+    ]);
+    anchoredAtTop(session, structure);
+    expect(session.siblingLengths()).toEqual([1, 1.5]);
+    expect(nextSiblingLength(session.siblingLengths(), 1)).toBe(1.5);
+    expect(nextSiblingLength(session.siblingLengths(), 1.5)).toBe(1);
+    expect(session.ghostAt([1, 0, 0], 1.5)!.matched).toBe(true);
   });
 });
 

@@ -46,6 +46,8 @@ export interface BuildConfig {
   pipePickSlop: number;
   /** Within this of a canonical fitting direction, the ghost snaps to it. */
   snapCaptureDeg: number;
+  /** Mouse-aimed lengths within this distance reuse a sibling pipe length. */
+  siblingMatchTolerance: number;
 }
 
 export const DEFAULT_BUILD_CONFIG: BuildConfig = {
@@ -54,6 +56,7 @@ export const DEFAULT_BUILD_CONFIG: BuildConfig = {
   socketPickRadius: 0.3,
   pipePickSlop: 0.12,
   snapCaptureDeg: 30,
+  siblingMatchTolerance: 0.18,
 };
 
 export interface SocketMarker {
@@ -72,6 +75,8 @@ export interface GhostPipe {
   ok: boolean;
   /** Would every fitting it creates stay IRL-buildable? */
   irl: boolean;
+  /** Length was magnetically matched to another pipe in this structure. */
+  matched?: boolean;
   reason?: string;
 }
 
@@ -460,13 +465,17 @@ export class SnapBuildSession {
     const rawLength = snapped
       ? lineClosestParamToRay(anchorPos, dir, ray)
       : dist(viewPoint, anchorPos);
-    const length = Math.min(PVC.maxLength, Math.max(PVC.minLength,
-      Math.round(Math.max(this.config.lengthSnap, rawLength) / this.config.lengthSnap) * this.config.lengthSnap));
+    const sibling = this.siblingLengths().reduce<number | null>((best, candidate) => {
+      if (Math.abs(candidate - rawLength) > this.config.siblingMatchTolerance) return best;
+      return best === null || Math.abs(candidate - rawLength) < Math.abs(best - rawLength) ? candidate : best;
+    }, null);
+    const length = Math.min(PVC.maxLength, Math.max(PVC.minLength, sibling
+      ?? Math.round(Math.max(this.config.lengthSnap, rawLength) / this.config.lengthSnap) * this.config.lengthSnap));
     return {
       socket: null, face: null,
       ghost: {
         start: anchorPos, end: add(anchorPos, scale(dir, length)),
-        radius: PVC.diameter / 2, ok: true, irl,
+        radius: PVC.diameter / 2, ok: true, irl, matched: sibling !== null,
       },
     };
   }
@@ -679,6 +688,14 @@ export class SnapBuildSession {
     return anchored ? this.candidateDirections(anchored.structure, anchored.socket) : [];
   }
 
+  /** Unique, sorted pipe lengths in the anchored structure. */
+  siblingLengths(): number[] {
+    const anchored = this.resolveAnchor();
+    if (!anchored) return [];
+    return [...new Set([...anchored.structure.pipes.values()].map((pipe) => Number(pipe.length.toFixed(6))))]
+      .sort((a, b) => a - b);
+  }
+
   /** Ghost along an explicit direction — the arrow-key aiming path. */
   ghostAt(dir: Vec3, length: number): GhostPipe | null {
     const anchored = this.resolveAnchor();
@@ -687,9 +704,10 @@ export class SnapBuildSession {
     const start = this.socketWorld(anchored.structure, anchored.socket);
     const snapped = Math.min(PVC.maxLength, Math.max(PVC.minLength,
       Math.round(length / this.config.lengthSnap) * this.config.lengthSnap));
+    const matched = this.siblingLengths().some((candidate) => Math.abs(candidate - snapped) < 1e-6);
     return {
       start, end: add(start, scale(unit, snapped)), radius: PVC.diameter / 2,
-      ok: true, irl: this.wouldBeBuildable(anchored.structure, anchored.socket, unit),
+      ok: true, irl: this.wouldBeBuildable(anchored.structure, anchored.socket, unit), matched,
     };
   }
 
@@ -706,6 +724,12 @@ export class SnapBuildSession {
 }
 
 export type AimKey = 'up' | 'down' | 'left' | 'right';
+
+/** Cycle to the next exact sibling length, wrapping at the end. */
+export function nextSiblingLength(lengths: readonly number[], current: number): number | null {
+  if (lengths.length === 0) return null;
+  return lengths.find((length) => length > current + 1e-6) ?? lengths[0];
+}
 
 const ELEVATION_BUCKET = Math.PI / 12; // 15°
 

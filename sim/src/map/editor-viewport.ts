@@ -22,6 +22,7 @@ export interface BuildGhostView {
   radius: number;
   ok: boolean;
   irl: boolean;
+  matched?: boolean;
 }
 
 export interface BuildSocketView {
@@ -298,7 +299,7 @@ export class TrackEditorViewport {
     this.scene.add(this.faceHighlight);
   }
 
-  /** Translucent commit preview: cyan = snapped fitting, amber = free angle. */
+  /** Translucent commit preview: green = matched length, cyan = fitting, amber = free angle. */
   updateBuildGhost(ghost: BuildGhostView | null): void {
     if (!ghost) { this.buildGhost.visible = false; return; }
     const start = new THREE.Vector3(...ghost.start);
@@ -309,7 +310,7 @@ export class TrackEditorViewport {
     this.buildGhost.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
     this.buildGhost.scale.set(Math.max(0.012, ghost.radius) * 2.2, length, Math.max(0.012, ghost.radius) * 2.2);
     (this.buildGhost.material as THREE.MeshBasicMaterial).color.setHex(
-      !ghost.ok ? 0xe8433a : ghost.irl ? 0x6cecff : 0xffc65c,
+      !ghost.ok ? 0xe8433a : ghost.matched ? 0x56e37b : ghost.irl ? 0x6cecff : 0xffc65c,
     );
     this.buildGhost.visible = true;
   }

@@ -21,7 +21,7 @@ import {
   identifyCourse, inferRaceCheckpointIds, newCourseObjectId, type AuthoredRace, type TrackPackage,
 } from './track-package';
 import { itemQuaternion } from './course-transform';
-import { nextAimDirection, SnapBuildSession, type AimKey } from './snap/builder-controller';
+import { nextAimDirection, nextSiblingLength, SnapBuildSession, type AimKey } from './snap/builder-controller';
 import { compileStructure, fabricItem } from './snap/compile';
 import { structureIsIrlBuildable } from './snap/fittings';
 import { evaluateGrounding } from './snap/grounding';
@@ -343,9 +343,9 @@ export class TrackEditor {
     window.addEventListener('keydown', (e) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (this.root.style.display === 'none' || tag === 'INPUT' || tag === 'SELECT') return;
-      const aimKeys: Record<string, AimKey | 'grow' | 'shrink' | 'commit'> = {
+      const aimKeys: Record<string, AimKey | 'grow' | 'shrink' | 'match' | 'commit'> = {
         ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
-        '+': 'grow', '=': 'grow', '-': 'shrink', '_': 'shrink', Enter: 'commit',
+        '+': 'grow', '=': 'grow', '-': 'shrink', '_': 'shrink', m: 'match', M: 'match', Enter: 'commit',
       };
       if (this.buildMode && (e.key === 'q' || e.key === 'e')) {
         e.preventDefault();
@@ -562,7 +562,7 @@ export class TrackEditor {
    * (↑/↓ elevation rings, ←/→ heading within a ring), +/- length, Enter
    * commits. Any real mouse movement hands the ghost back to the pointer.
    */
-  private keyboardAim3D(key: AimKey | 'grow' | 'shrink' | 'commit'): boolean {
+  private keyboardAim3D(key: AimKey | 'grow' | 'shrink' | 'match' | 'commit'): boolean {
     if (!this.buildMode || !this.buildSession.anchored) return false;
     const status = this.root.querySelector('#te-status')!;
     if (key === 'commit') {
@@ -579,7 +579,11 @@ export class TrackEditor {
       return true;
     }
     const seed = this.keyboardAim ?? this.lastMouseGhost ?? { dir: [0, 1, 0] as [number, number, number], length: 1 };
-    if (key === 'grow' || key === 'shrink') {
+    if (key === 'match') {
+      const matched = nextSiblingLength(this.buildSession.siblingLengths(), seed.length);
+      if (matched === null) return false;
+      this.keyboardAim = { dir: seed.dir, length: matched };
+    } else if (key === 'grow' || key === 'shrink') {
       this.keyboardAim = { dir: seed.dir, length: Math.max(0.25, seed.length + (key === 'grow' ? 0.25 : -0.25)) };
     } else {
       const next = nextAimDirection(this.buildSession.aimCandidates(), seed.dir, key);
@@ -593,7 +597,7 @@ export class TrackEditor {
       ghost.end[0] - ghost.start[0], ghost.end[1] - ghost.start[1], ghost.end[2] - ghost.start[2]);
     this.viewport.updateBuildGhost(ghost);
     const elevation = Math.round(Math.asin(Math.max(-1, Math.min(1, this.keyboardAim.dir[1]))) * 180 / Math.PI);
-    status.textContent = `aim ${elevation > 0 ? '↑' : elevation < 0 ? '↓' : '→'} ${Math.abs(elevation)}° · ${this.keyboardAim.length.toFixed(2)} m · ${ghost.irl ? 'IRL fitting' : 'not a catalogue fitting'} · arrows aim · +/- length · enter commits`;
+    status.textContent = `aim ${elevation > 0 ? '↑' : elevation < 0 ? '↓' : '→'} ${Math.abs(elevation)}° · ${ghost.matched ? 'matched leg · ' : ''}${this.keyboardAim.length.toFixed(2)} m · ${ghost.irl ? 'IRL fitting' : 'not a catalogue fitting'} · arrows aim · M matches · +/- length · enter commits`;
     return true;
   }
 
