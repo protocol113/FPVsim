@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { gate } from '../../course';
+import { arch, gate } from '../../course';
 import {
-  createTrackPackage, parseTrackPackage, validCourse, validStructures, TRACK_PACKAGE_VERSION,
+  createTrackPackage, parseTrackPackage, validAuthoredRace, validCourse, validStructures,
+  TRACK_PACKAGE_VERSION,
 } from '../../track-package';
+import { definitionFromAuthoredRace, deriveRaceDefinition } from '../../../race/tracker';
 import { DEFAULT_TERRAIN } from '../../terrain';
 import { SnapBuildSession, quatFromTo, type BuildRay, type GroundHit } from '../builder-controller';
 import { compileStructure, compileStructures, fabricItem } from '../compile';
@@ -288,6 +290,80 @@ describe('fabric: face pick → toggle → real colliders', () => {
     // skew one corner: still planar-ish, no longer rectangular
     [...structure.junctions.values()][0].position[0] += 0.4;
     expect(fabricItem(structure, structure.fabricFaces[0], () => 0)).toBeNull();
+  });
+});
+
+describe('race: snap fabric gates are directional checkpoints', () => {
+  const ALONG_X: Quat = [0, 0, -Math.SQRT1_2, Math.SQRT1_2];
+
+  function fabricGateSession(): SnapBuildSession {
+    resetJunctionCounter();
+    const s = emptyStructure('st9', { pos: [0, 0, -20], quat: [0, 0, 0, 1] });
+    const S = 3;
+    const ops: GraphOp[] = [
+      { kind: 'addPipe', pipe: { id: 'p90', length: S, diameter: PVC.diameter, pose: { pos: [0, 0, 0], quat: ALONG_X } } },
+      { kind: 'addPipe', pipe: { id: 'p91', length: S, diameter: PVC.diameter, pose: { pos: [S / 2, S / 2, 0], quat: [0, 0, 0, 1] } } },
+      { kind: 'addPipe', pipe: { id: 'p92', length: S, diameter: PVC.diameter, pose: { pos: [0, S, 0], quat: ALONG_X } } },
+      { kind: 'addPipe', pipe: { id: 'p93', length: S, diameter: PVC.diameter, pose: { pos: [-S / 2, S / 2, 0], quat: [0, 0, 0, 1] } } },
+      { kind: 'connect', socketA: 'p90:end0', socketB: 'p93:end0' },
+      { kind: 'connect', socketA: 'p90:end1', socketB: 'p91:end0' },
+      { kind: 'connect', socketA: 'p91:end1', socketB: 'p92:end1' },
+      { kind: 'connect', socketA: 'p92:end0', socketB: 'p93:end1' },
+    ];
+    applyOps(s, ops);
+    const session = new SnapBuildSession();
+    session.load(JSON.parse(JSON.stringify([serializeStructure(s)])));
+    session.apply(session.planFabric({ origin: [0, 1.5, -15], dir: [0, 0, -1] })!);
+    return session;
+  }
+
+  it('compiles gate fabric as a raceable type-gate item', () => {
+    const session = fabricGateSession();
+    const gateItem = compileStructure(session.all()[0]).find((item) => item.id!.startsWith('snap_fab_'))!;
+    expect(gateItem.type).toBe('gate');
+    expect(gateItem.aperture).toBeDefined();
+  });
+
+  it('an authored route may reference a snap gate id — with structure scope only', () => {
+    const session = fabricGateSession();
+    const structures = session.serializeAll();
+    const snapGateId = compileStructure(session.all()[0]).find((item) => item.type === 'gate')!.id!;
+    const course = [arch(0, -12, 0)];
+    const identified = course.map((item, i) => ({ ...item, id: `obj_startline000000${i}` }));
+    const race = {
+      laps: 2, checkpointIds: [identified[0].id!, snapGateId],
+      startGrid: { slots: 4, spacingM: 1.5, setbackM: 4 },
+    };
+    expect(validAuthoredRace(race, identified, structures)).toBe(true);
+    expect(validAuthoredRace(race, identified)).toBe(false); // no structures, unknown id
+
+    const track = createTrackPackage('pvc race', identified, undefined, race, DEFAULT_TERRAIN, structures);
+    const parsed = parseTrackPackage(JSON.parse(JSON.stringify(track)));
+    expect(parsed.race?.checkpointIds).toContain(snapGateId);
+  });
+
+  it('builds a race definition whose checkpoint sits in the fabric aperture', () => {
+    const session = fabricGateSession();
+    const compiled = compileStructure(session.all()[0]);
+    const snapGate = compiled.find((item) => item.type === 'gate')!;
+    const course = [{ ...arch(0, -12, 0), id: 'obj_startline0000000' }, ...compiled];
+    const definition = definitionFromAuthoredRace(course, {
+      laps: 2, checkpointIds: ['obj_startline0000000', snapGate.id!],
+      startGrid: { slots: 4, spacingM: 1.5, setbackM: 4 },
+    });
+    expect(definition).not.toBeNull();
+    const checkpoint = definition!.checkpoints[1];
+    expect(checkpoint.position[1]).toBeCloseTo(1.5, 3); // aperture centre height
+    expect(checkpoint.position[2]).toBeCloseTo(-20, 3);
+    expect(checkpoint.width).toBeCloseTo(snapGate.aperture!.width, 6);
+  });
+
+  it('the automatic route never adopts derived snap gates', () => {
+    const session = fabricGateSession();
+    const compiled = compileStructure(session.all()[0]);
+    const course = [arch(0, -12, 0), gate(0, -30, 0, 1.5), ...compiled];
+    const definition = deriveRaceDefinition(course);
+    expect(definition!.checkpoints).toHaveLength(2); // arch + authored gate only
   });
 });
 

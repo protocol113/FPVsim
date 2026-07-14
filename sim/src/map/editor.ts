@@ -61,6 +61,7 @@ export class TrackEditor {
   private buildMode = false;
   private hoverSocketId: string | null = null;
   private lastBuildPick: { ray: { origin: [number, number, number]; dir: [number, number, number] }; ground: { x: number; y: number; z: number } | null } | null = null;
+  private compiledSnapItems: CourseItem[] = [];
   private terrainField: TerrainField | null = null;
   private terrainFieldKey: TerrainSettings | null = null;
 
@@ -124,6 +125,7 @@ export class TrackEditor {
     this.canvas = this.root.querySelector('#te-canvas')!;
     this.viewport = new TrackEditorViewport(this.canvas, {
       select: (index, additive) => this.select3D(index, additive),
+      selectSnap: (id) => this.selectSnap3D(id),
       place: (x, z) => this.place3D(x, z),
       transform: (updates) => this.transform3D(updates),
       buildHover: (pick) => this.buildHover3D(pick),
@@ -509,9 +511,37 @@ export class TrackEditor {
     }[planned.kind];
   }
 
+  /** Route authoring accepts derived snap fabric gates as ordered checkpoints. */
+  private selectSnap3D(id: string): void {
+    const status = this.root.querySelector('#te-status')!;
+    if (!this.routeMode) {
+      status.textContent = 'PVC structures are edited in BUILD PVC mode · in route authoring they can be checkpoints';
+      return;
+    }
+    if (!this.race) return;
+    const item = this.compiledSnapItems.find((entry) => entry.id === id);
+    if (!item) return;
+    if (this.race.checkpointIds.length === 0) {
+      status.textContent = 'the route must begin with a start / finish arch';
+      return;
+    }
+    if (item.type !== 'gate' || !item.aperture) {
+      status.textContent = 'only fabric gates with an open aperture can be race checkpoints — press F on a face in build mode';
+      return;
+    }
+    if (this.race.checkpointIds.includes(id)) {
+      status.textContent = 'that checkpoint is already in the route';
+      return;
+    }
+    this.race.checkpointIds.push(id);
+    this.syncRaceFields(); this.draw();
+    status.textContent = `gate ${this.race.checkpointIds.length - 1} added · PVC fabric gate`;
+  }
+
   /** Structures render whether or not build mode is active (they are track). */
   private refreshBuild(): void {
     const items = this.buildSession.all().flatMap((structure) => compileStructure(structure, this.heightAt));
+    this.compiledSnapItems = items;
     this.viewport.renderBuildItems(items);
     this.viewport.renderBuildSockets(this.buildMode
       ? this.buildSession.openSockets().map((socket) => ({ socketId: socket.socketId, pos: socket.pos, kind: socket.kind }))

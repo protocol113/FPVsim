@@ -30,6 +30,8 @@ export interface BuildSocketView {
 
 export interface EditorViewportCallbacks {
   select(index: number, additive: boolean): void;
+  /** A derived snap-structure item was clicked in normal mode (route authoring). */
+  selectSnap(id: string): void;
   place(x: number, z: number): void;
   transform(updates: readonly EditorTransformUpdate[]): void;
   buildHover(pick: BuildPick): void;
@@ -169,6 +171,7 @@ export class TrackEditorViewport {
       const group = new THREE.Group();
       group.position.set(item.position[0], terrainConformedY(item.position, this.terrain), item.position[2]);
       group.quaternion.set(...itemQuaternion(item));
+      group.userData.snapId = item.id;
       const color = item.id?.startsWith('snap_fab_') ? 0xe8622a // fabric = gate orange
         : item.id?.startsWith('snap_fit_') ? 0x9aa7b0 : 0xe8e4da; // fittings darker than pipe white
       for (const spec of item.colliders) {
@@ -177,6 +180,7 @@ export class TrackEditorViewport {
           : new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height, 10);
         const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color }));
         mesh.position.set(...spec.center);
+        mesh.userData.snapId = item.id;
         group.add(mesh);
       }
       this.buildContent.add(group);
@@ -546,7 +550,9 @@ export class TrackEditorViewport {
       if (hit) this.callbacks.place(hit.point.x, hit.point.z);
       return;
     }
-    const hits = this.raycaster.intersectObjects(this.content.children, true);
+    const hits = this.raycaster.intersectObjects([...this.content.children, ...this.buildContent.children], true);
+    const snapId = hits.length ? hits[0].object.userData.snapId as string | undefined : undefined;
+    if (snapId) { this.callbacks.selectSnap(snapId); return; }
     const index = hits.length ? Number(hits[0].object.userData.index) : -1;
     this.callbacks.select(Number.isFinite(index) ? index : -1, event.shiftKey);
   }

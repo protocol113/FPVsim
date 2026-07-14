@@ -130,6 +130,8 @@ export function deriveStartGridPoses(definition: RaceDefinition, grid: AuthoredR
  * Conservative automatic route for legacy/editor tracks without authored race
  * metadata: first arch is start/finish, following gates are the lap, and a
  * second arch begins another circuit rather than silently joining both.
+ * Derived snap-structure gates (ids `snap_…`) never join automatically —
+ * their append order is arbitrary; racing them requires an authored route.
  */
 export function deriveRaceDefinition(course: readonly CourseItem[], name = 'Race'): RaceDefinition | null {
   const start = course.findIndex((item) => item.type === 'arch');
@@ -139,6 +141,7 @@ export function deriveRaceDefinition(course: readonly CourseItem[], name = 'Race
   if (startCheckpoint) checkpoints.push(startCheckpoint);
   for (let i = start + 1; i < course.length; i++) {
     if (course[i].type === 'arch') break;
+    if (course[i].id?.startsWith('snap_')) continue;
     const checkpoint = checkpointFromItem(course[i], i);
     if (checkpoint) checkpoints.push(checkpoint);
   }

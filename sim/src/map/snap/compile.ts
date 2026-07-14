@@ -125,15 +125,18 @@ export function fabricItem(structure: Structure, face: FabricFace, heightAt: Hei
     colliders.push({ kind: 'box', center: [0, 0, 0], size: [width, height, FABRIC_THICKNESS] });
   }
   const { pos, quat: worldQuat } = worldPose(structure, centerLocal, quat);
+  const gate = face.pattern === 'gate' && width > 3 * band && height > 3 * band;
   return {
     id: `snap_fab_${structure.id}_${face.id}`,
-    type: 'wall',
+    // A fabric ring with an open aperture is a real, raceable directional
+    // gate — type 'gate' + aperture makes the existing RaceTracker time it.
+    type: gate ? 'gate' : 'wall',
     position: clearancePos(pos, heightAt),
     yaw: yawOf(worldQuat),
     rotation: worldQuat,
     size: Math.max(width, height),
     colliders,
-    ...(face.pattern === 'gate' && width > 3 * band && height > 3 * band
+    ...(gate
       ? { aperture: { width: width - 2 * band, height: height - 2 * band, center: [0, 0, 0] as [number, number, number] } }
       : {}),
   };

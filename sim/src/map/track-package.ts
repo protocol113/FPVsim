@@ -1,6 +1,7 @@
 import {
   COURSE_ASSET_CATALOG, cloneCourse, type ColliderSpec, type CourseAssetId, type CourseItem,
 } from './course';
+import { compileStructures } from './snap/compile';
 import { isSnapStructureJSON, type SnapStructureJSON } from './snap/serialize';
 import { DEFAULT_TERRAIN, isTerrainSettings, type TerrainSettings } from './terrain';
 
@@ -126,7 +127,10 @@ export function validCourse(value: unknown): value is CourseItem[] {
   });
 }
 
-export function validAuthoredRace(value: unknown, course: readonly CourseItem[]): value is AuthoredRace {
+export function validAuthoredRace(
+  value: unknown, course: readonly CourseItem[],
+  structures: readonly SnapStructureJSON[] = [],
+): value is AuthoredRace {
   if (!value || typeof value !== 'object') return false;
   const race = value as Partial<AuthoredRace>;
   if (!Number.isInteger(race.laps) || race.laps! < 1 || race.laps! > 99) return false;
@@ -138,7 +142,11 @@ export function validAuthoredRace(value: unknown, course: readonly CourseItem[])
     || new Set(race.checkpointIds).size !== race.checkpointIds.length) return false;
   const courseIds = course.map((item) => item.id);
   if (courseIds.some((id) => typeof id !== 'string') || new Set(courseIds).size !== course.length) return false;
-  const byId = new Map(course.map((item) => [item.id, item]));
+  // Snap fabric gates are raceable checkpoints; a route may reference their
+  // derived ids, so validity is judged against the same combined scope every
+  // consumer (worker, relay) actually races on.
+  const combined = structures.length > 0 ? [...course, ...compileStructures(structures)] : course;
+  const byId = new Map(combined.map((item) => [item.id, item]));
   return race.checkpointIds.every((id, index) => {
     if (typeof id !== 'string') return false;
     const item = byId.get(id);
@@ -191,15 +199,15 @@ export function parseTrackPackage(value: unknown): TrackPackage {
   if (!validDate(raw.createdAt) || !validDate(raw.updatedAt)) throw new Error('invalid track timestamp');
   if (!validCourse(raw.course)) throw new Error('invalid track geometry');
   const course = identifyCourse(raw.course);
-  const race = (typeof raw.version === 'number' && raw.version >= 2)
-    && raw.race !== null && raw.race !== undefined
-    ? (validAuthoredRace(raw.race, course) ? cloneRace(raw.race) : (() => { throw new Error('invalid race definition'); })())
-    : null;
   const structures = (typeof raw.version === 'number' && raw.version >= 8)
     && raw.structures !== undefined
     ? (validStructures(raw.structures) ? cloneStructures(raw.structures)
       : (() => { throw new Error('invalid snap structures'); })())
     : [];
+  const race = (typeof raw.version === 'number' && raw.version >= 2)
+    && raw.race !== null && raw.race !== undefined
+    ? (validAuthoredRace(raw.race, course, structures) ? cloneRace(raw.race) : (() => { throw new Error('invalid race definition'); })())
+    : null;
   return {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION, id: raw.id,
     name: cleanName(raw.name), createdAt: raw.createdAt, updatedAt: raw.updatedAt,
@@ -221,9 +229,9 @@ export function createTrackPackage(
 ): TrackPackage {
   if (!validCourse(course)) throw new Error('invalid track geometry');
   const identified = identifyCourse(course);
-  if (race && !validAuthoredRace(race, identified)) throw new Error('invalid race definition');
-  if (!isTerrainSettings(terrain)) throw new Error('invalid terrain');
   if (!validStructures([...structures])) throw new Error('invalid snap structures');
+  if (race && !validAuthoredRace(race, identified, structures)) throw new Error('invalid race definition');
+  if (!isTerrainSettings(terrain)) throw new Error('invalid terrain');
   const now = new Date().toISOString();
   return {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION,
