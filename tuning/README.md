@@ -70,12 +70,25 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `poweredDiskDragCdA` | 0 | m² | Retired powered axial-drag approximation. Keep zero for every model: large values can falsely arrest downward momentum while pitched forward. Top speed is fitted with one-sided prop unloading instead. |
 
 ### "Battery feels wrong" — sag & endurance
+2-RC LiPo model: sag = instant ohmic part (per amp, right now) + two
+polarization parts that BUILD under sustained amp load and relax after.
+Feel-language: "pack feels tired / sags on every punch" → raise `cellR0`.
+"Sag builds too fast on long straights" → raise `batteryTau2S` (slower build)
+or lower `cellR2` (less total droop). "Voltage cliff at the end too
+soft/harsh" → `lowSocRScale` / `lowSocKnee`.
+
 | Param | Default | Units | Effect |
 |---|---|---|---|
-| `batteryR0` | 0.035 | Ω | Instant sag per amp. Higher = punches pull the pack down harder (soft/tired pack feel). |
-| `batteryR1` / `batteryC1` | 0.01 / 1.0 | Ω / F | Slow-recovery sag component (τ = 10 ms·… seconds-scale droop under sustained load). |
-| `batteryCapacityAh` | 1.4 | Ah | Endurance. |
+| `cellR0` | 0.002 | Ω/cell | Instant sag per amp. Fresh 120C race cell ≈ 0.002; tired pack 0.004+. |
+| `packWiringR` | 0.008 | Ω | Fixed wiring/connector/ESC path (doesn't age with the pack). |
+| `cellR1` + `batteryTau1S` | 0.0011 / 1.5 | Ω/cell / s | Charge-transfer polarization: sag that appears over ~1–2 s of load. |
+| `cellR2` + `batteryTau2S` | 0.0024 / 22 | Ω/cell / s | Diffusion polarization: the slow droop through a long full-throttle pull, and the slow partial recovery after. |
+| `lowSocRScale` / `lowSocKnee` | 2.5 / 0.25 | – | Resistance climb as the pack empties (end-of-pack sag cliff). |
+| `batteryCapacityAh` | 1.4 | Ah | Endurance (also sets how fast sustained amps eat SoC). |
 | `batteryCells` | 6 | – | Pack voltage (with Kv sets the whole power envelope). |
+
+OCV vs charge is a fixed real-LiPo curve (flat ≈3.79 V/cell mid-pack, cliff
+below ~15%), anchored by `cellVoltageFull`/`cellVoltageEmpty` (4.20/3.30).
 
 ### "Ground behavior" 
 | Param | Default | Units | Effect |
@@ -195,5 +208,8 @@ Each `session-<n>.json`: timestamp, flight duration, full param snapshot,
 ## Reference numbers (defaults)
 
 Hover ≈ 30% throttle · punch-out spool τ ≈ 15 ms · full-stick roll = 670°/s
-(ACTUAL rates 20/54/67) · motors-off terminal dive ≈ 160 km/h · 6S sags
-25.2 V → ~16 V on a full-throttle punch.
+(ACTUAL rates 20/54/67) · motors-off terminal dive ≈ 160 km/h · fresh 6S
+race pack: brief spool spikes dip a couple of volts for tens of ms, steady
+full throttle sits ~2–2.5 V down, and a >5 s continuous pull droops
+progressively further (diffusion + charge burn); sag deepens sharply below
+~25% charge.

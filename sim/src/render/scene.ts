@@ -26,6 +26,8 @@ export interface RenderSettings {
   fisheyeStrength: number;
   lensProfile: LensProfileId;
   autoQuality: boolean;
+  /** Betaflight OSD overlay (drawn by the real osd.c in the FC). */
+  osdEnabled: boolean;
 }
 
 export const defaultRenderSettings: RenderSettings = {
@@ -35,6 +37,7 @@ export const defaultRenderSettings: RenderSettings = {
   fisheyeStrength: 1,
   lensProfile: 'foxeer-cl1213-8mp',
   autoQuality: true,
+  osdEnabled: true,
 };
 
 export class SimRenderer {
@@ -51,6 +54,7 @@ export class SimRenderer {
   private lensOverlay: HTMLDivElement;
   private postTarget!: THREE.WebGLRenderTarget;
   private postMaterial!: THREE.ShaderMaterial;
+  private osdTexture: THREE.CanvasTexture | null = null;
   private postScene = new THREE.Scene();
   private postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private courseAssets!: CourseAssets;
@@ -178,6 +182,8 @@ export class SimRenderer {
         uDefocus: { value: 0 },
         uSignalQuality: { value: 1 },
         uSignalTime: { value: 0 },
+        tOsd: { value: null },
+        uOsdOn: { value: 0 },
       },
       vertexShader: `varying vec2 vUv;
         void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}`,
@@ -185,8 +191,9 @@ export class SimRenderer {
         varying vec2 vUv;
         uniform sampler2D tScene;
         uniform vec4 uIntrinsics,uDistortion;
-        uniform float uStretch,uStrength,uTanHalfFov,uAspect,uCrack,uDefocus,uSignalQuality,uSignalTime;
+        uniform float uStretch,uStrength,uTanHalfFov,uAspect,uCrack,uDefocus,uSignalQuality,uSignalTime,uOsdOn;
         uniform vec2 uTexel;
+        uniform sampler2D tOsd;
         float seg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
         vec3 sceneSample(vec2 uv){
           if(uDefocus<.001)return texture2D(tScene,uv).rgb;
@@ -218,6 +225,13 @@ export class SimRenderer {
           vec3 finalColor;
           if((edge+glass)*uCrack>.01){vec2 ca=facetDir*uTexel*(1.5+5.*uCrack);finalColor.r=sceneSample(uv+ca).r;finalColor.g=sceneSample(uv).g;finalColor.b=sceneSample(uv-ca).b;}
           else finalColor=sceneSample(uv);
+          // Betaflight OSD: mixed onto the camera image after the lens (the
+          // FC overlays clean video), before analog-link degradation (the
+          // OSD rides the same VTX signal, so noise/bursts hit it too).
+          if(uOsdOn>.5){
+            vec4 osd=texture2D(tOsd,vUv);
+            finalColor=mix(finalColor,osd.rgb,osd.a);
+          }
           // Optional analog link damage stays in this existing full-screen
           // pass. The uniform branch is exactly bypassed for a clean link.
           if(uSignalQuality<.999){
@@ -275,6 +289,26 @@ export class SimRenderer {
   setVideoSignal(quality: number, timeS: number): void {
     this.postMaterial.uniforms.uSignalQuality.value = Math.max(0, Math.min(1, quality));
     this.postMaterial.uniforms.uSignalTime.value = timeS;
+  }
+
+  /** Attach the Betaflight OSD overlay canvas (render/osd.ts draws it). */
+  setOsdCanvas(canvas: HTMLCanvasElement): void {
+    this.osdTexture?.dispose();
+    this.osdTexture = new THREE.CanvasTexture(canvas);
+    this.osdTexture.generateMipmaps = false;
+    this.osdTexture.minFilter = THREE.LinearFilter;
+    this.osdTexture.magFilter = THREE.LinearFilter;
+    this.postMaterial.uniforms.tOsd.value = this.osdTexture;
+    this.postMaterial.uniforms.uOsdOn.value = 1;
+  }
+
+  /** Call after the OSD canvas repainted so the GPU re-uploads it. */
+  osdCanvasUpdated(): void {
+    if (this.osdTexture) this.osdTexture.needsUpdate = true;
+  }
+
+  setOsdEnabled(on: boolean): void {
+    this.postMaterial.uniforms.uOsdOn.value = on && this.osdTexture ? 1 : 0;
   }
 
   /** Configure FPV camera mount in body-NED coordinates [forward,right,down]. */
