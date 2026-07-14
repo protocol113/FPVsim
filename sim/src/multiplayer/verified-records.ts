@@ -1,9 +1,11 @@
+import type { AircraftProfileId } from '../physics/aircraft-components';
+
 export interface VerifiedRecord {
   id: string;
   configurationHash: string;
   trackHash: string;
   trackName: string;
-  aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11';
+  aircraft: AircraftProfileId;
   raceMode: 'qualify' | 'time-trial' | 'race';
   laps: number;
   pilotName: string;
@@ -34,7 +36,7 @@ function validRecord(value: unknown, configurationHash: string): value is Verifi
     && row.configurationHash === configurationHash
     && typeof row.trackHash === 'string' && /^[a-f0-9]{64}$/.test(row.trackHash)
     && typeof row.trackName === 'string' && row.trackName.length > 0 && row.trackName.length <= 80
-    && ['justin-5', 'multigp-pro-7', 'aer-elite-11'].includes(row.aircraft ?? '')
+    && ['justin-5', 'multigp-pro-7', 'aer-elite-11', 'ozr-5x'].includes(row.aircraft ?? '')
     && ['qualify', 'time-trial', 'race'].includes(row.raceMode ?? '')
     && Number.isInteger(row.laps) && row.laps! >= 1 && row.laps! <= 99
     && typeof row.pilotName === 'string' && row.pilotName.length > 0 && row.pilotName.length <= 24

@@ -6,17 +6,20 @@ import {
   AER_INERTIA_FEEL_SCALE,
   AER_MASS_MODEL,
   AER_OFFICIAL_FC_TUNE,
+  AIRCRAFT_COMPONENTS,
+  AIRCRAFT_LOADOUTS,
   FC_TUNE_SETTING_NAMES,
   resolveAircraftParams,
 } from '../aircraft';
 import { QuadDynamics } from '../quad';
 
 describe('aircraft profiles', () => {
-  it('defines three complete independent parameter sets', () => {
+  it('defines four complete independent parameter sets', () => {
     expect(AIRCRAFT_PROFILE_LIST.map((p) => p.id)).toEqual([
       'justin-5',
       'multigp-pro-7',
       'aer-elite-11',
+      'ozr-5x',
     ]);
     const keys = Object.keys(AIRCRAFT_PROFILES['justin-5'].params).sort();
     for (const p of AIRCRAFT_PROFILE_LIST) {
@@ -25,6 +28,45 @@ describe('aircraft profiles', () => {
       expect(p.params.cT).toBeGreaterThan(0);
       expect(p.params.inertia.every((v) => v > 0)).toBe(true);
     }
+  });
+
+  it('preserves every pre-component runtime parameter exactly', () => {
+    const hash = (value: string): string => {
+      let result = 0xcbf29ce484222325n;
+      for (let i = 0; i < value.length; i++) {
+        result ^= BigInt(value.charCodeAt(i));
+        result = BigInt.asUintN(64, result * 0x100000001b3n);
+      }
+      return result.toString(16).padStart(16, '0');
+    };
+    expect(hash(JSON.stringify(AIRCRAFT_PROFILES['justin-5'].params))).toBe('c9d57e9ca118768b');
+    expect(hash(JSON.stringify(AIRCRAFT_PROFILES['multigp-pro-7'].params))).toBe('37cdd384dfebda54');
+    expect(hash(JSON.stringify(AIRCRAFT_PROFILES['aer-elite-11'].params))).toBe('a9ddece97bc53585');
+  });
+
+  it('resolves each model from reusable component references with provenance', () => {
+    for (const profile of AIRCRAFT_PROFILE_LIST) {
+      const loadout = AIRCRAFT_LOADOUTS[profile.id];
+      expect(AIRCRAFT_COMPONENTS.frames[loadout.components.frame].evidence.reference).toBeTruthy();
+      expect(AIRCRAFT_COMPONENTS.motors[loadout.components.motor].evidence.reference).toBeTruthy();
+      expect(AIRCRAFT_COMPONENTS.props[loadout.components.prop].evidence.reference).toBeTruthy();
+      expect(AIRCRAFT_COMPONENTS.escs[loadout.components.esc].evidence.reference).toBeTruthy();
+      expect(AIRCRAFT_COMPONENTS.batteries[loadout.components.battery].evidence.reference).toBeTruthy();
+      expect(profile.fingerprint).toMatch(/^loadout-v1-[0-9a-f]{16}$/);
+    }
+  });
+
+  it('keeps extracted OZR contradictions explicit and uses duplicated numeric values', () => {
+    const ozr = AIRCRAFT_PROFILES['ozr-5x'];
+    expect(ozr.components).toEqual({
+      frame: 'velocidrone-frame-501', motor: 'vd-emax-mt2204', prop: 'vd-gemfan-5045',
+      esc: 'vd-simonk-12a', battery: 'vd-cnhl-4s-1300',
+    });
+    expect(ozr.params.batteryCells).toBe(4);
+    expect(ozr.params.batteryCapacityAh).toBe(1.3);
+    expect(ozr.params.motorKvRpmPerVolt).toBe(2500);
+    expect(ozr.params.propRadius).toBeCloseTo(0.0635);
+    expect(ozr.description).toContain('provisional');
   });
 
   it('keeps profile arrays isolated and applies tuning overrides last', () => {

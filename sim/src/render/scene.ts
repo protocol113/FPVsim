@@ -17,6 +17,7 @@ import {
 } from '../map/terrain';
 import { LENS_PROFILES, type LensProfileId } from './lensProfiles';
 import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from '../physics/wind';
+import type { AircraftProfileId } from '../physics/aircraft-components';
 import { DEFAULT_RESOLUTION_SCALE, effectivePixelRatio } from './render-quality';
 
 export interface RenderSettings {
@@ -495,7 +496,7 @@ export class SimRenderer {
   /** Presentation-only remote aircraft. Never participates in local collision/physics. */
   setRemotePilotPose(
     id: string, pos: ArrayLike<number>, quat: ArrayLike<number>,
-    aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11', stale = false, opacity = 0.9,
+    aircraft: AircraftProfileId, stale = false, opacity = 0.9,
   ): void {
     let mesh = this.remotePilots.get(id);
     if (!mesh) {
@@ -523,7 +524,7 @@ export class SimRenderer {
   }
 
   private buildRemoteAircraft(
-    id: string, aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11',
+    id: string, aircraft: AircraftProfileId,
   ): THREE.Mesh {
     const span = aircraft === 'aer-elite-11' ? 0.58 : aircraft === 'multigp-pro-7' ? 0.39 : 0.23;
     const thickness = span * 0.055;

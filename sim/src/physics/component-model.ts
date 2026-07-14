@@ -217,8 +217,9 @@ export function resolveComponentLoadout<Id extends string>(
 
   const fingerprintSource = stableValue({
     schema: 1,
-    definition,
-    components: { frame, motor, prop, esc, battery },
+    loadoutId: definition.id,
+    componentIds: definition.components,
+    fc: definition.fc,
     params,
   });
   return {

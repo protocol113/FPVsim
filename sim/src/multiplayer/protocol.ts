@@ -1,4 +1,5 @@
 import { isTerrainSettings, type TerrainSettings } from '../map/terrain';
+import type { AircraftProfileId } from '../physics/aircraft-components';
 import type { BatteryMode } from '../physics/battery-mode';
 
 export const MULTIPLAYER_PROTOCOL_VERSION = 13;
@@ -22,7 +23,7 @@ export interface LobbyRules {
   raceMode: 'practice' | 'qualify' | 'time-trial' | 'race';
   laps: number;
   gridSlots: number;
-  aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11';
+  aircraft: AircraftProfileId;
   batteryMode: BatteryMode;
   terrain: TerrainSettings;
   damage: {
@@ -172,7 +173,7 @@ export function isLobbyRules(value: unknown): value is LobbyRules {
     && ['practice', 'qualify', 'time-trial', 'race'].includes(String(v.raceMode))
     && integer(v.laps, 1, 99)
     && integer(v.gridSlots, 1, MAX_ROOM_PILOTS)
-    && ['justin-5', 'multigp-pro-7', 'aer-elite-11'].includes(String(v.aircraft))
+    && ['justin-5', 'multigp-pro-7', 'aer-elite-11', 'ozr-5x'].includes(String(v.aircraft))
     && ['realistic', 'ideal', 'lap-two'].includes(String(v.batteryMode))
     && Boolean(terrain) && isTerrainSettings(terrain)
     && Boolean(damage) && typeof damage!.enabled === 'boolean'

@@ -21,7 +21,7 @@ interface SpeedResult {
   pitchDeg: number;
 }
 
-const VELOCIDRONE_REFERENCE_KMH: Readonly<Record<AircraftProfile['id'], number>> = {
+const VELOCIDRONE_REFERENCE_KMH: Readonly<Partial<Record<AircraftProfile['id'], number>>> = {
   'justin-5': 87 * 1.609344,
   'multigp-pro-7': 71 * 1.609344,
   'aer-elite-11': 76 * 1.609344,
@@ -119,8 +119,10 @@ describe('full-throttle level straight-line speed characterization', () => {
     console.table(results);
     for (const result of results) {
       const reference = VELOCIDRONE_REFERENCE_KMH[result.id as AircraftProfile['id']];
-      expect(result.maxKmh).toBeGreaterThan(reference * 0.95);
-      expect(result.maxKmh).toBeLessThan(reference * 1.05);
+      if (reference !== undefined) {
+        expect(result.maxKmh).toBeGreaterThan(reference * 0.95);
+        expect(result.maxKmh).toBeLessThan(reference * 1.05);
+      }
       expect(result.finalKmh).toBeGreaterThan(20);
       expect(Number.isFinite(result.finalAccelMs2)).toBe(true);
     }
