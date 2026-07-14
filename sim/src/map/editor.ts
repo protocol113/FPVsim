@@ -401,7 +401,7 @@ export class TrackEditor {
     const routeOrder = new Map((this.race?.checkpointIds ?? []).map((id, index) => [id, index]));
     this.viewport.sync(this.course, this.selectedSet, this.selected, routeOrder);
     this.refreshBuild();
-    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.buildMode ? 'BUILD: GROUND=NEW · SOCKET/CORNER=ANCHOR · AIM+CLICK=PIPE · ARROWS=SNAP-AIM+ENTER · F=FABRIC · SHIFT-CLICK=REMOVE · ESC=RELEASE' :this.routeMode ? 'ROUTE: CLICK START ARCH, THEN GATES IN FLOWN ORDER' : this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
+    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.buildMode ? 'BUILD: GROUND=NEW · SOCKET/CORNER=ANCHOR · AIM+CLICK=PIPE · ARROWS=SNAP-AIM+ENTER · ⌘Z/⇧⌘Z=UNDO/REDO · F=FABRIC · SHIFT-CLICK=REMOVE · ESC=RELEASE' :this.routeMode ? 'ROUTE: CLICK START ARCH, THEN GATES IN FLOWN ORDER' : this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
   }
 
   private select3D(index: number, additive: boolean): void {
@@ -458,7 +458,20 @@ export class TrackEditor {
     this.selectedSet = new Set(snapshot.selected.filter((i) => i >= 0 && i < this.course.length));
     this.selected = [...this.selectedSet].at(-1) ?? -1;
     this.buildSession.load(snapshot.structures ?? []);
+    // History replaces the graph wholesale. Never let an aim/hover created
+    // against the previous graph survive and commit on the next click.
+    this.keyboardAim = null;
+    this.keyboardAimClient = null;
+    this.lastMouseGhost = null;
+    this.lastBuildPick = null;
+    this.hoverSocketId = null;
+    this.pendingFarPlant = null;
+    this.placingGroup = null;
+    this.viewport.updateBuildGhost(null);
+    this.viewport.updateFaceHighlight(null, false);
     this.syncFields(); this.draw();
+    const pipes = this.buildSession.all().reduce((total, structure) => total + structure.pipes.size, 0);
+    this.root.querySelector('#te-status')!.textContent = `history restored · ${pipes} PVC pipe${pipes === 1 ? '' : 's'} · ⌘Z undo · ⇧⌘Z redo`;
   }
 
   // --- snap builder (PVC structures) -----------------------------------------
