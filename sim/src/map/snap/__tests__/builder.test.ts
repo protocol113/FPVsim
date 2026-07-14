@@ -154,6 +154,45 @@ describe('snap build session: pointer → ghost → ops', () => {
     expect(session.isEmpty).toBe(true);
   });
 
+  it('treats a socket stranded in a legacy one-member junction as open', () => {
+    const { session, structure } = groundedSession();
+    structure.junctions.set('legacy-artifact', {
+      id: 'legacy-artifact', position: [0, 1, 0], socketIds: ['p1:end1'],
+    });
+    const marker = session.openSockets().find((entry) => entry.socketId === 'p1:end1');
+    expect(marker).toMatchObject({ kind: 'end', structureId: structure.id });
+    expect(session.plan(rayTo([0, 1, 0]), GROUND)).toMatchObject({
+      kind: 'anchor', socketId: 'p1:end1', structureId: structure.id,
+    });
+  });
+
+  it('prefers a short overlapping stub when pipe picks are within 2 cm', () => {
+    const { session, structure } = groundedSession();
+    structure.pipes.set('short-stub', {
+      id: 'short-stub', length: 0.2, diameter: PVC.diameter,
+      pose: { pos: [0, 0.5, 0], quat: [0, 0, 0, 1] },
+    });
+    expect(session.pickPipe(rayTo([0, 0.5, 0]))).toMatchObject({ pipeId: 'short-stub' });
+  });
+
+  it('deleting an L beam restores the post top as a selectable anchor', () => {
+    const session = new SnapBuildSession();
+    session.apply(session.plan(rayTo([0, 0, 0]), GROUND)!);
+    session.apply(session.plan(rayTo([0, 1, 0]), GROUND)!);
+    session.apply(session.plan({ origin: [1.5, 5, 0], dir: [0, -1, 0] }, GROUND)!);
+    session.release();
+
+    const deletion = session.plan(rayTo([0.75, 1, 0]), GROUND, { delete: true });
+    expect(deletion).toMatchObject({ kind: 'delete', pipeId: 'p2' });
+    session.apply(deletion!);
+
+    const marker = session.openSockets().find((entry) => entry.socketId === 'p1:end1');
+    expect(marker).toMatchObject({ kind: 'end' });
+    expect(session.plan(rayTo([0, 1, 0]), GROUND)).toMatchObject({
+      kind: 'anchor', socketId: 'p1:end1',
+    });
+  });
+
   it('round-trips the whole session through serialized JSON', () => {
     const { session, structure } = groundedSession();
     anchoredAtTop(session, structure);

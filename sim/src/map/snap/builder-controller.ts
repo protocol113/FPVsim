@@ -235,8 +235,8 @@ export class SnapBuildSession {
     for (const s of this.structures.values()) {
       const taken = new Set<string>();
       for (const j of s.junctions.values()) {
-        for (const id of j.socketIds) taken.add(id);
         if (j.socketIds.length >= 2) {
+          for (const id of j.socketIds) taken.add(id);
           const member = [...j.socketIds].sort()[0];
           out.push({
             structureId: s.id, socketId: member,
@@ -279,13 +279,17 @@ export class SnapBuildSession {
   pickPipe(ray: BuildRay): { structureId: string; pipeId: string } | null {
     let best: { structureId: string; pipeId: string } | null = null;
     let bestD = Infinity;
+    let bestLength = Infinity;
+    const STUB_TIE = 0.02;
     for (const s of this.structures.values()) {
       for (const pipe of s.pipes.values()) {
         const a = this.socketWorld(s, { id: '', pipeId: pipe.id, kind: 'end', t: 0 });
         const b = this.socketWorld(s, { id: '', pipeId: pipe.id, kind: 'end', t: 1 });
         const d = raySegmentDistance(ray, a, b) - pipe.diameter / 2;
-        if (d < this.config.pipePickSlop && d < bestD) {
+        if (d < this.config.pipePickSlop
+          && (d < bestD - STUB_TIE || (Math.abs(d - bestD) <= STUB_TIE && pipe.length < bestLength))) {
           bestD = d;
+          bestLength = pipe.length;
           best = { structureId: s.id, pipeId: pipe.id };
         }
       }
