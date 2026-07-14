@@ -114,7 +114,11 @@ export class TrackEditorViewport {
     geometry.computeVertexNormals();
     const color = { grass: 0x244c30, 'dry-grass': 0x665c32, rock: 0x41484c, sand: 0x776642 }[settings.theme];
     this.terrainMesh.geometry = geometry;
-    this.terrainMesh.material = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
+    // Push the editor ground back in depth so floor-level slabs/decals win the
+    // depth test instead of z-fighting it (mirrors the flight renderer).
+    this.terrainMesh.material = new THREE.MeshLambertMaterial({
+      color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2,
+    });
     this.grid.visible = this.terrain.isFlat;
   }
   setSnap(increment: number): void {
@@ -208,14 +212,45 @@ export class TrackEditorViewport {
         : routeIndex === 0 ? 0x49e6ff : routeIndex !== undefined ? 0xff9f43
         : item.type === 'gate' ? 0xff7133 : item.type === 'flag' ? 0xf3f4f5
           : item.type === 'wall' ? 0x42a5d9 : item.type === 'hurdle' ? 0x9ed85d : 0xd8a85c;
-      for (const spec of item.colliders) {
-        const geometry = spec.kind === 'box'
-          ? new THREE.BoxGeometry(...spec.size)
-          : new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height, 14);
-        const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color }));
-        mesh.position.set(...spec.center);
-        mesh.userData.index = index;
-        group.add(mesh);
+      if (item.phantom) {
+        // Invisible VelociDrone direction checkpoint: pipe frame + a green
+        // (entry) / red (exit) translucent panel. Editor-only; flight never
+        // draws or collides it. Local forward is -Z, so the pilot approaches
+        // from +Z (green) and exits toward -Z (red).
+        const ap = item.aperture ?? { width: item.size, height: item.size, center: [0, item.size / 2, 0] as const };
+        const [cx, cy] = ap.center;
+        const w = ap.width, h = ap.height, t = 0.08;
+        const frameColor = selected.has(index) ? 0xfff36b : 0x9fb6c6;
+        for (const [ex, ey, sw, sh] of [
+          [cx, cy + h / 2, w + t, t], [cx, cy - h / 2, w + t, t],
+          [cx - w / 2, cy, t, h + t], [cx + w / 2, cy, t, h + t],
+        ] as const) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, t), new THREE.MeshBasicMaterial({ color: frameColor }));
+          bar.position.set(ex, ey, 0);
+          bar.userData.index = index;
+          group.add(bar);
+        }
+        const panel = (faceColor: number, faceSide: THREE.Side): THREE.Mesh => {
+          const mesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(w, h),
+            new THREE.MeshBasicMaterial({ color: faceColor, transparent: true, opacity: 0.26, side: faceSide, depthWrite: false }),
+          );
+          mesh.position.set(cx, cy, 0);
+          mesh.userData.index = index;
+          return mesh;
+        };
+        group.add(panel(0x35d84a, THREE.FrontSide)); // green faces the entry (+Z)
+        group.add(panel(0xe8433a, THREE.BackSide)); // red faces the exit (-Z)
+      } else {
+        for (const spec of item.colliders) {
+          const geometry = spec.kind === 'box'
+            ? new THREE.BoxGeometry(...spec.size)
+            : new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height, 14);
+          const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color }));
+          mesh.position.set(...spec.center);
+          mesh.userData.index = index;
+          group.add(mesh);
+        }
       }
       // Editor-only hit target: pilots naturally click the opening, not an
       // 11 cm frame tube. Transparent aperture geometry participates in

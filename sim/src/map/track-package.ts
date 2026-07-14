@@ -3,7 +3,7 @@ import {
 } from './course';
 import { DEFAULT_TERRAIN, isTerrainSettings, type TerrainSettings } from './terrain';
 
-export const TRACK_PACKAGE_VERSION = 5 as const;
+export const TRACK_PACKAGE_VERSION = 7 as const;
 export const MAX_TRACK_OBJECTS = 500;
 export const MAX_TRACK_NAME_LENGTH = 80;
 
@@ -76,6 +76,16 @@ function validRotation(value: unknown): value is [number, number, number, number
   return validVector(value, 4) && Math.abs(Math.hypot(...value) - 1) <= 0.01;
 }
 
+const MESH_NAME = /^[A-Za-z0-9 _-]{1,64}$/;
+
+function validAperture(value: unknown): value is NonNullable<CourseItem['aperture']> {
+  if (!value || typeof value !== 'object') return false;
+  const aperture = value as Partial<NonNullable<CourseItem['aperture']>>;
+  return finite(aperture.width, 200) && aperture.width! > 0.05
+    && finite(aperture.height, 200) && aperture.height! > 0.05
+    && validVector(aperture.center, 3);
+}
+
 function validCollider(value: unknown): value is ColliderSpec {
   if (!value || typeof value !== 'object') return false;
   const collider = value as Partial<ColliderSpec>;
@@ -97,6 +107,10 @@ export function validCourse(value: unknown): value is CourseItem[] {
       && finite(item.yaw, Math.PI * 200)
       && (item.rotation === undefined || validRotation(item.rotation))
       && finite(item.size, 200) && item.size > 0.05
+      && (item.mesh === undefined || (typeof item.mesh === 'string' && MESH_NAME.test(item.mesh)))
+      && (item.meshScale === undefined || (finite(item.meshScale, 200) && item.meshScale > 0.01))
+      && (item.phantom === undefined || typeof item.phantom === 'boolean')
+      && (item.aperture === undefined || validAperture(item.aperture))
       && Array.isArray(item.colliders) && item.colliders.length > 0 && item.colliders.length <= 32
       && item.colliders.every(validCollider);
   });
@@ -148,7 +162,7 @@ export function parseTrackPackage(value: unknown): TrackPackage {
     return createTrackPackage(cleanName(raw.name), raw.course);
   }
   if (raw.format !== 'fpvsim-track'
-    || ![1, 2, 3, 4, TRACK_PACKAGE_VERSION].includes(raw.version as number)) {
+    || ![1, 2, 3, 4, 5, 6, TRACK_PACKAGE_VERSION].includes(raw.version as number)) {
     throw new Error('unsupported track format');
   }
   if (typeof raw.id !== 'string' || !OBJECT_ID.test(raw.id)) throw new Error('invalid track id');

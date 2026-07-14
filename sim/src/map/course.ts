@@ -52,6 +52,33 @@ export interface CourseItem {
   colliders: ColliderSpec[];
   /** Editor factory identity; optional for legacy/directly-authored items. */
   assetId?: CourseAssetId;
+  /**
+   * A direction checkpoint that VelociDrone keeps invisible: a pass-through
+   * timing trigger, not a solid gate. During flight it is neither drawn nor
+   * collided; the editor shows it as a pipe frame with a green (entry) /
+   * red (exit) translucent panel so the authored crossing direction is
+   * visible. Still a real checkpoint — `aperture` defines its timing plane.
+   */
+  phantom?: boolean;
+  /**
+   * Real asset mesh reference (velocidrone-meshes.ts). When present and the
+   * manifest knows it, the renderer draws the GLB instead of collider-derived
+   * primitives; colliders still define physics exactly.
+   */
+  mesh?: string;
+  /**
+   * Uniform multiplier applied to the drawn `mesh` (VelociDrone instance
+   * scale). Colliders and aperture are pre-scaled at import time, so this is a
+   * visual-only factor; the manifest's `rotateX` is likewise visual-only, as
+   * colliders are already stored in the item's physics frame.
+   */
+  meshScale?: number;
+  /**
+   * Explicit race aperture in item-local space for gates whose crossing zone
+   * is not centred on the item (e.g. flag gates). Overrides the collider
+   * heuristics in race/tracker.ts.
+   */
+  aperture?: { width: number; height: number; center: [number, number, number] };
 }
 
 const d2r = (d: number): number => (d * Math.PI) / 180;
@@ -244,6 +271,7 @@ export function cloneCourse(course: readonly CourseItem[]): CourseItem[] {
     ...item,
     position: [...item.position],
     rotation: item.rotation ? [...item.rotation] : undefined,
+    aperture: item.aperture ? { ...item.aperture, center: [...item.aperture.center] } : undefined,
     colliders: item.colliders.map((c) => c.kind === 'box'
       ? { ...c, center: [...c.center], size: [...c.size] }
       : { ...c, center: [...c.center] }),

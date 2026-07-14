@@ -13,6 +13,7 @@
  */
 import { SeqlockWriter } from '../sab/seqlock';
 import { RC_CHANNELS } from '../sab/layout';
+import { mergeProfileStores, pullGamepadProfiles, pushGamepadProfiles } from './profile-sync';
 
 export interface ChannelCal {
   axis: number;
@@ -71,6 +72,32 @@ export function radioPresetProfile(id: string): DeviceProfile {
     arm: { type: 'axis', axis: 4, onRaw: 1, offRaw: -1 },
     calibratedAt: null,
   };
+}
+
+/**
+ * RadioMaster Boxer: field-measured owner calibration (2026-07-12) baked in
+ * as the preset. The generic radio guess reads this gimbal's pitch and
+ * throttle inverted, so measured endpoints are the correct default; values
+ * are rounded from a real calibration pass. calibratedAt stays null so any
+ * user recalibration always outranks this preset in the sync merge.
+ */
+export function boxerPresetProfile(id: string): DeviceProfile {
+  return {
+    id,
+    roll: { axis: 0, plus: 0.9902, minus: -0.9795, center: -0.0103 },
+    pitch: { axis: 1, plus: 0.998, minus: -0.998, center: 0.0034 },
+    throttle: { axis: 2, plus: 0.9912, minus: -0.9863, center: -0.0103 },
+    yaw: { axis: 3, plus: 1, minus: -1, center: 0.0015 },
+    arm: { type: 'axis', axis: 4, onRaw: 1, offRaw: -1 },
+    reset: { type: 'axis', axis: 6, onRaw: 1, offRaw: -1 },
+    calibratedAt: null,
+  };
+}
+
+/** Preset fallback for a device with no stored profile. */
+export function presetProfileFor(id: string): DeviceProfile {
+  if (/boxer/i.test(id)) return boxerPresetProfile(id);
+  return RADIO_ID_RE.test(id) ? radioPresetProfile(id) : xboxPresetProfile(id);
 }
 
 /** Xbox-style dual-stick pad, Mode 2. */
@@ -174,11 +201,46 @@ export class InputManager {
 
   // ---- profile management ----
 
-  profileFor(id: string): DeviceProfile {
-    return (
-      this.profiles[id] ??
-      (RADIO_ID_RE.test(id) ? radioPresetProfile(id) : xboxPresetProfile(id))
+  /**
+   * Adopt the dev server's machine-wide calibration store (per-origin
+   * localStorage would otherwise force a recalibration on every dev-server
+   * port). Newer per-device calibration wins on either side; the merged
+   * result is written back wherever it differs. No endpoint (static build)
+   * means no change at all.
+   */
+  async syncWithDevServer(): Promise<void> {
+    const remote = await pullGamepadProfiles();
+    if (!remote) return;
+    this.syncAvailable = true;
+    const { merged, changedLocal, changedRemote } = mergeProfileStores(
+      { profiles: this.profiles, selected: this.selectedDeviceId },
+      remote,
+      localStorage.getItem(SELECTED_KEY) !== null,
     );
+    if (changedLocal) {
+      this.profiles = merged.profiles;
+      this.selectedDeviceId = merged.selected;
+      localStorage.setItem(PROFILES_KEY, JSON.stringify(this.profiles));
+      localStorage.setItem(SELECTED_KEY, this.selectedDeviceId);
+      const calibrated = Object.values(this.profiles).filter((profile) => profile.calibratedAt).length;
+      if (calibrated) this.onStatus?.(`controller calibration synced from this machine (${calibrated} device${calibrated === 1 ? '' : 's'})`);
+    }
+    if (changedRemote) this.pushToDevServer();
+  }
+
+  private syncAvailable = false;
+  private pushDebounce: ReturnType<typeof setTimeout> | null = null;
+
+  private pushToDevServer(): void {
+    if (!this.syncAvailable) return;
+    if (this.pushDebounce) clearTimeout(this.pushDebounce);
+    this.pushDebounce = setTimeout(() => {
+      pushGamepadProfiles({ profiles: this.profiles, selected: this.selectedDeviceId });
+    }, 300);
+  }
+
+  profileFor(id: string): DeviceProfile {
+    return this.profiles[id] ?? presetProfileFor(id);
   }
 
   isCalibrated(id: string): boolean {
@@ -189,11 +251,13 @@ export class InputManager {
     this.profiles[profile.id] = profile;
     localStorage.setItem(PROFILES_KEY, JSON.stringify(this.profiles));
     this.onStatus?.(`calibration saved for ${profile.id.slice(0, 40)}`);
+    this.pushToDevServer();
   }
 
   clearProfile(id: string): void {
     delete this.profiles[id];
     localStorage.setItem(PROFILES_KEY, JSON.stringify(this.profiles));
+    this.pushToDevServer();
   }
 
   applyPreset(id: string, preset: 'radio' | 'xbox'): void {
@@ -203,6 +267,7 @@ export class InputManager {
   selectDevice(idOrAuto: string): void {
     this.selectedDeviceId = idOrAuto;
     localStorage.setItem(SELECTED_KEY, idOrAuto);
+    this.pushToDevServer();
   }
 
   // ---- arming ----

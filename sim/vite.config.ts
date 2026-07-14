@@ -5,6 +5,8 @@ import os from 'node:os';
 import { attachMultiplayerRelay } from './multiplayer-relay';
 import { CommunityTrackCatalog, parseDifficultyFilter } from './community-catalog';
 import { parseConfigurationHash, VerifiedLeaderboard } from './verified-leaderboard';
+import { findVelocidroneDatabases, getVelocidroneTrack, listVelocidroneTracks } from './velocidrone-library';
+import { gamepadStorePath, loadGamepadStore, saveGamepadStore } from './gamepad-store';
 
 const leaderboardPath = process.env.FPVSIM_LEADERBOARD_PATH
   ?? path.join(os.homedir(), '.fpvsim-work', 'verified-leaderboard.json');
@@ -193,8 +195,122 @@ function communityCatalog(): Plugin {
   };
 }
 
+/**
+ * Local VelociDrone library (dev server only): lists plaintext tracks
+ * straight out of the installed client's SQLite databases so the editor can
+ * import without a manual export. Read-only; encrypted tracks never appear.
+ */
+function velocidroneLibrary(): Plugin {
+  return {
+    name: 'fpvsim-velocidrone-library',
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (!url.pathname.startsWith('/__velocidrone/')) { next(); return; }
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'GET') { res.statusCode = 405; res.end(JSON.stringify({ error: 'GET only' })); return; }
+        try {
+          if (url.pathname === '/__velocidrone/tracks') {
+            res.end(JSON.stringify({ tracks: listVelocidroneTracks() }));
+            return;
+          }
+          if (url.pathname === '/__velocidrone/track') {
+            const entry = getVelocidroneTrack(
+              url.searchParams.get('db') ?? '', Number(url.searchParams.get('id')),
+            );
+            if (!entry) { res.statusCode = 404; res.end(JSON.stringify({ error: 'Track not found' })); return; }
+            res.end(JSON.stringify(entry));
+            return;
+          }
+          res.statusCode = 404; res.end(JSON.stringify({ error: 'Not found' }));
+        } catch (error) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'VelociDrone library error' }));
+        }
+      });
+      const databases = findVelocidroneDatabases();
+      server.config.logger.info(databases.length
+        ? `[velocidrone] local library available at /__velocidrone/tracks (${databases.length} database${databases.length === 1 ? '' : 's'})`
+        : '[velocidrone] no local VelociDrone install found — library endpoint idle');
+    },
+  };
+}
+
+/**
+ * VelociDrone asset streaming (dev server only): the full ~500 MB GLB
+ * library stays in the FPV Track Editor app's folder; anything not copied
+ * into sim/public/velo is streamed from there on demand (files are named
+ * `_<PrefabName>.glb` at the source). Static builds carry only the copied
+ * subset in public/velo.
+ */
+function veloAssets(): Plugin {
+  const assetDir = process.env.FPVSIM_VELO_ASSETS
+    ?? '/Volumes/BERNIES DRIVE/Dev/FPV Track Editor/fpv-track-editor-app/public/Assets/PrefabHierarchyObject';
+  return {
+    name: 'fpvsim-velo-assets',
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (!url.pathname.startsWith('/velo/')) { next(); return; }
+        const base = path.basename(decodeURIComponent(url.pathname));
+        if (!/^[A-Za-z0-9 _.-]+\.glb$/.test(base) || base.includes('..')) { next(); return; }
+        if (fs.existsSync(path.join(__dirname, 'public', 'velo', base))) { next(); return; }
+        const external = path.join(assetDir, `_${base}`);
+        if (!fs.existsSync(external)) { res.statusCode = 404; res.end(); return; }
+        res.setHeader('Content-Type', 'model/gltf-binary');
+        res.setHeader('Cache-Control', 'max-age=3600');
+        fs.createReadStream(external).pipe(res);
+      });
+      server.config.logger.info(fs.existsSync(assetDir)
+        ? `[velo-assets] streaming GLB library from ${assetDir}`
+        : `[velo-assets] asset library missing at ${assetDir} — only bundled GLBs available`);
+    },
+  };
+}
+
+/**
+ * Machine-wide controller calibration (dev server only): localStorage is
+ * per-origin, so each dev-server port would demand a fresh stick
+ * calibration. This endpoint shares one file-backed store across them all.
+ */
+function gamepadSync(): Plugin {
+  return {
+    name: 'fpvsim-gamepad-sync',
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (url.pathname !== '/__gamepad/profiles') { next(); return; }
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method === 'GET') {
+          res.end(JSON.stringify(loadGamepadStore()));
+          return;
+        }
+        if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'GET or POST' })); return; }
+        let body = '', bytes = 0, rejected = false;
+        req.on('data', (chunk) => {
+          bytes += chunk.length;
+          if (bytes > 300_000) { rejected = true; return; }
+          body += chunk;
+        });
+        req.on('end', () => {
+          try {
+            if (rejected) throw new Error('calibration payload too large');
+            const stored = saveGamepadStore(JSON.parse(body));
+            if (!stored) throw new Error('invalid calibration store');
+            res.end(JSON.stringify(stored));
+          } catch (error) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'invalid calibration store' }));
+          }
+        });
+      });
+      server.config.logger.info(`[gamepad] shared calibration store at ${gamepadStorePath()}`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog()],
+  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog(), velocidroneLibrary(), gamepadSync(), veloAssets()],
   server: { headers: coiHeaders },
   preview: { headers: coiHeaders },
   build: { target: 'es2022' },

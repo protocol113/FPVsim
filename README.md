@@ -90,6 +90,21 @@ Your FC config persists in the browser (IndexedDB). First boot applies a sane
 default: ARM on AUX1, ACTUAL rates 20/54/67, `dshot_bidir = ON`,
 `blackbox_device = VIRTUAL`.
 
+### Controller calibration across dev servers
+
+Stick calibration is saved per browser origin, and every dev-server port is a
+different origin — so the dev server also keeps a machine-wide copy at
+`~/.fpvsim-work/gamepad-profiles.json` (`FPVSIM_GAMEPAD_PATH` to relocate).
+On load the sim adopts that store (newest per-device calibration wins,
+preset guesses never beat a real calibration) and every calibration save,
+preset, or device selection pushes back to it. Calibrate once on any port;
+every other dev server on the machine inherits it. Static builds have no
+endpoint and keep plain per-origin behavior.
+The RadioMaster Boxer additionally ships with a field-measured built-in
+profile (sticks, arm switch on axis 4, reset on axis 6), so it flies
+correctly even in a fresh browser with no calibration anywhere; running the
+wizard still overrides it.
+
 ### Tuning by feel (the agent bridge)
 
 With the dev server running, edit **`tuning/params.json`** — changes apply
@@ -275,6 +290,43 @@ start/finish arches, sponsor walls, and low limbo hurdles; plus a double
 practice frame, three-panel chicane, five-rib tunnel, and split-S tower.
 Compound multi-opening practice structures remain ordinary obstacles rather
 than ambiguous one-checkpoint race gates.
+
+**Authentic gate assets.** Imported VelociDrone tracks render the real
+VelociDrone gate meshes (`sim/public/velo/*.glb`) where available — currently
+the MultiGP 5 ft square gate and the MGP 4 m flag. The GLB is the visual;
+physics uses primitive colliders measured from the same mesh (fabric columns,
+header band, pole), and the race checkpoint uses the measured aperture — the
+5 ft square's floor-to-1.52 m opening, and the flag's 4 m crossing zone beside
+the pole. Prefabs without a bundled asset keep the procedural primitives.
+These assets were provided by the VelociDrone creator for this project; they
+are NOT covered by this repository's code license and must not be
+redistributed separately.
+
+**VelociDrone import.** The same *import track* button also accepts a
+VelociDrone track in its plaintext JSON form (the `{"gates":[...],"barriers":[...]}`
+document VelociDrone stores for unprotected/user tracks — on macOS in
+`~/Library/Application Support/com.velocidrone.velocidrone/user*.db`, table
+`tracks`, column `value`; save one row's value to a `.json` file). The importer
+converts centimetre fixed-point transforms and Unity's left-handed frame into
+sim space, rebuilds the checkpoint sequence (start/finish arch plus gates in
+VelociDrone gate-number order) as a ready-to-fly authored race, and maps cones
+to pylons, `Block*` barriers to exact-size walls/platforms, and flag props to
+flags. Props without trustworthy base dimensions (trees, cars, buildings,
+spline curves, carpets) are skipped and counted in the status line rather than
+imported as wrong-sized invisible colliders. Protected/encrypted VelociDrone
+tracks are not supported, by design. The prefab id catalog lives in
+`sim/src/map/velocidrone-prefabs.ts` with the SQL to regenerate it from a
+current VelociDrone install.
+
+With the dev server running on a machine that has VelociDrone installed, no
+export is needed at all: a **VelociDrone tracks on this machine** list appears
+under the import button, populated by a read-only dev-server endpoint
+(`/__velocidrone/tracks`) that scans the client's `user*.db`/`settings.db`
+SQLite files for plaintext tracks. Pick one and press *import selected*.
+Encrypted (protected) tracks never appear in the list and are never decrypted.
+Set `FPVSIM_VELOCIDRONE_DIR` if the install lives somewhere other than the
+default macOS application-support path. The section hides itself in static
+builds and on machines without VelociDrone.
 
 The **Community** section searches published tracks by track or pilot name,
 shows compact object/checkpoint/terrain metadata, and downloads full geometry

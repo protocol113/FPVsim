@@ -96,6 +96,22 @@ describe('collision gate: course objects are solid', () => {
     expect(tilted.query(nedFromWorld(localToWorld(item, item.colliders[0].center)), QUAT_LEVEL)).toBeGreaterThan(0);
   });
 
+  it('phantom checkpoints never enter the physics world (pass-through triggers)', async () => {
+    const nedFromWorld = ([x, y, z]: readonly number[]): [number, number, number] => [-z, x, -y];
+    // A solid box at a known spot collides; the SAME geometry flagged phantom
+    // (a VelociDrone invisible direction checkpoint) does not. A 3 m box is
+    // used so contact is unambiguous — the phantom flag is the only variable.
+    const collider = { kind: 'box' as const, center: [0, 2, 0] as [number, number, number], size: [3, 3, 3] as [number, number, number] };
+    const base = { type: 'gate' as const, position: [0, 0, -50] as [number, number, number], yaw: 0, size: 4, colliders: [collider] };
+    const at = nedFromWorld(localToWorld(base, collider.center));
+
+    const solid = await initCollision([base]);
+    expect(solid.query(at, QUAT_LEVEL)).toBeGreaterThan(0);
+
+    const phantom = await initCollision([{ ...base, phantom: true }]);
+    expect(phantom.query(at, QUAT_LEVEL)).toBe(0);
+  }, 60_000);
+
   it('static geometry sanity: aperture free, frame solid, poles vertical', () => {
     // aperture center of gate(0,-30): free air
     expect(cw.query([30, 0, -2.2], QUAT_LEVEL)).toBe(0);

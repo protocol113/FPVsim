@@ -170,6 +170,17 @@ export class CollisionWorld {
     for (let i = 0; i < course.length; i++) {
       const item = course[i];
       this.itemRange[i * 2] = this.colliders.length;
+
+      // Phantom checkpoints (invisible direction triggers) never enter the
+      // physics world: no colliders, and a never-hit broad-phase sphere.
+      if (item.phantom) {
+        this.itemRange[i * 2 + 1] = 0;
+        this.itemSphere[i * 4] = item.position[0];
+        this.itemSphere[i * 4 + 1] = item.position[1];
+        this.itemSphere[i * 4 + 2] = item.position[2];
+        this.itemSphere[i * 4 + 3] = -1;
+        continue;
+      }
       this.itemRange[i * 2 + 1] = item.colliders.length;
 
       // build fixed colliders + per-collider spheres

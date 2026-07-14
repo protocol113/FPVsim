@@ -154,6 +154,9 @@ input.onReset = () => {
   toast('reset');
 };
 input.onStatus = (text) => toast(text, 3500);
+// Adopt the machine-wide calibration store (dev server only) so a new
+// dev-server port never demands a recalibration.
+void input.syncWithDevServer();
 input.onArmToggle = (armed) => {
   if (armed && replayActive) stopReplay();
   if (armed && input.throttlePct > 5) {

@@ -17,8 +17,10 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { COURSE, BoxSpec, CylinderSpec, CourseItem } from './course';
 import { itemQuaternion } from './course-transform';
+import { VELOCIDRONE_MESHES } from './velocidrone-meshes';
 import { DEFAULT_TERRAIN, TerrainField, type TerrainThemeId } from './terrain';
 import {
   DEFAULT_WIND, sanitizeWindSettings, windTravelYawThree, type WindSettings,
@@ -486,6 +488,61 @@ function pushBox(list: THREE.BufferGeometry[], spec: BoxSpec, m: THREE.Matrix4, 
   list.push(g);
 }
 
+// ---------------------------------------------------------------------------
+// real VelociDrone assets — GLB templates cached for the app's lifetime and
+// cloned per placement; instance clones share geometry/materials, so dispose()
+// must never destroy them (see userData.sharedAsset below).
+// ---------------------------------------------------------------------------
+
+/** Unity prefab helper nodes baked into the exports; not part of the visual. */
+const VELO_HELPER_NODE = /^(TriggerGate|Point light|resetPosition|origin|Reference|Indicator|GateIndicator3D|FlagIndicator3D|56FlagCollider)$/;
+
+const veloTemplates = new Map<string, Promise<THREE.Group | null>>();
+
+function loadVeloTemplate(file: string): Promise<THREE.Group | null> {
+  let template = veloTemplates.get(file);
+  if (!template) {
+    template = new GLTFLoader().loadAsync(`/velo/${file}`).then((gltf) => {
+      const scene = gltf.scene;
+      const doomed: THREE.Object3D[] = [];
+      scene.traverse((node) => {
+        if (VELO_HELPER_NODE.test(node.name) || (node as THREE.Light).isLight) doomed.push(node);
+      });
+      for (const node of doomed) node.removeFromParent();
+      scene.traverse((node) => {
+        node.userData.sharedAsset = true;
+        // Unity-exported PBR materials render black under our light-only
+        // scene (metalness with no environment). Re-wrap the baked textures
+        // in the same Lambert model everything else uses.
+        if (node instanceof THREE.Mesh) {
+          const materials = Array.isArray(node.material) ? node.material : [node.material];
+          node.material = ((): THREE.Material | THREE.Material[] => {
+            const converted = materials.map((material) => {
+              const source = material as THREE.MeshStandardMaterial;
+              const lambert = new THREE.MeshLambertMaterial({
+                map: source.map ?? null,
+                color: source.color?.clone() ?? new THREE.Color(0xffffff),
+                transparent: source.transparent ?? false,
+                opacity: source.opacity ?? 1,
+                alphaTest: source.alphaTest || (source.transparent ? 0 : 0.5),
+                side: THREE.DoubleSide,
+              });
+              return lambert;
+            });
+            return Array.isArray(node.material) ? converted : converted[0];
+          })();
+        }
+      });
+      return scene;
+    }).catch((error) => {
+      console.warn(`[velo] failed to load ${file}:`, error);
+      return null;
+    });
+    veloTemplates.set(file, template);
+  }
+  return template;
+}
+
 export function buildCourseAssets(
   maxAnisotropy: number,
   course: readonly CourseItem[] = COURSE,
@@ -502,10 +559,40 @@ export function buildCourseAssets(
 
   const staticGeos: THREE.BufferGeometry[] = [];
   const flagGeos: THREE.BufferGeometry[] = [];
+  const veloGroup = new THREE.Group();
+  let disposed = false;
   let gateNo = 0;
 
   for (const item of course) {
+    // Phantom checkpoints (invisible VelociDrone direction triggers) are not
+    // drawn during flight — the editor shows their direction panel instead.
+    if (item.phantom) {
+      if (item.type === 'gate' || item.type === 'arch') gateNo++;
+      continue;
+    }
     const m = itemMatrix(item);
+
+    // Real VelociDrone asset: the GLB is the visual (loaded async into
+    // veloGroup); the item's measured primitive colliders remain physics.
+    const veloSpec = item.mesh ? VELOCIDRONE_MESHES[item.mesh] : undefined;
+    if (veloSpec) {
+      if (item.type === 'gate' || item.type === 'arch') gateNo++;
+      // Visual-only local fix: the manifest's rotateX aligns a Z-up GLB to the
+      // collider (Y-up) frame, and meshScale reproduces the VelociDrone
+      // instance scale. Colliders/aperture are already baked in that frame, so
+      // physics and race timing ignore both. Order (m · Rx · S) puts the local
+      // fixes innermost, under the item pose.
+      const local = m.clone();
+      if (veloSpec.rotateX) local.multiply(new THREE.Matrix4().makeRotationX(veloSpec.rotateX));
+      if (item.meshScale && item.meshScale !== 1) local.multiply(new THREE.Matrix4().makeScale(item.meshScale, item.meshScale, item.meshScale));
+      void loadVeloTemplate(veloSpec.file).then((template) => {
+        if (!template || disposed) return;
+        const instance = template.clone(true);
+        instance.applyMatrix4(local);
+        veloGroup.add(instance);
+      });
+      continue;
+    }
 
     switch (item.type) {
       case 'gate': {
@@ -685,16 +772,26 @@ export function buildCourseAssets(
 
   const ground = new THREE.Mesh(
     terrainGeometry(terrain),
-    new THREE.MeshLambertMaterial({ map: grassTex }),
+    // Push ground fragments slightly back in the depth buffer so surfaces that
+    // sit exactly at ground level (VelociDrone floor slabs/carpets, the launch
+    // pad, painted decals) win the depth test instead of z-fighting the
+    // terrain. Render-only; colliders and terrain height are unchanged. The
+    // factor term matters most at the grazing angles an FPV camera sees.
+    new THREE.MeshLambertMaterial({ map: grassTex, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }),
   );
 
-  const objects: THREE.Object3D[] = flagsMesh ? [ground, staticMesh, flagsMesh] : [ground, staticMesh];
+  const objects: THREE.Object3D[] = flagsMesh
+    ? [ground, staticMesh, flagsMesh, veloGroup] : [ground, staticMesh, veloGroup];
   return {
     objects,
     dispose: () => {
+      disposed = true;
       for (const object of objects) {
         object.traverse((child) => {
           if (!(child instanceof THREE.Mesh)) return;
+          // GLB instances share the cached template's geometry/materials;
+          // destroying them would break every later rebuild.
+          if (child.userData.sharedAsset) return;
           child.geometry.dispose();
           const materials = Array.isArray(child.material) ? child.material : [child.material];
           for (const material of materials) {
