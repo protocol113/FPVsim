@@ -2,7 +2,7 @@ import { isTerrainSettings, type TerrainSettings } from '../map/terrain';
 import type { AircraftProfileId } from '../physics/aircraft-components';
 import type { BatteryMode } from '../physics/battery-mode';
 
-export const MULTIPLAYER_PROTOCOL_VERSION = 13;
+export const MULTIPLAYER_PROTOCOL_VERSION = 14;
 export const MAX_ROOM_PILOTS = 12;
 export const SNAPSHOT_RATE_HZ = 30;
 export const MAX_MULTIPLAYER_MESSAGE_BYTES = 262_144;

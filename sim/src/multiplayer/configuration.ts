@@ -1,4 +1,5 @@
 import { decodeTrackShare, encodeTrackShare, type TrackPackage } from '../map/track-package';
+import { aircraftLoadoutFingerprint } from '../physics/aircraft';
 import type { LobbyRules } from './protocol';
 
 export async function sha256Hex(value: string): Promise<string> {
@@ -34,6 +35,7 @@ export async function hashLobbyConfiguration(fields: ConfigurationFields): Promi
     laps: fields.laps,
     gridSlots: fields.gridSlots,
     aircraft: fields.aircraft,
+    aircraftFingerprint: aircraftLoadoutFingerprint(fields.aircraft),
     batteryMode: fields.batteryMode,
     terrain: fields.terrain,
     damage: fields.damage,

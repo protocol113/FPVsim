@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { COURSE } from '../../map/course';
 import { createTrackPackage } from '../../map/track-package';
+import { aircraftLoadoutFingerprint } from '../../physics/aircraft';
 import {
-  decodeLobbyTrack, encodeLobbyTrack, hashLobbyConfiguration, verifyLobbyConfiguration,
+  decodeLobbyTrack, encodeLobbyTrack, hashLobbyConfiguration, sha256Hex, verifyLobbyConfiguration,
 } from '../configuration';
 import type { LobbyRules } from '../protocol';
 
@@ -26,6 +27,13 @@ describe('multiplayer track transfer', () => {
       videoLink: { enabled: false, powerMw: 25 as const, rangeScale: 1, interference: 0 },
     };
     const rules: LobbyRules = { ...fields, configurationHash: await hashLobbyConfiguration(fields) };
+    const legacyHash = await sha256Hex(JSON.stringify({
+      trackHash: fields.trackHash, raceMode: fields.raceMode, laps: fields.laps,
+      gridSlots: fields.gridSlots, aircraft: fields.aircraft, batteryMode: fields.batteryMode,
+      terrain: fields.terrain, damage: fields.damage, wind: fields.wind, videoLink: fields.videoLink,
+    }));
+    expect(aircraftLoadoutFingerprint(fields.aircraft)).toMatch(/^loadout-v1-/);
+    expect(rules.configurationHash).not.toBe(legacyHash);
     await expect(verifyLobbyConfiguration(rules)).resolves.toBeUndefined();
     await expect(verifyLobbyConfiguration({ ...rules, laps: 4 })).rejects.toThrow('configuration');
     await expect(verifyLobbyConfiguration({ ...rules, wind: { ...rules.wind, speedMs: 4 } }))

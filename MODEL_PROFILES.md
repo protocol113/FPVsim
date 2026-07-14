@@ -1,7 +1,8 @@
 # Aircraft model profiles
 
-Status: design capture only — no model-selection code or physics values have
-been changed yet.
+Status: implemented as typed component libraries plus immutable loadouts. The
+three pre-existing models are compatibility-pinned; OZR-5X is a provisional
+comparison test bed pending runtime measurements.
 
 This document records the next aircraft options requested by the owner. The
 published class rules below were supplied on 2026-07-12 and must be checked
@@ -12,11 +13,12 @@ aircraft definition.
 
 ## Product behavior
 
-Add an `Aircraft` selector to the config panel with three profiles:
+The `Aircraft` selector currently exposes four loadouts:
 
 1. Justin 5-inch racer (current tuned model; default)
 2. MultiGP Pro Spec 7-inch
 3. AER Aero Elite 11-inch
+4. VelociDrone OZR-5X comparison model
 
 Changing aircraft must reset the quad to the launch point, apply one complete
 physics profile atomically, and show a toast naming the selected model. A profile
@@ -37,6 +39,28 @@ Keep `tuning/params.json` as a final partial override over the selected model.
 That preserves the existing live pilot-tuning workflow while making the base
 aircraft explicit and repeatable. Telemetry must record the profile ID as well
 as the resolved physics parameters.
+
+## Component/loadout architecture
+
+The runtime physics engine still receives one complete `PhysicsParams` object.
+It does not know about menus or component catalogs. `component-model.ts`
+resolves, in order: engine defaults → world → frame → motor → prop → ESC →
+battery → loadout calibration → live tuning overrides. That boundary preserves
+the working 8 kHz physics/SITL path while making model construction reusable.
+
+Each component carries source evidence (`manufacturer`, `measured`, `derived`,
+`velocidrone-extracted`, `engineering-baseline`, or `pilot-tuned`) separately
+from its physical values. Optional component mass, size, intrinsic inertia, and
+loadout placement data can derive AUW, CG, and principal inertia with the
+parallel-axis theorem. Incomplete builds must use an explicit measured or
+provisional loadout calibration; the resolver fails loudly if mass derivation
+is requested while a selected component lacks mass.
+
+Every resolved loadout has a deterministic fingerprint over its world/component
+IDs, FC limit, and complete runtime physics values. Labels and documentation do
+not perturb it. Ghost environment identity and multiplayer configuration hashes
+include that fingerprint, so changed component physics cannot silently compare
+or race as the old model.
 
 ## Profile 1 — Justin 5-inch racer
 
@@ -172,6 +196,23 @@ torque, drag, propwash, and vibration values. Expected feel is not merely
 stronger gyroscopic coupling, spool differently, and have a distinct wide-line
 racing rhythm while matching the stock acceleration and top-speed ceiling.
 
+## Profile 4 — VelociDrone OZR-5X
+
+This is the first simulator-to-simulator comparison loadout. High-confidence
+numeric fields extracted from VelociDrone 1.17 model 122 define the component
+chain: shared frame 501, EMAX motor 301 at numeric 2500 KV and 41.42 mΩ, Gemfan
+5045 tri-blade 405, SimonK ESC 201 with an internal 50 A limit, and CNHL battery
+104 at numeric 4S/1.3 Ah/3 mΩ per cell/176 g.
+
+The database's stale labels are not treated as physics: the battery says “6S”
+while every numeric cell/voltage field says 4S, and the motor label says 2300 KV
+while both numeric KV fields say 2500. Total mass, frame geometry/inertia, prop
+thrust/torque coefficients, and the meaning of VelociDrone's opaque aero/time
+constants remain unresolved. Until runtime measurement, those values live in a
+clearly labeled 5-inch engineering calibration overlay rather than being
+presented as extracted truth. The current provisional straight-line
+characterization is about 111 km/h; it is not yet an acceptance target.
+
 ## Course scale note
 
 The current square gates have a **1.70 m clear opening**. For comparison, the
@@ -192,18 +233,18 @@ world.
 
 ## Implementation and verification order
 
-1. Add typed, immutable profile definitions and a resolver that applies live
-   overrides last.
-2. Add unit tests proving profile completeness, deterministic switching, and
-   no cross-profile parameter leakage.
-3. Add the config-panel selector and reset-on-switch behavior.
-4. Add FC diffs/RPM limits per aircraft and verify Read/Save/reboot behavior.
-5. Add automated hover, punch-out, steady-rate, terminal-speed, and determinism
-   baselines for each profile.
-6. Pilot A/B all three aircraft in the unchanged current world before changing
-   gates or camera geometry.
-7. Only after the A/B pass, decide whether the remaining speed/scale mismatch
+1. Preserve the three established resolved-parameter hashes exactly. **Done.**
+2. Resolve typed world/frame/motor/prop/ESC/battery components into the existing
+   runtime object, with provenance and optional derived mass properties. **Done.**
+3. Add OZR-5X as a provisional component loadout and characterize it. **Done.**
+4. Bind ghost/multiplayer identity to resolved loadout fingerprints. **Done.**
+5. Measure OZR runtime behavior in VelociDrone: loaded voltage, hover point,
+   static punch RPM/sag, rates, acceleration/top speed, and total mass response.
+6. Replace each provisional calibration field only when its evidence is known.
+7. Pilot A/B both simulators on the same imported track before changing gates,
+   scale, camera geometry, or controller settings.
+8. Only after that A/B pass, decide whether the remaining mismatch
    is aircraft top speed, course dimensions, FOV/lens projection, or a mixture.
 
-All profiles must retain the existing 2 kHz physics, 8 kHz gyro/PID, and 60 fps
+All profiles must retain the existing 8 kHz physics/gyro/PID lockstep and 60 fps
 integrated-graphics performance gates.

@@ -10,12 +10,20 @@ params in force), so the agent can verify effects objectively.
 `sim/src/physics/params.ts`. Only put keys you want to change. Invalid JSON is
 ignored (dev server logs a warning, sim keeps last good values).
 
-The config panel selects a complete aircraft baseline: Justin's tuned 310 g
-5-inch, MultiGP Pro Spec 7-inch, or AER Aero Elite 11-inch. `params.json` is a
+The config panel selects a complete aircraft loadout: Justin's tuned 310 g
+5-inch, MultiGP Pro Spec 7-inch, AER Aero Elite 11-inch, or the provisional
+VelociDrone OZR-5X comparison model. `params.json` is a
 partial live override applied on top of whichever aircraft is selected. Keep it
-empty except for the knobs under active testing; profile-owned values live in
-`sim/src/physics/aircraft.ts`, so switching aircraft cannot inherit the previous
-model's mass, inertia, motor, prop, battery, or drag.
+empty except for the knobs under active testing; component values and loadouts
+live in `sim/src/physics/aircraft-components.ts`, while
+`sim/src/physics/aircraft.ts` exposes resolved profiles. Switching aircraft
+cannot inherit the previous model's mass, inertia, motor, prop, battery, or drag.
+
+For durable model changes, edit the owning component instead of
+`tuning/params.json`. Use the loadout's `calibration` only for cross-component
+effects or values not yet supported by measured component data, and keep its
+`calibrationEvidence` honest. Live tuning remains intentionally last so a pilot
+can A/B one knob without rewriting the component library.
 
 Justin's 5-inch profile preserves the current tuned values: xy rotor drag 0.72
 1/s, prop-drag cap 3.5x hover RPM, propwash onset 0.9 V_d/v_h, and light rate

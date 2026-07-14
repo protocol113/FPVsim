@@ -96,6 +96,7 @@ describe('multiplayer protocol boundary', () => {
 
   it('bounds lobby rules used by the authoritative host', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules }))).not.toBeNull();
+    expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, aircraft: 'ozr-5x' } }))).not.toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, laps: 100 } }))).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, batteryMode: 'magic' } }))).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: 'rules', rules: { ...rules, terrain: { ...rules.terrain, profile: 'lava' } } }))).toBeNull();

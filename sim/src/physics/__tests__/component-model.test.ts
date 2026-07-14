@@ -7,6 +7,9 @@ import {
 const evidence = { source: 'measured' as const, reference: 'test fixture' };
 
 const library: ComponentLibrary = {
+  worlds: {
+    earth: { id: 'earth', label: 'Earth', parameters: { gravity: 9.81, airDensity: 1.2 }, evidence },
+  },
   frames: {
     frame: { id: 'frame', label: 'Frame', parameters: { armLength: 0.1 }, physical: {
       massKg: 0.2, inertiaKgM2: [0.001, 0.001, 0.002],
@@ -36,7 +39,7 @@ const positions = [
 
 const loadout: AircraftLoadoutDefinition<'test-5'> = {
   id: 'test-5', label: 'Test 5', description: 'fixture',
-  components: { frame: 'frame', motor: 'motor', prop: 'prop', esc: 'esc', battery: 'battery' },
+  components: { world: 'earth', frame: 'frame', motor: 'motor', prop: 'prop', esc: 'esc', battery: 'battery' },
   placements: {
     motors: positions.map((positionM) => ({ positionM })),
     props: positions.map((positionM) => ({ positionM })),
@@ -54,6 +57,7 @@ describe('component loadout model', () => {
     expect(resolved.params.propRadius).toBe(0.0635);
     expect(resolved.params.maxPhaseCurrent).toBe(55);
     expect(resolved.params.batteryCells).toBe(6);
+    expect(resolved.params.airDensity).toBe(1.2);
     expect(resolved.params.cV).toBe(8e-5);
   });
 

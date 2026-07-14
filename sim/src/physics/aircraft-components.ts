@@ -75,6 +75,14 @@ export const AER_TUNED_INERTIA: [number, number, number] = AER_DERIVED_INERTIA.m
 ) as [number, number, number];
 
 export const AIRCRAFT_COMPONENTS: ComponentLibrary = {
+  worlds: {
+    'earth-standard': {
+      id: 'earth-standard', label: 'Standard Earth atmosphere', evidence: {
+        source: 'measured', reference: 'standard gravity and sea-level ISA density',
+      },
+      parameters: { gravity: 9.80665, airDensity: 1.225 },
+    },
+  },
   frames: {
     'justin-racer-5': {
       id: 'justin-racer-5', label: 'Justin 5-inch racer frame', evidence: tuned,
@@ -210,22 +218,22 @@ const loadout = <Id extends AircraftProfileId>(
 export const AIRCRAFT_LOADOUTS: Readonly<Record<AircraftProfileId, AircraftLoadoutDefinition<AircraftProfileId>>> = {
   'justin-5': loadout({
     id: 'justin-5', label: 'Justin 5” racer', description: '310 g · 6S 1400 · 1900 KV · tuned baseline',
-    components: { frame: 'justin-racer-5', motor: 'justin-1900kv', prop: 'justin-5-tri', esc: 'race-60a', battery: 'justin-6s-1400' },
+    components: { world: 'earth-standard', frame: 'justin-racer-5', motor: 'justin-1900kv', prop: 'justin-5-tri', esc: 'race-60a', battery: 'justin-6s-1400' },
     calibration: {}, calibrationEvidence: tuned, fc: { rpmLimit: 0 },
   }),
   'multigp-pro-7': loadout({
     id: 'multigp-pro-7', label: 'MultiGP Pro Spec 7”', description: '1.20 kg · HQ 7×4×3 · 6S 2200 · 13K limit',
-    components: { frame: 'multigp-pro-7-frame', motor: 'multigp-1300kv', prop: 'hq-7x4x3', esc: 'multigp-80a', battery: 'multigp-6s-2200' },
+    components: { world: 'earth-standard', frame: 'multigp-pro-7-frame', motor: 'multigp-1300kv', prop: 'hq-7x4x3', esc: 'multigp-80a', battery: 'multigp-6s-2200' },
     calibration: {}, calibrationEvidence: baseline, fc: { rpmLimit: 13000 },
   }),
   'aer-elite-11': loadout({
     id: 'aer-elite-11', label: 'AER Aero Elite 11”', description: '1.94 kg AUW · APC 11×4.5 · dual 6S · 10.4K limit',
-    components: { frame: 'aer-elite-11-frame', motor: 'demon-3120-700kv', prop: 'apc-11x4.5mr', esc: 'aer-100a', battery: 'aer-dual-6s-2960' },
+    components: { world: 'earth-standard', frame: 'aer-elite-11-frame', motor: 'demon-3120-700kv', prop: 'apc-11x4.5mr', esc: 'aer-100a', battery: 'aer-dual-6s-2960' },
     calibration: {}, calibrationEvidence: tuned, fc: { rpmLimit: 10400 },
   }),
   'ozr-5x': loadout({
     id: 'ozr-5x', label: 'VelociDrone OZR-5X', description: 'provisional extraction · numeric 4S 1300 · 2500 KV · Gemfan 5045',
-    components: { frame: 'velocidrone-frame-501', motor: 'vd-emax-mt2204', prop: 'vd-gemfan-5045', esc: 'vd-simonk-12a', battery: 'vd-cnhl-4s-1300' },
+    components: { world: 'earth-standard', frame: 'velocidrone-frame-501', motor: 'vd-emax-mt2204', prop: 'vd-gemfan-5045', esc: 'vd-simonk-12a', battery: 'vd-cnhl-4s-1300' },
     calibration: {
       // Until runtime measurements settle mass/inertia and VelociDrone's
       // opaque coefficients, inherit the tuned 5-inch aero/body baseline.

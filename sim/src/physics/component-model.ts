@@ -35,6 +35,11 @@ type BatteryParamKey =
   | 'batteryCells' | 'batteryCapacityAh' | 'cellR0' | 'packWiringR' | 'cellR1'
   | 'batteryTau1S' | 'cellR2' | 'batteryTau2S' | 'lowSocRScale' | 'lowSocKnee'
   | 'cellVoltageFull' | 'cellVoltageEmpty';
+type WorldParamKey =
+  | 'gravity' | 'airDensity' | 'groundEffectMaxRatio' | 'groundEffectEnabled'
+  | 'restitution' | 'friction' | 'groundArmCatchScale' | 'groundArmCatchGrip'
+  | 'groundCatchSpacing' | 'groundCatchCooldown' | 'groundAngularDecel'
+  | 'courseArmCatchScale';
 
 export interface PhysicalProperties {
   /** Component mass only. Frame mass excludes separately selected components. */
@@ -58,8 +63,10 @@ export type MotorComponent = PhysicsComponent<MotorParamKey>;
 export type PropComponent = PhysicsComponent<PropParamKey>;
 export type EscComponent = PhysicsComponent<EscParamKey>;
 export type BatteryComponent = PhysicsComponent<BatteryParamKey>;
+export type WorldComponent = PhysicsComponent<WorldParamKey>;
 
 export interface ComponentLibrary {
+  worlds: Readonly<Record<string, WorldComponent>>;
   frames: Readonly<Record<string, FrameComponent>>;
   motors: Readonly<Record<string, MotorComponent>>;
   props: Readonly<Record<string, PropComponent>>;
@@ -84,6 +91,7 @@ export interface AircraftLoadoutDefinition<Id extends string = string> {
   label: string;
   description: string;
   components: {
+    world: string;
     frame: string;
     motor: string;
     prop: string;
@@ -188,11 +196,13 @@ export function resolveComponentLoadout<Id extends string>(
   tuningOverrides: Partial<PhysicsParams> = {},
 ): ResolvedLoadout<Id> {
   const frame = requireComponent(library.frames, definition.components.frame, 'frame');
+  const world = requireComponent(library.worlds, definition.components.world, 'world');
   const motor = requireComponent(library.motors, definition.components.motor, 'motor');
   const prop = requireComponent(library.props, definition.components.prop, 'prop');
   const esc = requireComponent(library.escs, definition.components.esc, 'ESC');
   const battery = requireComponent(library.batteries, definition.components.battery, 'battery');
-  let params = mergeParams(defaultParams, frame.parameters);
+  let params = mergeParams(defaultParams, world.parameters);
+  params = mergeParams(params, frame.parameters);
   params = mergeParams(params, motor.parameters);
   params = mergeParams(params, prop.parameters);
   params = mergeParams(params, esc.parameters);

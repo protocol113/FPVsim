@@ -47,6 +47,7 @@ describe('aircraft profiles', () => {
   it('resolves each model from reusable component references with provenance', () => {
     for (const profile of AIRCRAFT_PROFILE_LIST) {
       const loadout = AIRCRAFT_LOADOUTS[profile.id];
+      expect(AIRCRAFT_COMPONENTS.worlds[loadout.components.world].evidence.reference).toBeTruthy();
       expect(AIRCRAFT_COMPONENTS.frames[loadout.components.frame].evidence.reference).toBeTruthy();
       expect(AIRCRAFT_COMPONENTS.motors[loadout.components.motor].evidence.reference).toBeTruthy();
       expect(AIRCRAFT_COMPONENTS.props[loadout.components.prop].evidence.reference).toBeTruthy();
@@ -59,7 +60,7 @@ describe('aircraft profiles', () => {
   it('keeps extracted OZR contradictions explicit and uses duplicated numeric values', () => {
     const ozr = AIRCRAFT_PROFILES['ozr-5x'];
     expect(ozr.components).toEqual({
-      frame: 'velocidrone-frame-501', motor: 'vd-emax-mt2204', prop: 'vd-gemfan-5045',
+      world: 'earth-standard', frame: 'velocidrone-frame-501', motor: 'vd-emax-mt2204', prop: 'vd-gemfan-5045',
       esc: 'vd-simonk-12a', battery: 'vd-cnhl-4s-1300',
     });
     expect(ozr.params.batteryCells).toBe(4);

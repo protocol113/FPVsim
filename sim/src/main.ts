@@ -523,6 +523,7 @@ function currentGhostEnvironmentId(): string {
   return JSON.stringify({
     trackId: currentRaceTrackId, terrain: terrainSettings, wind: windSettings,
     damage: damagePolicy, batteryMode,
+    aircraftFingerprint: AIRCRAFT_PROFILES[activeAircraftId].fingerprint,
   });
 }
 
