@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { gate } from '../../course';
 import {
-  createTrackPackage, parseTrackPackage, validStructures, TRACK_PACKAGE_VERSION,
+  createTrackPackage, parseTrackPackage, validCourse, validStructures, TRACK_PACKAGE_VERSION,
 } from '../../track-package';
 import { DEFAULT_TERRAIN } from '../../terrain';
 import { SnapBuildSession, quatFromTo, type BuildRay, type GroundHit } from '../builder-controller';
-import { compileStructure, compileStructures } from '../compile';
+import { compileStructure, compileStructures, fabricItem } from '../compile';
 import { resolveFitting } from '../fittings';
 import { evaluateGrounding } from '../grounding';
-import { PVC, type Structure } from '../graph';
-import { applyOps } from '../ops';
+import { emptyStructure, PVC, type Quat, type Structure } from '../graph';
+import { applyOps, resetJunctionCounter, type GraphOp } from '../ops';
+import { serializeStructure } from '../serialize';
 import { add, normalize, scale, sub, type Vec3 } from '../vec';
 
 const GROUND: GroundHit = { x: 0, y: 0, z: 0 };
@@ -203,6 +204,90 @@ describe('compile: terrain-rigid clearance + scoped ids', () => {
     const items = compileStructures([good, { schemaVersion: 99 } as never]);
     expect(items).toHaveLength(1);
     expect(items[0].colliders[0].kind).toBe('cylinder');
+  });
+});
+
+describe('fabric: face pick → toggle → real colliders', () => {
+  const ALONG_X: Quat = [0, 0, -Math.SQRT1_2, Math.SQRT1_2];
+
+  /** 1 m square frame standing in the XY plane, loaded into a session. */
+  function squareSession(): SnapBuildSession {
+    resetJunctionCounter();
+    const s = emptyStructure('st9');
+    const pipes = [
+      { id: 'p90', pos: [0.5, 0, 0], quat: ALONG_X }, { id: 'p91', pos: [1, 0.5, 0], quat: [0, 0, 0, 1] as Quat },
+      { id: 'p92', pos: [0.5, 1, 0], quat: ALONG_X }, { id: 'p93', pos: [0, 0.5, 0], quat: [0, 0, 0, 1] as Quat },
+    ];
+    const ops: GraphOp[] = pipes.map((p) => ({
+      kind: 'addPipe', pipe: { id: p.id, length: 1, diameter: PVC.diameter, pose: { pos: p.pos as Vec3, quat: p.quat } },
+    }));
+    ops.push(
+      { kind: 'connect', socketA: 'p90:end0', socketB: 'p93:end0' },
+      { kind: 'connect', socketA: 'p90:end1', socketB: 'p91:end0' },
+      { kind: 'connect', socketA: 'p91:end1', socketB: 'p92:end1' },
+      { kind: 'connect', socketA: 'p92:end0', socketB: 'p93:end1' },
+    );
+    applyOps(s, ops);
+    const session = new SnapBuildSession();
+    session.load(JSON.parse(JSON.stringify([serializeStructure(s)])));
+    return session;
+  }
+
+  const THROUGH_CENTER: BuildRay = { origin: [0.5, 0.5, 5], dir: [0, 0, -1] };
+
+  it('picks the face through its interior and toggles fabric on/off', () => {
+    const session = squareSession();
+    const face = session.pickFace(THROUGH_CENTER);
+    expect(face).not.toBeNull();
+    expect(face!.hasFabric).toBe(false);
+    expect(face!.polygon).toHaveLength(4);
+
+    const addPlan = session.planFabric(THROUGH_CENTER);
+    expect(addPlan?.kind).toBe('fabric');
+    session.apply(addPlan!);
+    expect(session.pickFace(THROUGH_CENTER)!.hasFabric).toBe(true);
+
+    const removePlan = session.planFabric(THROUGH_CENTER);
+    session.apply(removePlan!);
+    expect(session.pickFace(THROUGH_CENTER)!.hasFabric).toBe(false);
+  });
+
+  it('misses rays outside the polygon', () => {
+    const session = squareSession();
+    expect(session.pickFace({ origin: [3, 0.5, 5], dir: [0, 0, -1] })).toBeNull();
+  });
+
+  it('compiles gate fabric to four border-band colliders with an open aperture', () => {
+    const session = squareSession();
+    session.apply(session.planFabric(THROUGH_CENTER)!);
+    const structure = session.all()[0];
+    const item = fabricItem(structure, structure.fabricFaces[0], () => 0);
+    expect(item).not.toBeNull();
+    expect(item!.colliders).toHaveLength(4);
+    expect(item!.aperture).toBeDefined();
+    expect(item!.aperture!.width).toBeLessThan(1);
+    expect(item!.aperture!.width).toBeGreaterThan(0.2);
+    expect(validCourse([item!])).toBe(true);
+    // the aperture region itself is open: no collider overlaps the centre
+    for (const c of item!.colliders) {
+      if (c.kind !== 'box') continue;
+      expect(Math.abs(c.center[0]) + c.size[0] / 2 > item!.aperture!.width / 2
+        || Math.abs(c.center[1]) + c.size[1] / 2 > item!.aperture!.height / 2).toBe(true);
+      expect(Math.abs(c.center[0]) - c.size[0] / 2 >= item!.aperture!.width / 2 - 1e-9
+        || Math.abs(c.center[1]) - c.size[1] / 2 >= item!.aperture!.height / 2 - 1e-9).toBe(true);
+    }
+    // whole-structure compile includes the fabric item
+    const compiled = compileStructure(structure);
+    expect(compiled.some((entry) => entry.id!.startsWith('snap_fab_'))).toBe(true);
+  });
+
+  it('refuses colliders for a non-rectangular cycle', () => {
+    const session = squareSession();
+    session.apply(session.planFabric(THROUGH_CENTER)!);
+    const structure = session.all()[0];
+    // skew one corner: still planar-ish, no longer rectangular
+    [...structure.junctions.values()][0].position[0] += 0.4;
+    expect(fabricItem(structure, structure.fabricFaces[0], () => 0)).toBeNull();
   });
 });
 

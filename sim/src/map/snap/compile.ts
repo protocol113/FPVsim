@@ -15,12 +15,16 @@
 import type { ColliderSpec, CourseItem } from '../course';
 import { rotateVector } from '../course-transform';
 import { resolveFitting } from './fittings';
-import { type Pipe, type Quat, type Structure } from './graph';
+import { type FabricFace, type Pipe, type Quat, type Structure } from './graph';
 import { deserializeStructure, type SnapStructureJSON } from './serialize';
-import { add, type Vec3 } from './vec';
+import { add, cross, dist, dot, normalize, scale, sub, type Vec3 } from './vec';
 
 export type HeightAt = (x: number, z: number) => number;
 const FLAT: HeightAt = () => 0;
+
+/** Fabric panel thickness (m) and 'gate'-pattern border band width (m). */
+export const FABRIC_THICKNESS = 0.02;
+export const FABRIC_BAND = 0.35;
 
 /** Hamilton product a·b for [x,y,z,w] quaternions. */
 export function quatMul(a: Quat, b: Quat): Quat {
@@ -86,9 +90,83 @@ function fittingItem(structure: Structure, junctionId: string, heightAt: HeightA
 }
 
 /**
+ * A fabric face compiles to REAL colliders — you crash into gate fabric — so
+ * both renderers draw it through the same collider path everything else uses.
+ * Only planar RECTANGLES (4 junctions, ~90° corners) compile: a wrong-shaped
+ * invisible collider is worse than missing decoration, so anything else is
+ * skipped (the editor reports it). 'gate' pattern = four border-band boxes
+ * around an open aperture (recorded on the item); solid/checkered = one panel.
+ */
+export function fabricItem(structure: Structure, face: FabricFace, heightAt: HeightAt): CourseItem | null {
+  const points = face.cycleJunctionIds.map((id) => structure.junctions.get(id)?.position);
+  if (points.length !== 4 || points.some((p) => !p)) return null;
+  const [a, b, c, d] = points as Vec3[];
+  const e0 = sub(b, a), e1 = sub(c, b), e2 = sub(d, c), e3 = sub(a, d);
+  const rightAngles = [[e0, e1], [e1, e2], [e2, e3], [e3, e0]]
+    .every(([u, v]) => Math.abs(dot(normalize(u), normalize(v))) < 0.12); // ~83–97°
+  if (!rightAngles) return null;
+  const width = Math.max(0.05, (dist(a, b) + dist(c, d)) / 2 - 2 * face.inset);
+  const height = Math.max(0.05, (dist(b, c) + dist(d, a)) / 2 - 2 * face.inset);
+  const centerLocal = scale([a[0] + b[0] + c[0] + d[0], a[1] + b[1] + c[1] + d[1], a[2] + b[2] + c[2] + d[2]], 0.25);
+  const u = normalize(e0); // item-local X spans the width
+  const n = normalize(cross(e0, e1)); // item-local Z is the panel normal
+  const v = normalize(cross(n, u)); // item-local Y spans the height
+  const quat = quatFromBasis(u, v, n);
+  const colliders: ColliderSpec[] = [];
+  const band = Math.min(FABRIC_BAND, 0.4 * Math.min(width, height) / 2);
+  if (face.pattern === 'gate' && width > 3 * band && height > 3 * band) {
+    colliders.push(
+      { kind: 'box', center: [0, height / 2 - band / 2, 0], size: [width, band, FABRIC_THICKNESS] },
+      { kind: 'box', center: [0, -(height / 2 - band / 2), 0], size: [width, band, FABRIC_THICKNESS] },
+      { kind: 'box', center: [width / 2 - band / 2, 0, 0], size: [band, height - 2 * band, FABRIC_THICKNESS] },
+      { kind: 'box', center: [-(width / 2 - band / 2), 0, 0], size: [band, height - 2 * band, FABRIC_THICKNESS] },
+    );
+  } else {
+    colliders.push({ kind: 'box', center: [0, 0, 0], size: [width, height, FABRIC_THICKNESS] });
+  }
+  const { pos, quat: worldQuat } = worldPose(structure, centerLocal, quat);
+  return {
+    id: `snap_fab_${structure.id}_${face.id}`,
+    type: 'wall',
+    position: clearancePos(pos, heightAt),
+    yaw: yawOf(worldQuat),
+    rotation: worldQuat,
+    size: Math.max(width, height),
+    colliders,
+    ...(face.pattern === 'gate' && width > 3 * band && height > 3 * band
+      ? { aperture: { width: width - 2 * band, height: height - 2 * band, center: [0, 0, 0] as [number, number, number] } }
+      : {}),
+  };
+}
+
+/** Unit-column rotation matrix [u v n] → quaternion (Shepperd's method). */
+function quatFromBasis(u: Vec3, v: Vec3, n: Vec3): Quat {
+  const m00 = u[0], m10 = u[1], m20 = u[2];
+  const m01 = v[0], m11 = v[1], m21 = v[2];
+  const m02 = n[0], m12 = n[1], m22 = n[2];
+  const trace = m00 + m11 + m22;
+  let x: number, y: number, z: number, w: number;
+  if (trace > 0) {
+    const s = Math.sqrt(trace + 1) * 2;
+    w = s / 4; x = (m21 - m12) / s; y = (m02 - m20) / s; z = (m10 - m01) / s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    w = (m21 - m12) / s; x = s / 4; y = (m01 + m10) / s; z = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    w = (m02 - m20) / s; x = (m01 + m10) / s; y = s / 4; z = (m12 + m21) / s;
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+    w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = s / 4;
+  }
+  const norm = Math.hypot(x, y, z, w) || 1;
+  return [x / norm, y / norm, z / norm, w / norm];
+}
+
+/**
  * All derived collider-complete items for a structure: one per pipe, one per
- * non-trivial junction (2+ sockets). Straight couplers still get a hub so the
- * joint is solid. Returns items in track-world space.
+ * non-trivial junction (2+ sockets), one per rectangular fabric face. Straight
+ * couplers still get a hub so the joint is solid. Track-world space.
  */
 export function compileStructure(structure: Structure, heightAt: HeightAt = FLAT): CourseItem[] {
   const items: CourseItem[] = [];
@@ -96,6 +174,10 @@ export function compileStructure(structure: Structure, heightAt: HeightAt = FLAT
   for (const junction of structure.junctions.values()) {
     if (junction.socketIds.length < 2) continue; // an open end needs no hub
     const item = fittingItem(structure, junction.id, heightAt);
+    if (item) items.push(item);
+  }
+  for (const face of structure.fabricFaces) {
+    const item = fabricItem(structure, face, heightAt);
     if (item) items.push(item);
   }
   return items;

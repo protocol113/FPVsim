@@ -49,6 +49,7 @@ export class TrackEditorViewport {
   private readonly buildSockets = new THREE.Group();
   private readonly buildGhost: THREE.Mesh;
   private readonly socketMeshes = new Map<string, THREE.Mesh>();
+  private faceHighlight: THREE.Mesh | null = null;
   private buildMode = false;
   private readonly selectionPivot = new THREE.Group();
   private dropPreviewShapeKey = '';
@@ -151,6 +152,7 @@ export class TrackEditorViewport {
       this.transform.enabled = true;
       this.updateBuildGhost(null);
       this.renderBuildSockets([]);
+      this.updateFaceHighlight(null, false);
     }
   }
 
@@ -167,7 +169,8 @@ export class TrackEditorViewport {
       const group = new THREE.Group();
       group.position.set(item.position[0], terrainConformedY(item.position, this.terrain), item.position[2]);
       group.quaternion.set(...itemQuaternion(item));
-      const color = item.id?.includes('_fit_') ? 0x9aa7b0 : 0xe8e4da; // fittings darker than pipe white
+      const color = item.id?.startsWith('snap_fab_') ? 0xe8622a // fabric = gate orange
+        : item.id?.startsWith('snap_fit_') ? 0x9aa7b0 : 0xe8e4da; // fittings darker than pipe white
       for (const spec of item.colliders) {
         const geometry = spec.kind === 'box'
           ? new THREE.BoxGeometry(...spec.size)
@@ -211,6 +214,33 @@ export class TrackEditorViewport {
       (mesh.material as THREE.MeshBasicMaterial).color.setHex(on ? 0x35d84a : mesh.userData.baseColor as number);
       mesh.scale.setScalar(on ? 1.6 : 1);
     }
+  }
+
+  /** Translucent fill over the frame cycle under the pointer (F = fabric). */
+  updateFaceHighlight(polygon: readonly [number, number, number][] | null, hasFabric: boolean): void {
+    if (this.faceHighlight) {
+      this.faceHighlight.geometry.dispose();
+      (this.faceHighlight.material as THREE.Material).dispose();
+      this.scene.remove(this.faceHighlight);
+      this.faceHighlight = null;
+    }
+    if (!polygon || polygon.length < 3) return;
+    const centroid = polygon.reduce<[number, number, number]>(
+      (acc, p) => [acc[0] + p[0] / polygon.length, acc[1] + p[1] / polygon.length, acc[2] + p[2] / polygon.length],
+      [0, 0, 0]);
+    const positions: number[] = [];
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+      positions.push(...centroid, ...a, ...b);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    this.faceHighlight = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      color: hasFabric ? 0xe8433a : 0x6cecff, transparent: true, opacity: 0.22,
+      side: THREE.DoubleSide, depthWrite: false,
+    }));
+    this.faceHighlight.renderOrder = 4;
+    this.scene.add(this.faceHighlight);
   }
 
   /** Translucent commit preview: cyan = snapped fitting, amber = free angle. */

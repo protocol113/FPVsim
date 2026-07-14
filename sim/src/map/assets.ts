@@ -594,6 +594,28 @@ export function buildCourseAssets(
       continue;
     }
 
+    // Snap-built PVC structures: derived items whose colliders ARE the visual
+    // truth (visuals==physics at the collider level). Pipes render as white
+    // PVC cylinders, fitting hubs as gray blocks, fabric panels in orange gate
+    // cloth — all merged into the one static atlas draw call.
+    if (item.id?.startsWith('snap_')) {
+      const fabric = item.id.startsWith('snap_fab_');
+      const fitting = item.id.startsWith('snap_fit_');
+      for (const c of item.colliders) {
+        if (c.kind === 'cylinder') {
+          const g = mapUVs(new THREE.CylinderGeometry(c.radius, c.radius, c.height, 10), CELLS.white);
+          g.translate(c.center[0], c.center[1], c.center[2]);
+          g.applyMatrix4(m);
+          staticGeos.push(g);
+        } else {
+          pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, 'x',
+            fabric ? CELLS.orange : fitting ? CELLS.gray : CELLS.white,
+            fabric ? CELLS.orange : fitting ? CELLS.gray : CELLS.white));
+        }
+      }
+      continue;
+    }
+
     switch (item.type) {
       case 'gate': {
         gateNo++;

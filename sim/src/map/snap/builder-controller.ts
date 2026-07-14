@@ -21,6 +21,7 @@
  */
 import { rotateVector } from '../course-transform';
 import { quatMul } from './compile';
+import { findFaces, makeFabricFace } from './faces';
 import {
   emptyStructure, endSockets, midSocket, midSocketParams, PVC, resolveSocket,
   socketAxis, socketPos, type Pipe, type Quat, type Socket, type Structure,
@@ -71,9 +72,19 @@ export interface GhostPipe {
   reason?: string;
 }
 
+export interface FaceHover {
+  structureId: string;
+  /** Sorted junction ids — stable identity for a cycle. */
+  faceKey: string;
+  polygon: Vec3[]; // world-space cycle corners
+  hasFabric: boolean;
+}
+
 export interface BuildHover {
   socket: SocketMarker | null;
   ghost: GhostPipe | null;
+  /** Planar frame cycle under the pointer (idle state only) — F toggles fabric. */
+  face: FaceHover | null;
 }
 
 export type PlannedBuild =
@@ -81,6 +92,7 @@ export type PlannedBuild =
   | { kind: 'release'; mutates: false }
   | { kind: 'ground'; structure: Structure; mutates: true }
   | { kind: 'pipe'; structureId: string; ops: GraphOp[]; mutates: true }
+  | { kind: 'fabric'; structureId: string; ops: GraphOp[]; mutates: true }
   | { kind: 'delete'; structureId: string; pipeId: string; mutates: true };
 
 // ---------------------------------------------------------------------------
@@ -134,6 +146,7 @@ export class SnapBuildSession {
   private anchor: { structureId: string; socketId: string } | null = null;
   private structureCounter = 0;
   private pipeCounter = 0;
+  private fabricCounter = 0;
 
   constructor(private readonly config: BuildConfig = DEFAULT_BUILD_CONFIG) {}
 
@@ -153,6 +166,7 @@ export class SnapBuildSession {
     for (const s of this.structures.values()) {
       this.structureCounter = Math.max(this.structureCounter, numeric(s.id, 'st'));
       for (const p of s.pipes.keys()) this.pipeCounter = Math.max(this.pipeCounter, numeric(p, 'p'));
+      for (const f of s.fabricFaces) this.fabricCounter = Math.max(this.fabricCounter, numeric(f.id, 'fab'));
     }
   }
 
@@ -256,22 +270,24 @@ export class SnapBuildSession {
   hover(ray: BuildRay, ground: GroundHit | null): BuildHover {
     const socket = this.pickSocket(ray);
     if (!this.anchor) {
-      if (socket) return { socket, ghost: null };
+      if (socket) return { socket, ghost: null, face: null };
+      const face = this.pickFace(ray);
+      if (face) return { socket: null, ghost: null, face };
       if (ground) {
         const start: Vec3 = [ground.x, ground.y, ground.z];
         return {
-          socket: null,
+          socket: null, face: null,
           ghost: {
             start, end: add(start, [0, this.config.defaultLength, 0]),
             radius: PVC.diameter / 2, ok: true, irl: true,
           },
         };
       }
-      return { socket: null, ghost: null };
+      return { socket: null, ghost: null, face: null };
     }
 
     const anchored = this.resolveAnchor();
-    if (!anchored) { this.anchor = null; return { socket: null, ghost: null }; }
+    if (!anchored) { this.anchor = null; return { socket: null, ghost: null, face: null }; }
     const { structure, socket: anchorSocket } = anchored;
     const anchorPos = this.socketWorld(structure, anchorSocket);
 
@@ -281,7 +297,7 @@ export class SnapBuildSession {
       const length = dist(anchorPos, socket.pos);
       const ok = sameStructure && length >= PVC.minLength && length <= PVC.maxLength;
       return {
-        socket,
+        socket, face: null,
         ghost: {
           start: anchorPos, end: socket.pos, radius: PVC.diameter / 2, ok, irl: true,
           reason: !sameStructure ? 'bridging separate structures lands in a later turn'
@@ -305,12 +321,59 @@ export class SnapBuildSession {
     const length = Math.min(PVC.maxLength, Math.max(PVC.minLength,
       Math.round(Math.max(this.config.lengthSnap, rawLength) / this.config.lengthSnap) * this.config.lengthSnap));
     return {
-      socket: null,
+      socket: null, face: null,
       ghost: {
         start: anchorPos, end: add(anchorPos, scale(dir, length)),
         radius: PVC.diameter / 2, ok: true, irl,
       },
     };
+  }
+
+  /**
+   * Planar frame cycle under the pointer: ray∩face-plane inside the polygon.
+   * Only meaningful while idle — an anchored ghost owns the pointer.
+   */
+  pickFace(ray: BuildRay): FaceHover | null {
+    let best: { face: FaceHover; t: number } | null = null;
+    for (const structure of this.structures.values()) {
+      for (const detected of findFaces(structure)) {
+        const polygon = detected.junctionIds.map((id) => {
+          const local = structure.junctions.get(id)!.position;
+          return add(structure.root.pos, rotateVector(structure.root.quat, local) as Vec3);
+        });
+        const normal = normalize(rotateVector(structure.root.quat, detected.normal) as Vec3);
+        const centroid = add(structure.root.pos, rotateVector(structure.root.quat, detected.centroid) as Vec3);
+        const denom = dot(ray.dir, normal);
+        if (Math.abs(denom) < 1e-4) continue;
+        const t = dot(sub(centroid, ray.origin), normal) / denom;
+        if (t <= 0 || (best && t >= best.t)) continue;
+        const hit = add(ray.origin, scale(ray.dir, t));
+        if (!pointInPolygon(hit, polygon, normal)) continue;
+        const faceKey = [...detected.junctionIds].sort().join('|');
+        const hasFabric = structure.fabricFaces.some((f) => [...f.cycleJunctionIds].sort().join('|') === faceKey);
+        best = { t, face: { structureId: structure.id, faceKey, polygon, hasFabric } };
+      }
+    }
+    return best?.face ?? null;
+  }
+
+  /** Toggle fabric on the face under the pointer (returns null off-face). */
+  planFabric(ray: BuildRay): PlannedBuild | null {
+    const structuresById = this.structures;
+    let bestFace: FaceHover | null = this.pickFace(ray);
+    if (!bestFace) return null;
+    const structure = structuresById.get(bestFace.structureId)!;
+    const existing = structure.fabricFaces.find(
+      (f) => [...f.cycleJunctionIds].sort().join('|') === bestFace!.faceKey);
+    if (existing) {
+      return { kind: 'fabric', structureId: structure.id, ops: [{ kind: 'removeFabric', faceId: existing.id }], mutates: true };
+    }
+    const detected = findFaces(structure).find(
+      (f) => [...f.junctionIds].sort().join('|') === bestFace!.faceKey);
+    if (!detected) return null;
+    const anyPipe = [...structure.pipes.values()][0];
+    const face = makeFabricFace(`fab${++this.fabricCounter}`, detected, (anyPipe?.diameter ?? PVC.diameter) / 2);
+    return { kind: 'fabric', structureId: structure.id, ops: [{ kind: 'addFabric', face }], mutates: true };
   }
 
   /** Decide what a click would do. Mutating plans are applied via apply(). */
@@ -351,6 +414,11 @@ export class SnapBuildSession {
       case 'ground':
         this.structures.set(planned.structure.id, planned.structure);
         return;
+      case 'fabric': {
+        const structure = this.structures.get(planned.structureId);
+        if (structure) applyOps(structure, planned.ops);
+        return;
+      }
       case 'pipe': {
         const structure = this.structures.get(planned.structureId);
         if (!structure) return;
@@ -439,6 +507,22 @@ export class SnapBuildSession {
     if (best && bestAngle <= this.config.snapCaptureDeg) return { dir: best, irl: true, snapped: true };
     return { dir: aim, irl: false, snapped: false };
   }
+}
+
+/** Winding-free crossing test: is `p` (on the polygon's plane) inside it? */
+function pointInPolygon(p: Vec3, polygon: readonly Vec3[], normal: Vec3): boolean {
+  // build an in-plane 2D basis
+  const seed: Vec3 = Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1];
+  const u = normalize(cross(seed, normal));
+  const v = cross(normal, u);
+  const px = dot(p, u), py = dot(p, v);
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = dot(polygon[i], u), yi = dot(polygon[i], v);
+    const xj = dot(polygon[j], u), yj = dot(polygon[j], v);
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 /** Param s ≥ 0 on the half-line J + s·d closest to the ray (o + t·r, t ≥ 0). */

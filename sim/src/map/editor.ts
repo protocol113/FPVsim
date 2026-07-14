@@ -22,7 +22,7 @@ import {
 } from './track-package';
 import { itemQuaternion } from './course-transform';
 import { SnapBuildSession } from './snap/builder-controller';
-import { compileStructure } from './snap/compile';
+import { compileStructure, fabricItem } from './snap/compile';
 import { structureIsIrlBuildable } from './snap/fittings';
 import { evaluateGrounding } from './snap/grounding';
 import type { SnapStructureJSON } from './snap/serialize';
@@ -60,6 +60,7 @@ export class TrackEditor {
   private readonly buildSession = new SnapBuildSession();
   private buildMode = false;
   private hoverSocketId: string | null = null;
+  private lastBuildPick: { ray: { origin: [number, number, number]; dir: [number, number, number] }; ground: { x: number; y: number; z: number } | null } | null = null;
   private terrainField: TerrainField | null = null;
   private terrainFieldKey: TerrainSettings | null = null;
 
@@ -320,6 +321,7 @@ export class TrackEditor {
       else if (command && e.key.toLowerCase() === 'c') { e.preventDefault(); this.clipboard = cloneCourse([...this.selectedSet].map((i) => this.course[i]).filter(Boolean)); }
       else if (command && e.key.toLowerCase() === 'v') { e.preventDefault(); this.pasteClipboard(); }
       else if (e.key === 'Escape' && this.buildMode) { this.buildSession.release(); this.viewport.updateBuildGhost(null); this.syncBuildHighlights(); }
+      else if (e.key.toLowerCase() === 'f' && this.buildMode) { e.preventDefault(); this.toggleFabric(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelected(); }
       else if (e.key.toLowerCase() === 'w') mode('translate');
       else if (e.key.toLowerCase() === 'e') mode('rotate');
@@ -359,7 +361,7 @@ export class TrackEditor {
     const routeOrder = new Map((this.race?.checkpointIds ?? []).map((id, index) => [id, index]));
     this.viewport.sync(this.course, this.selectedSet, this.selected, routeOrder);
     this.refreshBuild();
-    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.buildMode ? 'BUILD: GROUND=NEW · SOCKET=ANCHOR · AIM+CLICK=PIPE · SHIFT-CLICK=REMOVE · ESC=RELEASE' : this.routeMode ? 'ROUTE: CLICK START ARCH, THEN GATES IN FLOWN ORDER' : this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
+    this.root.querySelector('#te-hint')!.textContent = `${this.course.length} objects · ${this.selectedSet.size} selected · ${this.buildMode ? 'BUILD: GROUND=NEW · SOCKET=ANCHOR · AIM+CLICK=PIPE · F=FABRIC · SHIFT-CLICK=REMOVE · ESC=RELEASE' :this.routeMode ? 'ROUTE: CLICK START ARCH, THEN GATES IN FLOWN ORDER' : this.placing ? 'CLICK GROUND TO PLACE ' + this.asset : 'orbit/pan/zoom · shift-click multi-select · W/E/S transform'}`;
   }
 
   private select3D(index: number, additive: boolean): void {
@@ -448,10 +450,34 @@ export class TrackEditor {
 
   private buildHover3D(pick: { ray: { origin: [number, number, number]; dir: [number, number, number] }; ground: { x: number; y: number; z: number } | null }): void {
     if (!this.buildMode) return;
+    this.lastBuildPick = pick;
     const hover = this.buildSession.hover(pick.ray, pick.ground);
     this.hoverSocketId = hover.socket?.socketId ?? null;
     this.viewport.updateBuildGhost(hover.ghost);
+    this.viewport.updateFaceHighlight(hover.face?.polygon ?? null, hover.face?.hasFabric ?? false);
     this.syncBuildHighlights();
+  }
+
+  /** F while hovering a planar frame cycle: toggle its fabric fill. */
+  private toggleFabric(): void {
+    if (!this.buildMode || !this.lastBuildPick) return;
+    const status = this.root.querySelector('#te-status')!;
+    const planned = this.buildSession.planFabric(this.lastBuildPick.ray);
+    if (!planned) { status.textContent = 'hover a closed planar frame, then press F to fill it with fabric'; return; }
+    this.captureHistory();
+    this.buildSession.apply(planned);
+    this.draw();
+    const added = planned.kind === 'fabric' && planned.ops[0]?.kind === 'addFabric';
+    if (added) {
+      const structure = this.buildSession.get(planned.structureId);
+      const face = structure?.fabricFaces.at(-1);
+      const solid = structure && face && fabricItem(structure, face, this.heightAt) !== null;
+      status.textContent = solid
+        ? 'fabric added — a real collider band with an open aperture; you WILL crash into it'
+        : 'fabric recorded, but only rectangular 4-corner faces compile to colliders — this one is skipped';
+    } else {
+      status.textContent = 'fabric removed';
+    }
   }
 
   private buildAction3D(
@@ -478,6 +504,7 @@ export class TrackEditor {
       release: 'anchor released',
       ground: 'structure started · a new pipe stands on the ground — click its top socket to keep building',
       pipe: 'pipe committed · fittings derive automatically — undo reverts the whole click',
+      fabric: 'fabric toggled',
       delete: 'pipe removed',
     }[planned.kind];
   }
