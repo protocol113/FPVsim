@@ -2275,6 +2275,13 @@ function frame(now = performance.now()): void {
       : baseRaceHud;
   }
 
+  const routeIds = currentAuthoredRace?.checkpointIds ?? inferRaceCheckpointIds(currentCourse);
+  const markerIndex = raceStartUs ? raceNextCheckpoint : 0;
+  renderer.setRaceTarget(
+    raceTimingEnabled && !raceFinishedUs ? routeIds[markerIndex] ?? null : null,
+    markerIndex, routeIds.length,
+  );
+
   throttleFill.style.height = `${input.throttlePct}%`;
 
   if (panelOpen) {

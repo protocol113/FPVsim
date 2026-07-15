@@ -74,7 +74,7 @@ describe('generated VelociDrone asset manifest', () => {
     ]);
   });
 
-  it('turns only gate visuals around without changing their authored course direction', () => {
+  it('keeps gate visuals on the authored course pose', () => {
     const spec = VELOCIDRONE_MESHES.DefaultMultiGPSquare;
     const item: CourseItem = {
       ...asItem('DefaultMultiGPSquare', spec),
@@ -86,7 +86,7 @@ describe('generated VelociDrone asset manifest', () => {
       .transformDirection(velocidroneVisualMatrix(item, spec));
 
     expect(visualOrigin.toArray()).toEqual(item.position);
-    expect(visualForward.dot(authoredForward)).toBeCloseTo(-1, 6);
+    expect(visualForward.dot(authoredForward)).toBeCloseTo(1, 6);
     // The source item remains the race/collider truth; no pose field mutates.
     expect(itemAxes(item).forward).toEqual(authoredForward.toArray());
 

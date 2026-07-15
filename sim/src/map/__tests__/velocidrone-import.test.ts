@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { rotateVector } from '../course-transform';
-import { definitionFromAuthoredRace } from '../../race/tracker';
+import { itemAxes, rotateVector } from '../course-transform';
+import { definitionFromAuthoredRace, RaceTracker, type RaceEvent } from '../../race/tracker';
 import { MAX_TRACK_OBJECTS, parseTrackPackage } from '../track-package';
 import { VELOCIDRONE_MESHES } from '../velocidrone-meshes';
 import { VELOCIDRONE_PREFABS } from '../velocidrone-prefabs';
@@ -107,10 +107,42 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     expect(start.position[0]).toBeCloseTo(-63.64, 6);
     expect(start.position[1]).toBeCloseTo(-0.01, 6);
     expect(start.position[2]).toBeCloseTo(-88.44, 6);
-    // raw rot [0,0,1000,0] is a pure 180° yaw: stays a legacy yaw-only item
-    // whose flight axis points along +Z in Three space.
+    // VelociDrone local +Z becomes CourseItem local -Z, so this raw 180° yaw
+    // imports as a zero-yaw course checkpoint.
     expect(start.rotation).toBeUndefined();
-    expect(Math.abs(start.yaw)).toBeCloseTo(Math.PI, 6);
+    expect(start.yaw).toBeCloseTo(0, 6);
+  });
+
+  it('maps VelociDrone local +Z to CourseItem forward for every checkpoint', () => {
+    const byId = new Map(track.course.map((item) => [item.id, item]));
+    const checkpoints = track.race!.checkpointIds.map((id) => byId.get(id)!);
+    const authored = [...fixture.gates].sort((a, b) => a.gate! - b.gate!);
+    checkpoints.forEach((item, index) => {
+      const expected = rotateVector(convertRotation(authored[index].trans.rot), [0, 0, 1]);
+      const actual = itemAxes(item).forward;
+      expect(actual[0]).toBeCloseTo(expected[0], 6);
+      expect(actual[1]).toBeCloseTo(expected[1], 6);
+      expect(actual[2]).toBeCloseTo(expected[2], 6);
+    });
+  });
+
+  it('counts a complete imported lap through the authored checkpoint order', () => {
+    const definition = definitionFromAuthoredRace(track.course, track.race!)!;
+    const events: RaceEvent[] = [];
+    const tracker = new RaceTracker(definition, (event) => events.push(event));
+    let atUs = 0;
+    const updateWorld = (world: readonly number[]): void => {
+      // Three world -> NED, inverse of the renderer/tracker's mapping.
+      tracker.update([-world[2], world[0], -world[1]], atUs += 1_000, true);
+    };
+    for (const checkpoint of [...definition.checkpoints, definition.checkpoints[0]]) {
+      const forward = checkpoint.forward!;
+      updateWorld(checkpoint.position.map((value, axis) => value - forward[axis]) as number[]);
+      updateWorld(checkpoint.position.map((value, axis) => value + forward[axis]) as number[]);
+    }
+    expect(events[0]?.type).toBe('start');
+    expect(events.filter((event) => event.type === 'checkpoint')).toHaveLength(25);
+    expect(events.filter((event) => event.type === 'lap')).toHaveLength(1);
   });
 
   it('applies the documented mapping policy to barriers', () => {

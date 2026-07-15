@@ -481,15 +481,12 @@ function itemMatrix(item: CourseItem): THREE.Matrix4 {
 }
 
 /**
- * Visual transform for a VelociDrone GLB. Gate exports face opposite the
- * course item's authored forward axis, so turn the MODEL around locally while
- * leaving the item pose, aperture, and colliders authoritative for racing.
+ * Visual transform for a VelociDrone GLB. Checkpoint forward-axis conversion
+ * belongs to the imported item pose; only asset-local up-axis and scale fixes
+ * belong here so rendering cannot diverge from collision or timing.
  */
 export function velocidroneVisualMatrix(item: CourseItem, spec: VelocidroneMeshSpec): THREE.Matrix4 {
   const local = itemMatrix(item);
-  if ((item.type === 'gate' || item.type === 'arch') && spec.aperture) {
-    local.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
-  }
   if (spec.rotateX) local.multiply(new THREE.Matrix4().makeRotationX(spec.rotateX));
   if (item.meshScale && item.meshScale !== 1) {
     local.multiply(new THREE.Matrix4().makeScale(item.meshScale, item.meshScale, item.meshScale));

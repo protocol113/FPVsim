@@ -132,6 +132,16 @@ function poseItem(item: CourseItem, entry: VelocidroneObject): CourseItem {
   return item;
 }
 
+/** VelociDrone checkpoint +Z -> CourseItem checkpoint -Z. */
+function checkpointPoseItem(item: CourseItem, entry: VelocidroneObject): CourseItem {
+  const [w, x, y, z] = entry.trans.rot;
+  return poseItem(item, {
+    ...entry,
+    // q * 180° local-Y, still in VelociDrone's stored [w,x,y,z] order.
+    trans: { ...entry.trans, rot: [-y, -z, w, x] },
+  });
+}
+
 /**
  * VelociDrone's stored scale is normalized per prefab (visible gates default
  * to 100, invisible trigger poles to 10000, ...), and the plaintext JSON does
@@ -178,7 +188,7 @@ const INVISIBLE_CHECKPOINT_HALF = 2;
 function invisibleCheckpointItem(entry: VelocidroneObject, isStart: boolean): CourseItem {
   const half = INVISIBLE_CHECKPOINT_HALF;
   const side = half * 2;
-  return poseItem({
+  return checkpointPoseItem({
     type: isStart ? 'arch' : 'gate',
     position: [0, 0, 0], yaw: 0,
     size: side,
@@ -203,7 +213,7 @@ function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: numbe
   // manifest carries one. Scaled instances fall back to the primitive path —
   // the GLB and its measured colliders are only exact at 1x.
   if (meshSpec?.aperture && Math.abs(relativeScale(entry, modal) - 1) < 0.05) {
-    return poseItem({
+    return checkpointPoseItem({
       type: isStart ? 'arch' : 'gate',
       position: [0, 0, 0],
       yaw: 0,
@@ -219,10 +229,10 @@ function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: numbe
   if (isStart) {
     // AuthoredRace requires an 'arch' at checkpointIds[0]. Keep the towers
     // low so a converted 5 ft gate does not become a monument.
-    return poseItem(arch(0, 0, 0, aperture, Math.max(2.5, aperture * 1.1)), entry);
+    return checkpointPoseItem(arch(0, 0, 0, aperture, Math.max(2.5, aperture * 1.1)), entry);
   }
   const hCenter = Math.max(aperture / 2 + 0.6, 1.31);
-  return poseItem(gate(0, 0, 0, aperture, hCenter), entry);
+  return checkpointPoseItem(gate(0, 0, 0, aperture, hCenter), entry);
 }
 
 /** Scale a manifest's measured colliders by a uniform instance factor. */

@@ -15,6 +15,7 @@ import { tallGrassGlsl } from '../map/grass';
 import {
   conformCourseToTerrain, DEFAULT_TERRAIN, TerrainField, type TerrainSettings,
 } from '../map/terrain';
+import { raceTargetMarkerSpec } from '../race/target-marker';
 import { LENS_PROFILES, type LensProfileId } from './lensProfiles';
 import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from '../physics/wind';
 import type { AircraftProfileId } from '../physics/aircraft-components';
@@ -70,6 +71,8 @@ export class SimRenderer {
   private nearGrassCamera = { value: new THREE.Vector2() };
   private nearGrassAltitude = { value: 0 };
   private remotePilots = new Map<string, THREE.Mesh>();
+  private raceTargetMarker = new THREE.Group();
+  private raceTargetKey = '';
   private effectiveResolutionScale: number;
   // T: columns are the three.js images of the NED basis vectors
   private T = new THREE.Matrix4().set(0, 1, 0, 0, 0, 0, -1, 0, -1, 0, 0, 0, 0, 0, 0, 1);
@@ -114,6 +117,8 @@ export class SimRenderer {
     this.camera = new THREE.PerspectiveCamera(settings.fovDeg, innerWidth / innerHeight, 0.05, 1000);
 
     this.buildMap();
+    this.raceTargetMarker.visible = false;
+    this.scene.add(this.raceTargetMarker);
     this.nearGrass = this.buildNearGrass();
     this.scene.add(this.nearGrass);
 
@@ -356,11 +361,59 @@ export class SimRenderer {
   /** Atomically replace visual course geometry after an editor Apply action. */
   setCourse(course: readonly CourseItem[]): void {
     this.sourceCourse = course.map((item) => ({ ...item })) as CourseItem[];
+    this.raceTargetKey = '';
     this.rebuildCourseAssets();
+  }
+
+  /** Highlight the next authored aperture; presentation only, never physics. */
+  setRaceTarget(checkpointId: string | null, index: number, total: number): void {
+    const key = checkpointId ? `${checkpointId}:${index}:${total}` : '';
+    if (key === this.raceTargetKey) return;
+    this.raceTargetKey = key;
+    for (const child of [...this.raceTargetMarker.children]) {
+      child.traverse((node) => {
+        if (!(node instanceof THREE.Mesh || node instanceof THREE.Line)) return;
+        node.geometry.dispose();
+        const materials = Array.isArray(node.material) ? node.material : [node.material];
+        materials.forEach((material) => material.dispose());
+      });
+      this.raceTargetMarker.remove(child);
+    }
+    const spec = raceTargetMarkerSpec(
+      conformCourseToTerrain(this.sourceCourse, this.terrain), checkpointId,
+    );
+    if (!spec) { this.raceTargetMarker.visible = false; return; }
+
+    this.raceTargetMarker.position.set(...spec.position);
+    this.raceTargetMarker.quaternion.set(...spec.rotation);
+    const center = new THREE.Group();
+    center.position.set(...spec.center);
+    const margin = Math.min(0.5, Math.max(0.18, Math.min(spec.width, spec.height) * 0.12));
+    const hw = spec.width / 2 + margin, hh = spec.height / 2 + margin;
+    const outline = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-hw, -hh, -0.04), new THREE.Vector3(hw, -hh, -0.04),
+        new THREE.Vector3(hw, hh, -0.04), new THREE.Vector3(-hw, hh, -0.04),
+      ]),
+      new THREE.LineBasicMaterial({ color: 0x39f6ff, transparent: true, opacity: 0.95, depthTest: false }),
+    );
+    outline.renderOrder = 30;
+    center.add(outline);
+    const arrow = new THREE.Mesh(
+      new THREE.ConeGeometry(Math.min(0.32, spec.width * 0.14), 0.7, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffb12b, depthTest: false, depthWrite: false }),
+    );
+    arrow.rotation.z = Math.PI;
+    arrow.position.y = hh + 0.55;
+    arrow.renderOrder = 31;
+    center.add(arrow);
+    this.raceTargetMarker.add(center);
+    this.raceTargetMarker.visible = true;
   }
 
   setTerrain(settings: TerrainSettings): void {
     this.terrain = new TerrainField(settings);
+    this.raceTargetKey = '';
     const desert = this.terrain.settings.theme === 'sand';
     const alpine = this.terrain.settings.profile === 'alpine';
     this.scene.background = new THREE.Color(desert ? 0xaec8d2 : alpine ? 0x91b8d5 : 0x87b5d8);
