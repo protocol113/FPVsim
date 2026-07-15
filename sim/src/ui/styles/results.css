@@ -1,0 +1,24 @@
+/* Race results dialog — moved verbatim from index.html (extraction step 1);
+   re-tokened to the NEEDFPV design system in the following commit. */
+#race-results { position: fixed; inset: 0; z-index: 65; display: none; place-items: center;
+  background: #02070dc7; color: #dcecf7; font: 13px/1.45 system-ui, sans-serif; }
+#race-results.open { display: grid; }
+#results-card { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
+  box-sizing: border-box; background: #101923f7; border: 1px solid #36536b; border-radius: 12px;
+  padding: 20px; box-shadow: 0 18px 60px #000a; }
+#results-card h2 { margin: 0 0 12px; font-size: 22px; }
+#results-filters { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; }
+#results-filters label { color: #91a9ba; font-size: 11px; }
+#results-filters select { display: block; width: 100%; box-sizing: border-box; margin-top: 3px;
+  background: #09111a; color: #eff9ff; border: 1px solid #36536b; border-radius: 5px; padding: 8px; }
+#results-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0; }
+.result-stat { background: #09111a; border-radius: 6px; padding: 10px; color: #91a9ba; font-size: 11px; }
+.result-stat strong { display: block; color: #eff9ff; font: 700 18px/1.3 monospace; }
+#results-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#results-table th, #results-table td { padding: 7px 5px; border-bottom: 1px solid #ffffff12; text-align: right; }
+#results-table th:first-child, #results-table td:first-child { text-align: left; }
+#results-empty { color: #91a9ba; padding: 20px 0; text-align: center; }
+#results-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+#results-actions button { background: #1d5275; color: white; border: 1px solid #377ba5; border-radius: 5px;
+  padding: 8px 12px; cursor: pointer; }
+#results-clear { background: #542a2a !important; border-color: #854747 !important; }
