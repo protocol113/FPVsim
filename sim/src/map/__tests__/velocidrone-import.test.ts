@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { rotateVector } from '../course-transform';
 import { definitionFromAuthoredRace } from '../../race/tracker';
-import { parseTrackPackage } from '../track-package';
+import { MAX_TRACK_OBJECTS, parseTrackPackage } from '../track-package';
 import { VELOCIDRONE_MESHES } from '../velocidrone-meshes';
+import { VELOCIDRONE_PREFABS } from '../velocidrone-prefabs';
 import {
   convertPosition, convertRotation, importVelocidroneTrack, isVelocidroneTrack,
   type VelocidroneSkip, type VelocidroneTrack,
@@ -194,5 +195,24 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
         && Math.abs(collider.size[1] - 1) < 1e-6
         && Math.abs(collider.size[2] - 31.85) < 1e-6;
     })).toBe(true);
+  });
+
+  it('preserves the race route and trims excess scenery to the package budget', () => {
+    const supported = fixture.barriers.find((entry) => /^Block/.test(
+      VELOCIDRONE_PREFABS.get(entry.prefab)?.name ?? '',
+    ))!;
+    const crowded: VelocidroneTrack = {
+      gates: fixture.gates,
+      barriers: Array.from({ length: 700 }, (_, index) => ({
+        ...structuredClone(supported),
+        trans: { ...structuredClone(supported.trans), pos: [index * 10, 0, 0] },
+      })),
+    };
+    const crowdedSkips: VelocidroneSkip[] = [];
+    const imported = importVelocidroneTrack(crowded, { onSkip: (skip) => crowdedSkips.push(skip) });
+    expect(imported.course).toHaveLength(MAX_TRACK_OBJECTS);
+    expect(imported.race?.checkpointIds).toHaveLength(26);
+    expect(crowdedSkips.some((skip) => skip.reason.includes('track object limit'))).toBe(true);
+    expect(() => parseTrackPackage(imported)).not.toThrow();
   });
 });

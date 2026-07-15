@@ -29,6 +29,7 @@ import {
   bestGhost, compareGhostLines, compatibleGhosts, GhostRecorder, loadGhosts, removeGhostLap, sampleGhost,
   storeGhostLap, validGhostLap, type GhostLap, type GhostLinePoint,
 } from './race/ghost';
+import { buildVelocidroneInputTrace } from './race/velocidrone-input-trace';
 import {
   AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
@@ -1262,7 +1263,7 @@ function buildPanel(): void {
     <button id="p-ghost-toggle">${ghostEnabled ? 'Ghost ON' : 'Ghost OFF'}</button>
     <button id="p-replay-watch">Watch FPV</button>
     <select id="p-replay-select" style="width:100%;margin:4px 0" aria-label="saved lap replay"></select>
-    <div><button id="p-replay-export">Export</button><button id="p-replay-import">Import</button><button id="p-replay-delete">Delete</button></div>
+    <div><button id="p-replay-export">Export</button><button id="p-replay-vd-export">VelociDrone inputs</button><button id="p-replay-import">Import</button><button id="p-replay-delete">Delete</button></div>
     <input id="p-replay-file" type="file" accept="application/json,.fpvreplay.json" hidden>
     <div id="p-ghost-status">loading…</div>
     <h3>pilot training</h3>
@@ -1367,6 +1368,19 @@ function buildPanel(): void {
     link.href = url;
     link.download = `${currentRaceTrackName.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 48) || 'lap'}-${Math.round(replayGhost.lapMs)}.fpvreplay.json`;
     link.click(); URL.revokeObjectURL(url);
+  });
+  document.getElementById('p-replay-vd-export')!.addEventListener('click', () => {
+    if (!replayGhost) { toast('No replay selected.'); return; }
+    try {
+      const trace = buildVelocidroneInputTrace(replayGhost, currentRaceTrackName);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(trace)], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${currentRaceTrackName.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 48) || 'lap'}-${Math.round(replayGhost.lapMs)}.vdinput.json`;
+      link.click(); URL.revokeObjectURL(url);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Input export failed.', 5000);
+    }
   });
   const replayFile = document.getElementById('p-replay-file') as HTMLInputElement;
   document.getElementById('p-replay-import')!.addEventListener('click', () => replayFile.click());

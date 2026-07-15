@@ -34,6 +34,9 @@ import {
   DEFAULT_TERRAIN, encodeHeightmapLuma, HEIGHTMAP_RESOLUTION, sanitizeTerrainSettings,
   TERRAIN_PROFILES, TERRAIN_THEMES, TerrainField, type TerrainSettings,
 } from './terrain';
+
+const localVelocidronePackageId = (db: string, id: number): string =>
+  `vd_${db.replace(/[^a-z0-9_-]/gi, '_')}_${id}`;
 import {
   TRACK_DIFFICULTY_LABELS, type TrackDifficultyRating,
 } from './track-difficulty';
@@ -121,7 +124,7 @@ export class TrackEditor {
         <div style="margin-top:6px"><button id="te-export">export track</button><label style="display:inline-block"><span style="display:inline-block;padding:5px 8px;background:#24394a;border:1px solid #557086">import track</span><input id="te-import" type="file" accept="application/json,.fpvtrack.json,.json,.txt" style="display:none"></label></div>
         <div id="te-velo-block" style="display:none;margin-top:6px">
           <select id="te-velo-list" style="width:100%"><option value="">VelociDrone tracks on this machine…</option></select>
-          <div style="margin-top:5px"><button id="te-velo-load">import selected</button><button id="te-velo-refresh">refresh</button></div>
+          <div style="margin-top:5px"><button id="te-velo-load">import selected</button><button id="te-velo-all">save all readable</button><button id="te-velo-refresh">refresh</button></div>
           <div style="color:#7393a8;font-size:10px;margin-top:3px">Read directly from the local VelociDrone install (plaintext tracks only) · dev server feature</div>
         </div>
         <h3>community</h3>
@@ -337,6 +340,7 @@ export class TrackEditor {
     q('te-community-publish').onclick = () => void this.publishToCommunity();
     q('te-velo-refresh').onclick = () => void this.refreshVelocidrone();
     q('te-velo-load').onclick = () => void this.loadVelocidroneTrack();
+    q('te-velo-all').onclick = () => void this.importAllVelocidroneTracks();
     q('te-export').onclick = () => { const track = createTrackPackage(this.name, this.course, this.currentTrack ?? undefined, this.race, this.terrain, this.buildSession.serializeAll()); const url = URL.createObjectURL(new Blob([JSON.stringify(track, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = trackDownloadName(track.name); a.click(); URL.revokeObjectURL(url); };
     q<HTMLInputElement>('te-import').onchange = async (e) => { const file = (e.currentTarget as HTMLInputElement).files?.[0]; if (!file) return; try { const parsed = JSON.parse(await file.text()); if (isVelocidroneTrack(parsed)) { let skipped = 0; this.loadTrack(importVelocidroneTrack(parsed, { name: file.name.replace(/\.[^.]+$/, ''), onSkip: () => { skipped++; } }), `VelociDrone track imported${skipped ? ` (${skipped} unsupported props skipped)` : ''} — save to keep it`); } else { this.loadTrack(parseTrackPackage(parsed), 'imported — save to keep it in this browser'); } } catch { q('te-status').textContent = 'invalid or unsupported track file'; } finally { (e.currentTarget as HTMLInputElement).value = ''; } };
     q('te-fly').onclick = () => {
@@ -872,13 +876,40 @@ export class TrackEditor {
     try {
       const { name, track } = await getVelocidroneLibraryTrack(entry.db, entry.id);
       let skipped = 0;
+      const converted = importVelocidroneTrack(track, {
+        name: name.replaceAll('+', ' '), onSkip: () => { skipped++; },
+      });
+      converted.id = localVelocidronePackageId(entry.db, entry.id);
       this.loadTrack(
-        importVelocidroneTrack(track, { name, onSkip: () => { skipped++; } }),
+        converted,
         `VelociDrone track imported${skipped ? ` (${skipped} unsupported props skipped)` : ''} — save to keep it`,
       );
     } catch (error) {
       status.textContent = error instanceof Error ? error.message : 'VelociDrone track could not be imported';
     }
+  }
+
+  /** Install independent FPVsim copies of every readable local track. */
+  private async importAllVelocidroneTracks(): Promise<void> {
+    const status = this.root.querySelector('#te-status')!;
+    if (!this.velocidroneTracks.length) { status.textContent = 'no readable VelociDrone tracks found'; return; }
+    status.textContent = `importing ${this.velocidroneTracks.length} VelociDrone tracks…`;
+    let imported = 0, skippedObjects = 0, failed = 0;
+    for (const entry of this.velocidroneTracks) {
+      try {
+        const { name, track } = await getVelocidroneLibraryTrack(entry.db, entry.id);
+        const converted = importVelocidroneTrack(track, {
+          name: name.replaceAll('+', ' '), onSkip: () => { skippedObjects++; },
+        });
+        converted.id = localVelocidronePackageId(entry.db, entry.id);
+        storeTrack(converted);
+        imported++;
+      } catch { failed++; }
+    }
+    this.refreshLibrary();
+    status.textContent = `${imported} standalone track${imported === 1 ? '' : 's'} saved`
+      + `${skippedObjects ? ` · ${skippedObjects} unsupported/extra props omitted` : ''}`
+      + `${failed ? ` · ${failed} failed` : ''}`;
   }
 
   private async publishToCommunity(): Promise<void> {

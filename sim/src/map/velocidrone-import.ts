@@ -32,7 +32,9 @@
  */
 import { gate, arch, type CourseItem } from './course';
 import { rotateVector } from './course-transform';
-import { createTrackPackage, newCourseObjectId, type TrackPackage } from './track-package';
+import {
+  createTrackPackage, MAX_TRACK_OBJECTS, newCourseObjectId, type TrackPackage,
+} from './track-package';
 import { VELOCIDRONE_MESHES } from './velocidrone-meshes';
 import { VELOCIDRONE_PREFABS } from './velocidrone-prefabs';
 
@@ -310,12 +312,16 @@ export function importVelocidroneTrack(json: unknown, options: VelocidroneImport
     checkpointItem(startEntry, true, modal.get(startEntry.prefab)!),
     ...rest.map((entry) => checkpointItem(entry, false, modal.get(entry.prefab)!)),
   ];
-  const obstacles = json.barriers
-    .map((entry) => barrierItem(entry, (reason) => report(entry, reason)))
-    .filter((item): item is CourseItem => item !== null);
+  const obstacleBudget = Math.max(0, MAX_TRACK_OBJECTS - checkpoints.length);
+  const obstacles: CourseItem[] = [];
+  for (const entry of json.barriers) {
+    const item = barrierItem(entry, (reason) => report(entry, reason));
+    if (!item) continue;
+    if (obstacles.length < obstacleBudget) obstacles.push(item);
+    else report(entry, `track object limit (${MAX_TRACK_OBJECTS}); extra scenery omitted`);
+  }
 
   const course = [...checkpoints, ...obstacles];
-  if (course.length > 500) throw new Error(`VelociDrone track has too many objects (${course.length})`);
 
   return createTrackPackage(options.name ?? 'VelociDrone Import', course, undefined, {
     laps: 3,
