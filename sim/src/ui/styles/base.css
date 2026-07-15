@@ -19,11 +19,7 @@
      the deepest step (stays static; only the shimmer moves) */
   --px-3d: -1px 1px 0 #35e0ff, -2px 2px 0 #ff3355, -3px 3px 0 #000;
 }
-/* display-size text gets a chunkier stack (resolved per element inside the
-   same keyframes) */
-:is(.tile, .track-card) :is(.name, .track-name) {
-  --px-3d: -2px 2px 0 #35e0ff, -4px 4px 0 #ff3355, -6px 6px 0 #000;
-}
+/* One stack for every size — the tight 1/2/3px spacing reads best. */
 @keyframes fx-fringe {
   0%   { text-shadow: var(--px-3d), 0 0 3px #7fd0ff1a, 2px -1px #ff335526; }
   16%  { text-shadow: var(--px-3d), 0 0 5px #7fd0ff26, 3px -2px #35e0ff33, 2px 1px #ffffff21; }
@@ -45,10 +41,15 @@
   100% { top: 24%; opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(button:not(:disabled), .ticker, .area-back, .pilot-chip):not(.tile, .track-card, .pilot-chip):hover,
-  button:not(:disabled):not(.tile, .track-card):focus-visible {
+  :is(button:not(:disabled), .area-back):not(.tile, .track-card, .pilot-chip, .ticker):hover,
+  button:not(:disabled):not(.tile, .track-card, .ticker):focus-visible {
     animation: fx-fringe .9s steps(1, end) infinite;
     color: #fff !important; /* white cap above the extrusion, everywhere */
+  }
+  /* ticker: effect on its main label + link only; record entries stay clean */
+  .ticker:is(:hover, :focus-visible) :is(.rec, .ticker-link) {
+    animation: fx-fringe .9s steps(1, end) infinite;
+    color: #fff !important;
   }
   /* cards animate only their display name; body copy goes clean white */
   .pilot-chip:hover b, .pilot-chip:focus-visible b {
@@ -80,5 +81,32 @@
   :is(button:not(:disabled), .ticker, .area-back, .pilot-chip):hover {
     text-shadow: var(--px-3d), 0 0 4px #7fd0ff21;
     color: #fff !important;
+  }
+}
+
+/* Analog grain over every menu surface so nothing sits perfectly flat.
+   Deliberately NOT over the cockpit — the video-link model owns in-flight
+   noise. SVG turbulence tile (data URI, COEP-safe); the layer jumps around
+   in whole steps like real film grain. Oversized so the jumps never
+   expose an edge; GPU-composited transform only. */
+@keyframes fx-grain {
+  0%   { transform: translate(0, 0); }
+  16%  { transform: translate(-14px, 8px); }
+  33%  { transform: translate(9px, -12px); }
+  50%  { transform: translate(-6px, -8px); }
+  66%  { transform: translate(12px, 10px); }
+  83%  { transform: translate(-9px, 3px); }
+  100% { transform: translate(0, 0); }
+}
+body:not([data-screen='flight'])::after, #te-root::after {
+  content: ''; position: fixed; inset: -40px; z-index: 98; pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: .05; mix-blend-mode: overlay;
+}
+/* editor sits on the flight screen, so it carries its own grain layer */
+#te-root::after { position: absolute; z-index: 31; }
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-screen='flight'])::after, #te-root::after {
+    animation: fx-grain .7s steps(1, end) infinite;
   }
 }
