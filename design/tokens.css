@@ -1,4 +1,4 @@
-/* FPVsim design tokens — the single source of truth for UI styling.
+/* NEEDFPV design tokens — the single source of truth for UI styling.
    Shared by design/ mockup cards AND the sim app (imported from sim/src/ui/styles/base.css).
    v1 encodes the sim's current de facto palette; values will be re-set once the owner
    picks a visual direction (see design/README.md). Never hard-code these values elsewhere. */

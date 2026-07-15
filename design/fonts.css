@@ -1,4 +1,4 @@
-/* FPVsim vendored fonts — served same-origin (COEP-safe). Fallback stacks in
+/* NEEDFPV vendored fonts — served same-origin (COEP-safe). Fallback stacks in
    tokens.css mean a missing file degrades to the system look, never breaks layout.
 
    BF OSD is generated from the drone's Betaflight MAX7456 OSD font

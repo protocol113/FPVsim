@@ -1,9 +1,9 @@
-# FPVsim design system
+# NEEDFPV design system
 
 Single source of truth for the sim's UI styling, shared two ways:
 
 1. **Mockup cards** (`components/**/*.html`) — standalone HTML previews reviewed on
-   claude.ai/design (project "FPVsim UI"). Each card links `../../tokens.css` +
+   claude.ai/design (project "NEEDFPV UI"). Each card links `../../tokens.css` +
    `../../fonts.css` and starts with a `<!-- @dsCard group="…" -->` first-line marker
    that the Design pane uses to group cards.
 2. **The app** — `sim/src/ui/styles/base.css` does `@import` of the same two files.
