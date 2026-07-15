@@ -8,8 +8,8 @@
 /* Flight chrome exists only on the flight screen. !important beats the
    inline display toggles main.ts uses on some of these controls. */
 body[data-screen='landing'] :is(.hud, #throttle-bar, #help, #replay-hud,
-  #config-toggle, #track-toggle, #race-toggle, #race-mode, #race-start,
-  #multi-toggle, #results-toggle, #menu-toggle) { display: none !important; }
+  #config-toggle, #race-toggle, #race-mode, #race-start,
+  #multi-toggle, #menu-toggle) { display: none !important; }
 
 /* ---------------- landing ---------------- */
 #landing {

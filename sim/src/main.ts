@@ -97,7 +97,6 @@ const throttleFill = document.getElementById('throttle-fill')!;
 const toastEl = document.getElementById('toast')!;
 const panel = document.getElementById('panel')!;
 const configToggle = document.getElementById('config-toggle') as HTMLButtonElement;
-const trackToggle = document.getElementById('track-toggle') as HTMLButtonElement;
 const raceToggle = document.getElementById('race-toggle') as HTMLButtonElement;
 const raceModeSelect = document.getElementById('race-mode') as HTMLSelectElement;
 const raceStart = document.getElementById('race-start') as HTMLButtonElement;
@@ -105,7 +104,6 @@ const raceHud = document.getElementById('race-hud')!;
 const multiplayerRaceHud = document.getElementById('multi-race-hud')!;
 const multiToggle = document.getElementById('multi-toggle') as HTMLButtonElement;
 const multiplayerEl = document.getElementById('multiplayer')!;
-const resultsToggle = document.getElementById('results-toggle') as HTMLButtonElement;
 const resultsEl = document.getElementById('race-results')!;
 const resultsTrack = document.getElementById('results-track') as HTMLSelectElement;
 const resultsAircraft = document.getElementById('results-aircraft') as HTMLSelectElement;
@@ -296,10 +294,8 @@ const trackEditor = new TrackEditor((course, name, race, trackId, trackTerrain) 
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   toast(`track applied: ${name} · ${course.length} objects`);
 }, terrainSettings);
-trackToggle.addEventListener('click', () => {
-  if (multiplayer.state.status === 'lobby') { toast('leave the multiplayer room before editing the track'); return; }
-  trackEditor.open();
-});
+// Track editing is reached from the landing BUILD tile (which guards the
+// multiplayer-room lock); no dedicated flight-chrome button anymore.
 
 let raceTimingEnabled = false;
 let raceAvailable = false;
@@ -552,7 +548,6 @@ function refreshRaceResults(resetScope = false): void {
 
 function closeRaceResults(): void { resultsEl.classList.remove('open'); }
 
-resultsToggle.addEventListener('click', () => { refreshRaceResults(true); resultsEl.classList.add('open'); });
 document.getElementById('results-close')!.addEventListener('click', closeRaceResults);
 resultsEl.addEventListener('click', (event) => { if (event.target === resultsEl) closeRaceResults(); });
 for (const select of [resultsTrack, resultsAircraft, resultsMode]) select.addEventListener('change', () => refreshRaceResults());
@@ -679,7 +674,6 @@ function refreshLobbyReadyControl(): void {
 }
 
 function setLobbyConfigurationLocked(locked: boolean): void {
-  trackToggle.disabled = locked;
   if (!raceTimingEnabled) raceModeSelect.disabled = locked;
   for (const id of [
     'p-aircraft', 'p-damage-preset', 'p-damage-threshold', 'p-damage-severity', 'p-damage-optical',
@@ -890,6 +884,7 @@ multiplayer.onState((state) => {
   multiRoom.style.display = inRoom ? 'block' : 'none';
   multiError.textContent = state.error;
   multiToggle.textContent = inRoom ? `ROOM ${state.roomCode}` : 'MULTI';
+  multiToggle.style.display = inRoom ? 'block' : 'none'; // status chip: only visible in a room
   if (!inRoom || !state.rules) {
     recordsConfigurationHash = ''; recordsRaceWasActive = false;
     return;
