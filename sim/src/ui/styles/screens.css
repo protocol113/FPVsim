@@ -1,0 +1,158 @@
+/* NEEDFPV screens — landing/area chrome. Token-driven; mirrors
+   design/components/landing/landing.html and menu/pilot-profile.html. */
+
+#screen-root { position: fixed; inset: 0; z-index: var(--z-screen); pointer-events: none; }
+#screen-root .screen { display: none; position: absolute; inset: 0; pointer-events: auto; outline: none; }
+#screen-root .screen.open { display: grid; }
+
+/* Flight chrome exists only on the flight screen. !important beats the
+   inline display toggles main.ts uses on some of these controls. */
+body[data-screen='landing'] :is(.hud, #throttle-bar, #help, #replay-hud,
+  #config-toggle, #track-toggle, #race-toggle, #race-mode, #race-start,
+  #multi-toggle, #results-toggle, #menu-toggle) { display: none !important; }
+
+/* ---------------- landing ---------------- */
+#landing {
+  grid-template-rows: auto 1fr auto;
+  background:
+    linear-gradient(115deg, transparent 0 58%, #7fd0ff0a 58% 66%, transparent 66% 72%, #7fd0ff14 72% 74%, transparent 74%),
+    radial-gradient(900px 500px at 18% 12%, #103048cc 0%, transparent 70%),
+    linear-gradient(180deg, var(--bg-2), var(--bg-0));
+  color: var(--text); font: 13px/1.5 var(--font-ui);
+}
+.landing-head { display: flex; justify-content: space-between; align-items: flex-end; padding: 44px 56px 8px; }
+.wordmark { font: 400 54px/0.95 var(--font-display); color: var(--text-bright); letter-spacing: .05em;
+            text-shadow: 0 0 34px #7fd0ff33; }
+.wordmark em { font-style: normal; color: var(--accent); }
+.strap { font: 400 11px/1.6 var(--font-display); letter-spacing: .3em; color: var(--muted); }
+.landing-id { display: flex; align-items: center; gap: 12px; }
+.pilot-chip { display: flex; align-items: center; gap: 10px; text-align: right; cursor: pointer;
+              background: none; border: 0; padding: 6px 8px; border-radius: 6px; color: inherit; font: inherit; }
+.pilot-chip:hover, .pilot-chip:focus-visible { background: #7fd0ff14; outline: none; }
+.chip-avatar { display: grid; place-items: center; }
+.chip-text b { display: block; font: 400 15px/1.2 var(--font-display); color: var(--text-bright); letter-spacing: .1em; }
+.chip-text span { display: block; color: var(--muted-dim); font-size: 10px; letter-spacing: .12em;
+                  font-family: var(--font-display); }
+.gear-btn { color: var(--muted); padding: 8px; border: 1px solid var(--border-dim); border-radius: 6px;
+            background: #0a121b99; cursor: pointer; transition: color .15s, border-color .15s; }
+.gear-btn:hover, .gear-btn:focus-visible { color: var(--accent); border-color: var(--border); outline: none; }
+
+.landing-main { padding: 26px 56px; display: grid; align-content: center; gap: 18px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.tile { position: relative; overflow: hidden; min-height: 300px; border-radius: 10px; cursor: pointer;
+        border: 1px solid #2a3540aa; background: linear-gradient(165deg, var(--bg-1), var(--bg-2) 70%);
+        padding: 24px 22px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px;
+        text-align: left; color: inherit; font: inherit;
+        transition: transform .18s ease-out, box-shadow .18s ease-out, border-color .18s ease-out; }
+.tile > .px-icon { position: absolute; top: 20px; left: 20px; color: var(--accent); }
+.tile .watermark { position: absolute; right: -26px; bottom: 44px; color: #7fd0ff10; transition: color .18s;
+                   pointer-events: none; }
+.tile .name { font: 400 24px/1.05 var(--font-display); color: var(--text-bright); letter-spacing: .06em; }
+.tile .desc { color: var(--muted); font-size: 12px; min-height: 3em; }
+.tile .go { font: 400 10px/1 var(--font-display); letter-spacing: .22em; color: var(--muted-dim); transition: color .18s; }
+.tile:hover, .tile:focus-visible { border-color: var(--accent); outline: none;
+        background: linear-gradient(165deg, #16324a, #0c141c 75%);
+        box-shadow: 0 14px 44px #7fd0ff22, inset 0 1px 0 #7fd0ff44; transform: translateY(-6px); }
+.tile:hover .watermark, .tile:focus-visible .watermark { color: #7fd0ff24; }
+.tile:hover .go, .tile:focus-visible .go { color: var(--accent); }
+.tile .badge { position: absolute; top: 18px; right: 16px; font: 400 9px/1 var(--font-display);
+               letter-spacing: .18em; color: var(--hot); border: 1px solid var(--hot-border);
+               padding: 5px 8px; border-radius: 3px; background: var(--hot-bg); }
+
+.ticker { display: flex; align-items: center; gap: 24px; overflow: hidden; white-space: nowrap;
+          padding: 12px 18px; border: 1px solid #2a354088; border-radius: 8px; background: #0a121bcc;
+          font: 400 11px/1 var(--font-display); letter-spacing: .1em; color: var(--muted);
+          cursor: pointer; text-align: left; }
+.ticker:hover, .ticker:focus-visible { border-color: var(--border); outline: none; }
+.ticker b { color: var(--accent-hi); font-weight: 400; }
+.ticker .rec { display: flex; align-items: center; gap: 8px; color: var(--hot); flex: none; }
+.ticker [data-role='ticker-entries'] { overflow: hidden; text-overflow: ellipsis; }
+.ticker .ticker-link { margin-left: auto; flex: none; color: var(--muted-dim); }
+.ticker:hover .ticker-link { color: var(--accent); }
+.tick-sep { color: var(--muted-dim); }
+
+.landing-foot { display: flex; justify-content: space-between; padding: 0 56px 30px;
+                font: 400 10px/1.4 var(--font-display); letter-spacing: .16em; color: var(--muted-dim); }
+
+@media (max-width: 900px) {
+  .tiles { grid-template-columns: repeat(2, 1fr); }
+  .tile { min-height: 200px; }
+  .landing-head, .landing-main, .landing-foot { padding-left: 20px; padding-right: 20px; }
+  .wordmark { font-size: 38px; }
+}
+
+/* ---------------- pilot profile dialog ---------------- */
+#pilot-dialog { position: fixed; inset: 0; z-index: var(--z-dialog); display: none; place-items: center;
+                background: #02070db8; }
+#pilot-dialog.open { display: grid; }
+.pilot-card { width: min(440px, calc(100vw - 36px)); max-height: calc(100vh - 36px); overflow: auto;
+              box-sizing: border-box; background: var(--bg-1); border: 1px solid var(--border);
+              border-radius: 12px; padding: 28px; box-shadow: var(--shadow-dialog);
+              color: var(--text); font: 13px/1.5 var(--font-ui); }
+.pilot-card h2 { margin: 0 0 4px; font: 400 22px/1.2 var(--font-display); color: var(--text-bright);
+                 letter-spacing: .06em; }
+.pilot-card .sub { color: var(--muted); font-size: 12px; margin: 0 0 22px; }
+.pilot-card label { display: block; font: 400 10px/1 var(--font-display); letter-spacing: .18em;
+                    color: var(--accent); margin: 18px 0 8px; }
+.pilot-card input[type=text] { width: 100%; box-sizing: border-box; background: var(--bg-well);
+        color: var(--text-bright); border: 1px solid var(--border); border-radius: 5px; padding: 11px;
+        font: 400 15px/1.2 var(--font-display); letter-spacing: .1em; text-transform: uppercase; }
+.pilot-card .hint { color: var(--muted-dim); font-size: 10px; margin-top: 6px; }
+.pilot-card .swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+.pilot-card .sw { width: 34px; height: 34px; border-radius: 6px; border: 1px solid var(--border-dim);
+                  cursor: pointer; padding: 0; }
+.pilot-card .sw.sel { outline: 2px solid var(--text-bright); outline-offset: 2px; }
+.pilot-card .avatars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+.pilot-card .av { display: grid; place-items: center; aspect-ratio: 1; background: var(--bg-well);
+                  border: 1px solid var(--border-dim); border-radius: 8px; color: var(--muted);
+                  cursor: pointer; padding: 0; }
+.pilot-card .av.sel { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 14px #7fd0ff22; }
+.pilot-error { min-height: 1.4em; color: var(--danger-dim); font-size: 12px; margin-top: 14px; }
+.pilot-card .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 12px; }
+.pilot-card .btn { font: 400 13px/1.2 var(--font-display); letter-spacing: .08em; cursor: pointer;
+        border-radius: 5px; padding: 10px 18px; border: 1px solid var(--accent-btn-border);
+        background: var(--accent-btn); color: white; }
+.pilot-card .btn.secondary { background: var(--bg-raise); border-color: var(--border-dim); color: var(--text); }
+
+/* ---------------- flight-screen MENU button ---------------- */
+#menu-toggle { position: fixed; left: 12px; bottom: 10px; z-index: var(--z-buttons);
+  background: #142536d9; color: #9ed8ff; border: 1px solid var(--border);
+  border-radius: 5px; padding: 5px 10px; cursor: pointer;
+  font: 11px/1.2 var(--font-mono); letter-spacing: 0.04em; }
+#menu-toggle:hover { background: #1d3a55; color: #d8efff; }
+
+/* ---------------- pixel sprite animations (steps(), whole-pixel jumps) ---------------- */
+@media (prefers-reduced-motion: no-preference) {
+  .prop-a, .prop-b { opacity: 0; }
+  .tile:hover .fly-icon .prop-solid, .tile:focus-visible .fly-icon .prop-solid { opacity: 0; }
+  .tile:hover .fly-icon .prop-a, .tile:focus-visible .fly-icon .prop-a { animation: px-frame-a .16s steps(1, end) infinite; }
+  .tile:hover .fly-icon .prop-b, .tile:focus-visible .fly-icon .prop-b { animation: px-frame-b .16s steps(1, end) infinite; }
+  .tile:hover > .fly-icon, .tile:focus-visible > .fly-icon { animation: px-bob 0.9s steps(1, end) infinite; }
+
+  .tile:hover .flag-icon .fc1, .tile:focus-visible .flag-icon .fc1 { animation: px-wave .55s steps(1, end) infinite; }
+  .tile:hover .flag-icon .fc2, .tile:focus-visible .flag-icon .fc2 { animation: px-wave .55s steps(1, end) -.14s infinite; }
+  .tile:hover .flag-icon .fc3, .tile:focus-visible .flag-icon .fc3 { animation: px-wave .55s steps(1, end) -.28s infinite; }
+  .tile:hover .flag-icon .fc4, .tile:focus-visible .flag-icon .fc4 { animation: px-wave .55s steps(1, end) -.42s infinite; }
+
+  .tile:hover .build-icon .placing, .tile:focus-visible .build-icon .placing { animation: px-place .9s steps(1, end) infinite; }
+  .tile:hover .build-icon .plus, .tile:focus-visible .build-icon .plus { animation: px-blink .9s steps(1, end) infinite; }
+
+  .tile:hover .multi-icon .q1, .tile:focus-visible .multi-icon .q1 { animation: px-orbit-a .7s steps(1, end) infinite; }
+  .tile:hover .multi-icon .q2, .tile:focus-visible .multi-icon .q2 { animation: px-orbit-b .7s steps(1, end) infinite; }
+
+  .gear-btn:hover .teeth-a, .gear-btn:focus-visible .teeth-a { animation: px-frame-a .3s steps(1, end) infinite; }
+  .gear-btn:hover .teeth-b, .gear-btn:focus-visible .teeth-b { animation: px-frame-b .3s steps(1, end) infinite; }
+}
+@keyframes px-frame-a { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes px-frame-b { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+@keyframes px-bob { 0%, 100% { transform: translateY(0); } 30% { transform: translateY(-2px); }
+                    60% { transform: translateY(0); } 80% { transform: translateY(2px); } }
+@keyframes px-wave { 0%, 100% { transform: translateY(0); } 25% { transform: translateY(-1px); }
+                     75% { transform: translateY(1px); } }
+@keyframes px-place { 0% { transform: translate(3px, -3px); opacity: .35; }
+                      45%, 100% { transform: translate(0, 0); opacity: 1; } }
+@keyframes px-blink { 0%, 40%, 100% { opacity: 1; } 55%, 85% { opacity: .25; } }
+@keyframes px-orbit-a { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(1px, -1px); }
+                        50% { transform: translate(2px, 0); } 75% { transform: translate(1px, 1px); } }
+@keyframes px-orbit-b { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-1px, 1px); }
+                        50% { transform: translate(-2px, 0); } 75% { transform: translate(-1px, -1px); } }

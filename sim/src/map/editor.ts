@@ -128,6 +128,7 @@ export class TrackEditor {
     if (!this.velocidroneLoaded) void this.refreshVelocidrone();
   }
   close(): void { this.endAssetDrag(); this.root.style.display = 'none'; this.viewport.setActive(false); }
+  get isOpen(): boolean { return this.root.style.display !== 'none'; }
   setTerrain(settings: TerrainSettings): void {
     this.terrain = sanitizeTerrainSettings(settings);
     this.viewport.setTerrain(this.terrain);

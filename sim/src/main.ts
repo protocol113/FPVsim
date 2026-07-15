@@ -3,6 +3,11 @@
  * tuning-bridge client. Physics/FC live in the sim worker.
  */
 import './ui/styles/base.css';
+import './ui/styles/screens.css';
+import { ScreenManager } from './ui/screens';
+import { LandingScreen } from './ui/landing';
+import { PilotProfileDialog } from './ui/profile-dialog';
+import { migrateLegacyPilotName, savePilotProfile } from './pilot/profile';
 import { createSAB, CTRL_I32, REGION, POSE_F64, TELEM_F32, OSD_GRID_BYTES } from './sab/layout';
 import { SeqlockWriter, SeqlockReader } from './sab/seqlock';
 import { OsdOverlay } from './render/osd';
@@ -574,7 +579,12 @@ document.getElementById('results-export')!.addEventListener('click', () => {
   const link = document.createElement('a'); link.href = url; link.download = 'fpvsim-race-results.csv'; link.click();
   URL.revokeObjectURL(url);
 });
-window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && resultsEl.classList.contains('open')) closeRaceResults(); });
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && resultsEl.classList.contains('open')) {
+    closeRaceResults();
+    event.stopImmediatePropagation(); // closing the dialog must not also navigate to the menu
+  }
+});
 
 // ---------------- multiplayer lobby ----------------
 
@@ -595,8 +605,8 @@ const multiChatForm = document.getElementById('multi-chat-form') as HTMLFormElem
 const multiChatInput = document.getElementById('multi-chat-input') as HTMLInputElement;
 const multiRecords = document.getElementById('multi-records')!;
 const multiRecordsRefresh = document.getElementById('multi-records-refresh') as HTMLButtonElement;
-const PILOT_NAME_KEY = 'fpvsim-pilot-name-v1';
-multiName.value = localStorage.getItem(PILOT_NAME_KEY) ?? '';
+const bootPilotProfile = migrateLegacyPilotName();
+multiName.value = bootPilotProfile?.callsign ?? '';
 let localReady = false;
 let multiplayerSequence = 0;
 const remotePilots = new Map<string, RemotePilotBuffer>();
@@ -770,7 +780,7 @@ async function lobbyRules(): Promise<LobbyRules> {
 
 function pilotName(): string {
   const name = multiName.value.trim().slice(0, 24);
-  if (name) localStorage.setItem(PILOT_NAME_KEY, name);
+  if (name) savePilotProfile({ callsign: name });
   return name;
 }
 
@@ -798,7 +808,7 @@ document.getElementById('multi-watch')!.addEventListener('click', () => {
   const name = multiName.value.trim();
   const code = multiCode.value.trim();
   if (!name || code.length !== 6) { multiError.textContent = 'Enter your name and six-character room code.'; return; }
-  localStorage.setItem('fpvsim-pilot-name', name);
+  savePilotProfile({ callsign: name });
   void multiplayer.join(code, name, true);
 });
 multiReady.addEventListener('click', () => {
@@ -1012,6 +1022,7 @@ setInterval(() => {
 
 window.addEventListener('fpvsim:multiplayer-start', (event) => {
   const goAt = (event as CustomEvent<number>).detail;
+  screens.show('flight'); // a starting heat always drops the pilot into the cockpit
   if (multiplayer.state.spectator) {
     closeMultiplayer();
     toast('Heat started · watching the lead pilot', 3500);
@@ -1139,10 +1150,74 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
   if (e.code === 'Backquote' || e.key === '`' || e.key === '~') {
     e.preventDefault();
     setPanelOpen(!panelOpen);
-  } else if (e.code === 'Escape' && panelOpen) {
+  } else if (e.key === 'Escape' && panelOpen) {
     setPanelOpen(false);
+  } else if (
+    e.key === 'Escape' && screens.active === 'flight'
+    && !trackEditor.isOpen
+    && !multiplayerEl.classList.contains('open')
+    && !pilotDialog.el.classList.contains('open')
+    && !document.getElementById('wizard')
+  ) {
+    screens.show('landing');
   }
 });
+
+// ---------------- screens: landing <-> flight ----------------
+
+const pilotDialog = new PilotProfileDialog();
+document.body.appendChild(pilotDialog.el);
+const screens = new ScreenManager(document.body);
+const landing = new LandingScreen({
+  onFly: () => screens.show('flight'),
+  onRace: () => {
+    screens.show('flight');
+    if (!raceTimingEnabled) raceToggle.click(); // handles no-route toast itself
+  },
+  onBuild: () => {
+    if (multiplayer.state.status === 'lobby') { toast('leave the multiplayer room before editing the track'); return; }
+    screens.show('flight'); // editor overlay sits below the screen layer
+    trackEditor.open();
+  },
+  onMulti: () => { screens.show('flight'); openMultiplayer(); },
+  onResults: () => { refreshRaceResults(true); resultsEl.classList.add('open'); },
+  onEditProfile: () => pilotDialog.open(),
+});
+document.getElementById('screen-root')!.appendChild(landing.el);
+screens.register('landing', {
+  ...landing.screen(),
+  onEnter: () => refreshLandingRecords(),
+});
+screens.register('flight', { el: null, coversCanvas: false });
+landing.setPilot(bootPilotProfile);
+pilotDialog.onSave((profile) => {
+  landing.setPilot(profile);
+  multiName.value = profile.callsign;
+});
+document.getElementById('menu-toggle')!.addEventListener('click', (event) => {
+  (event.currentTarget as HTMLButtonElement).blur();
+  screens.show('landing');
+});
+
+/** Landing ticker + RACE badge from local session history. */
+function refreshLandingRecords(): void {
+  const results = loadRaceResults();
+  const bestByTrack = new Map<string, number>();
+  for (const r of results) {
+    if (r.bestLapUs === null) continue;
+    const prev = bestByTrack.get(r.trackName);
+    if (prev === undefined || r.bestLapUs < prev) bestByTrack.set(r.trackName, r.bestLapUs);
+  }
+  const entries = [...bestByTrack.entries()]
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, 4)
+    .map(([track, us]) => ({ label: track.toUpperCase(), value: `PB ${formatRaceTime(us)}` }));
+  landing.setTicker(entries);
+  const overallBest = entries.length ? Math.min(...bestByTrack.values()) : null;
+  landing.setRaceBadge(overallBest === null ? '' : `PB ${formatRaceTime(overallBest)}`);
+}
+
+screens.show('landing');
 
 function buildPanel(): void {
   panel.innerHTML = `

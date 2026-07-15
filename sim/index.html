@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>FPVsim</title>
+    <title>NEEDFPV</title>
     <style>
       :root { color-scheme: dark; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #101418; }
@@ -201,6 +201,7 @@
       <div id="replay-line-analysis"><canvas id="replay-line-map" width="280" height="120" aria-label="top-down PB line comparison"></canvas><span id="replay-line-delta">PB reference</span></div>
     </div>
     <div id="help">Enter arm/disarm · WASD+arrows or gamepad · T turtle · R reset · L save reset point · ` panel</div>
+    <button id="menu-toggle" type="button">&lt;&lt; MENU</button>
     <button id="config-toggle" type="button" aria-expanded="false" aria-controls="panel">CONFIG</button>
     <button id="track-toggle" type="button">TRACK</button>
     <button id="multi-toggle" type="button">MULTI</button>
@@ -254,6 +255,7 @@
       </div>
     </div>
     <div id="panel"></div>
+    <div id="screen-root"></div>
     <div id="fatal"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

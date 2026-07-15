@@ -311,7 +311,10 @@ function gamepadSync(): Plugin {
 
 export default defineConfig({
   plugins: [tuningBridge(), multiplayerRelay(), communityCatalog(), velocidroneLibrary(), gamepadSync(), veloAssets()],
-  server: { headers: coiHeaders },
+  // fs.allow: the shared design system (tokens/fonts) lives in ../design at the
+  // repo root — one source of truth for mockups and app. Without this the dev
+  // server 403s the /@fs/ font URLs (production builds bundle them normally).
+  server: { headers: coiHeaders, fs: { allow: [path.resolve(__dirname, '..')] } },
   preview: { headers: coiHeaders },
   build: { target: 'es2022' },
   worker: { format: 'es' },
