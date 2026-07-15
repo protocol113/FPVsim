@@ -163,7 +163,8 @@
         <div id="multi-entry">
           <h2>Fly together</h2>
           <p>Create a private room or enter a friend's six-character code.</p>
-          <div class="multi-row"><input id="multi-name" maxlength="24" placeholder="Pilot name" autocomplete="nickname"></div>
+          <div class="multi-row" id="multi-pilot-row"><span id="multi-pilot-chip"></span><button id="multi-pilot-edit" class="secondary" type="button">Edit</button></div>
+          <input id="multi-name" type="hidden" maxlength="24">
           <div class="multi-row"><button id="multi-create" type="button">Create room</button></div>
           <div class="multi-row"><input id="multi-code" maxlength="6" placeholder="ROOM CODE" autocomplete="off"><button id="multi-join" type="button">Join</button><button id="multi-watch" class="secondary" type="button">Watch</button></div>
         </div>

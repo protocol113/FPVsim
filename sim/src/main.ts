@@ -10,7 +10,8 @@ import { ScreenManager } from './ui/screens';
 import { LandingScreen } from './ui/landing';
 import { PilotProfileDialog } from './ui/profile-dialog';
 import { RaceSelectScreen, type RaceTrackInfo } from './ui/race-select';
-import { migrateLegacyPilotName, savePilotProfile } from './pilot/profile';
+import { loadPilotProfile, migrateLegacyPilotName, savePilotProfile } from './pilot/profile';
+import { AVATAR_SVGS } from './ui/icons';
 import { loadTrackLibrary } from './map/track-library';
 import { estimateTrackDifficulty } from './map/track-difficulty';
 import { createSAB, CTRL_I32, REGION, POSE_F64, TELEM_F32, OSD_GRID_BYTES } from './sab/layout';
@@ -788,30 +789,35 @@ function pilotName(): string {
 
 function openMultiplayer(): void {
   multiplayerEl.classList.add('open');
-  multiName.focus();
+  multiCode.focus();
 }
 function closeMultiplayer(): void { multiplayerEl.classList.remove('open'); }
 multiToggle.addEventListener('click', openMultiplayer);
 document.getElementById('multi-close')!.addEventListener('click', closeMultiplayer);
 multiplayerEl.addEventListener('click', (event) => { if (event.target === multiplayerEl) closeMultiplayer(); });
 
+function requirePilot(): boolean {
+  if (pilotName()) return true;
+  multiError.textContent = 'Create your pilot profile first.';
+  pilotDialog.open();
+  return false;
+}
 document.getElementById('multi-create')!.addEventListener('click', () => {
-  if (!pilotName()) { multiError.textContent = 'Enter a pilot name first.'; return; }
+  if (!requirePilot()) return;
   multiError.textContent = 'Packaging track…';
   void lobbyRules().then((rules) => multiplayer.create(pilotName(), rules)).catch((error) => {
     multiError.textContent = error instanceof Error ? error.message : 'Could not create room.';
   });
 });
 document.getElementById('multi-join')!.addEventListener('click', () => {
-  if (!pilotName()) { multiError.textContent = 'Enter a pilot name first.'; return; }
+  if (!requirePilot()) return;
   void multiplayer.join(multiCode.value, pilotName()).catch(() => undefined);
 });
 document.getElementById('multi-watch')!.addEventListener('click', () => {
-  const name = multiName.value.trim();
+  if (!requirePilot()) return;
   const code = multiCode.value.trim();
-  if (!name || code.length !== 6) { multiError.textContent = 'Enter your name and six-character room code.'; return; }
-  savePilotProfile({ callsign: name });
-  void multiplayer.join(code, name, true);
+  if (code.length !== 6) { multiError.textContent = 'Enter the six-character room code.'; return; }
+  void multiplayer.join(code, pilotName(), true);
 });
 multiReady.addEventListener('click', () => {
   if (!lobbyConfigurationReady()) { multiError.textContent = 'Wait for the room setup to finish applying.'; return; }
@@ -1271,9 +1277,39 @@ const raceSelect = new RaceSelectScreen({
 document.getElementById('screen-root')!.appendChild(raceSelect.el);
 screens.register('race', raceSelect.screen());
 landing.setPilot(bootPilotProfile);
+
+/** Lobby entry identity chip — mirrors the profile; EDIT opens the dialog. */
+const multiPilotChip = document.getElementById('multi-pilot-chip')!;
+function renderLobbyPilotChip(): void {
+  const profile = loadPilotProfile();
+  multiPilotChip.textContent = '';
+  if (profile) {
+    const avatar = document.createElement('span');
+    avatar.className = 'lobby-avatar';
+    avatar.style.color = profile.accentColor;
+    avatar.innerHTML = AVATAR_SVGS[profile.avatarId]?.(20) ?? '';
+    const name = document.createElement('b');
+    name.textContent = profile.callsign.toUpperCase();
+    multiPilotChip.append(avatar, name);
+  } else {
+    const name = document.createElement('b');
+    name.textContent = 'NO PILOT';
+    const hint = document.createElement('span');
+    hint.className = 'lobby-chip-hint';
+    hint.textContent = 'create a profile to fly with friends';
+    multiPilotChip.append(name, hint);
+  }
+}
+renderLobbyPilotChip();
+document.getElementById('multi-pilot-edit')!.addEventListener('click', (event) => {
+  (event.currentTarget as HTMLButtonElement).blur();
+  pilotDialog.open();
+});
+
 pilotDialog.onSave((profile) => {
   landing.setPilot(profile);
   multiName.value = profile.callsign;
+  renderLobbyPilotChip();
 });
 document.getElementById('menu-toggle')!.addEventListener('click', (event) => {
   (event.currentTarget as HTMLButtonElement).blur();
