@@ -1,0 +1,114 @@
+/* Flight chrome + overlays — moved verbatim from index.html (final extraction
+   step; values unchanged on purpose: HUD text mutates every frame, so this
+   file is the one place where re-styling must clear the fps gate first).
+   index.html keeps only the boot-critical resets and #fatal. */
+.hud { position: fixed; z-index: 10; font: 13px/1.45 monospace; color: #d9ffe0;
+  text-shadow: 0 1px 2px #000a; pointer-events: none; user-select: none; }
+#hud-tl { top: 10px; left: 12px; }
+#hud-tr { top: 10px; right: 12px; text-align: right; }
+#race-hud { display: none; top: 10px; left: 50%; transform: translateX(-50%); text-align: center;
+  background: #071018b8; border: 1px solid #8fd0ff66; border-radius: 6px; padding: 6px 12px;
+  color: #f4fbff; font-size: 14px; letter-spacing: 0.03em; }
+#multi-race-hud { display: none; top: 92px; right: 12px; width: min(270px, calc(100vw - 24px));
+  box-sizing: border-box; background: #071018c7; border: 1px solid #8fd0ff55; border-radius: 7px;
+  padding: 7px 9px; color: #eef9ff; text-align: left; text-shadow: 0 1px 2px #000; }
+#multi-race-head { display: flex; justify-content: space-between; color: #8fd7ff; font-size: 10px;
+  letter-spacing: .12em; border-bottom: 1px solid #ffffff1c; padding-bottom: 4px; margin-bottom: 2px; }
+.multi-race-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 6px;
+  align-items: baseline; min-height: 20px; padding: 1px 2px; border-bottom: 1px solid #ffffff0c; }
+.multi-race-row.local { background: #1f6a424d; color: #c9ffda; border-radius: 3px; }
+.multi-race-row.dnf { color: #b68d8d; }
+.multi-race-rank { color: #8aa3b4; text-align: right; }
+.multi-race-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.multi-race-value { text-align: right; font-variant-numeric: tabular-nums; }
+.multi-race-sub { color: #91a9ba; font-size: 9px; margin-left: 5px; }
+#hud-bc { bottom: 34px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 15px; }
+#armed-banner { font-size: 17px; font-weight: 700; letter-spacing: 0.1em; }
+.disarmed { color: #9db3c0; }
+.armed { color: #57ff7a; }
+.crashed { color: #ff5757; }
+#toast {
+  position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+  background: #123a18e0; border: 1px solid #2c7a3d; color: #baffca;
+  font: 12px/1.5 monospace; padding: 6px 14px; border-radius: 6px;
+  opacity: 0; transition: opacity 0.25s; z-index: 30; max-width: 70vw;
+  white-space: pre-wrap;
+}
+#throttle-bar { position: fixed; left: 12px; bottom: 34px; width: 10px; height: 130px;
+  border: 1px solid #ffffff55; border-radius: 3px; z-index: 10; }
+#throttle-fill { position: absolute; bottom: 0; left: 0; right: 0; background: #57ff7a99; height: 0%; }
+#panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 330px; z-index: 20;
+  background: #0e1319ee; border-left: 1px solid #2a3540; color: #cfe3f0;
+  font: 12px/1.6 monospace; padding: 14px; overflow-y: auto; display: none;
+}
+#panel h3 { margin: 12px 0 4px; font-size: 12px; color: #7fd0ff; }
+#panel label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 2px 0; }
+#panel input[type=range] { width: 150px; }
+#panel select, #panel input[type=number] { width: 70px; background: #16202b; color: inherit; border: 1px solid #2a3540; }
+#p-gp-live { white-space: pre-wrap; background: #0a0e13; padding: 6px; border-radius: 4px; font-size: 11px; margin: 4px 0; }
+#panel textarea { width: 100%; height: 90px; background: #16202b; color: #cfe3f0; border: 1px solid #2a3540; font: 11px/1.4 monospace; }
+#panel button { background: #1d3a55; color: #cfe3f0; border: 1px solid #35597c; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+#cli-out { max-height: 160px; overflow-y: auto; white-space: pre-wrap; background: #0a0e13; padding: 6px; border-radius: 4px; font-size: 11px; }
+#wizard {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center;
+  background: #000000b0;
+}
+#wizard-box {
+  width: 420px; background: #0e1319; border: 1px solid #35597c; border-radius: 10px;
+  padding: 22px; color: #cfe3f0; font: 13px/1.6 monospace; text-align: center;
+}
+#wizard-box h2 { margin: 6px 0; color: #7fd0ff; font-size: 18px; }
+#wizard-step { color: #6b7f90; font-size: 11px; }
+#wizard-detect { margin: 14px 0; padding: 8px; background: #0a0e13; border-radius: 5px; min-height: 1.5em; transition: background 0.15s; }
+#wizard-detect.wizard-captured { background: #1d5530; color: #baffca; }
+#wizard-progress { margin: 8px 0; color: #7fd0ff; letter-spacing: 2px; font-size: 10px; }
+#wizard-buttons button {
+  background: #1d3a55; color: #cfe3f0; border: 1px solid #35597c; border-radius: 5px;
+  padding: 6px 18px; margin: 0 6px; cursor: pointer; font: inherit;
+}
+#wizard-buttons #wizard-capture { background: #1d5530; border-color: #357c4c; }
+#help { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 10;
+  font: 11px/1.4 monospace; color: #ffffff70; user-select: none; }
+#config-toggle, #race-toggle, #race-start, #race-mode, #multi-toggle {
+  position: fixed; right: 12px; bottom: 10px; z-index: 25;
+  background: #142536d9; color: #9ed8ff; border: 1px solid #35597c;
+  border-radius: 5px; padding: 5px 10px; cursor: pointer;
+  font: 11px/1.2 monospace; letter-spacing: 0.04em;
+}
+#race-toggle { right: 82px; }
+#race-mode { right: 146px; width: 104px; height: 27px; }
+#race-start { right: 258px; display: none; background: #5d4419; color: #ffe5a8; border-color: #9b7130; }
+#config-toggle:hover, #race-toggle:hover, #race-start:hover { background: #1d3a55; color: #d8efff; }
+#race-toggle[aria-pressed=true] { background: #255b37; color: #baffca; border-color: #4b9a63; }
+/* room-status chip: hidden until the pilot is in a multiplayer room;
+   sits left of START so both fit during a standing multiplayer race */
+#multi-toggle { right: 370px; display: none; }
+#replay-hud { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 40;
+  display: none; grid-template-columns: auto minmax(180px, 420px) auto auto auto auto; gap: 8px;
+  align-items: center; width: min(820px, calc(100vw - 32px)); box-sizing: border-box;
+  background: #071018e8; border: 1px solid #8fd0ff77; border-radius: 8px; padding: 8px 10px;
+  color: #eaf7ff; font: 11px/1.2 monospace; box-shadow: 0 6px 24px #0008; }
+#replay-hud.open { display: grid; }
+#replay-progress { width: 100%; }
+#replay-hud button, #replay-hud select { background: #18344a; color: inherit; border: 1px solid #3d6b8a;
+  border-radius: 4px; padding: 5px 8px; }
+#replay-sticks { display: flex; gap: 5px; }
+.replay-stick { position: relative; width: 38px; height: 38px; border: 1px solid #8da4b466;
+  border-radius: 50%; background: linear-gradient(#ffffff0b 49%,#ffffff25 50%,#ffffff0b 51%),
+  linear-gradient(90deg,#ffffff0b 49%,#ffffff25 50%,#ffffff0b 51%); }
+.replay-stick-dot { position: absolute; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%;
+  background: #6ee7ff; box-shadow: 0 0 5px #6ee7ff; left: 50%; top: 50%; }
+#replay-line-analysis { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center;
+  gap: 10px; border-top: 1px solid #ffffff16; padding-top: 7px; }
+#replay-line-map { width: 280px; height: 120px; background: #03090d; border: 1px solid #36536b; border-radius: 5px; }
+#replay-line-delta { min-width: 130px; font-weight: 700; font-size: 12px; }
+@media (max-width: 620px) {
+  #multi-race-hud { top: 82px; width: 220px; font-size: 11px; }
+  .multi-race-sub { display: none; }
+  #results-filters { grid-template-columns: 1fr; }
+  #results-summary { grid-template-columns: repeat(2, 1fr); }
+  #results-table th:nth-child(2), #results-table td:nth-child(2) { display: none; }
+  #replay-hud { grid-template-columns: auto 1fr auto; }
+  #replay-sticks, #replay-time, #replay-line-analysis { display: none; }
+}

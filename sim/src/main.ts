@@ -6,6 +6,7 @@ import './ui/styles/base.css';
 import './ui/styles/screens.css';
 import './ui/styles/results.css';
 import './ui/styles/lobby.css';
+import './ui/styles/flight.css';
 import { ScreenManager } from './ui/screens';
 import { LandingScreen } from './ui/landing';
 import { PilotProfileDialog } from './ui/profile-dialog';
