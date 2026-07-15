@@ -1,0 +1,5 @@
+/* App-side entry for the shared design system. tokens.css + fonts.css live in
+   design/ at the repo root — the single source of truth also used by the
+   claude.ai/design mockup cards. Do not duplicate values here. */
+@import '../../../../design/tokens.css';
+@import '../../../../design/fonts.css';

@@ -1,0 +1,78 @@
+/* FPVsim design tokens — the single source of truth for UI styling.
+   Shared by design/ mockup cards AND the sim app (imported from sim/src/ui/styles/base.css).
+   v1 encodes the sim's current de facto palette; values will be re-set once the owner
+   picks a visual direction (see design/README.md). Never hard-code these values elsewhere. */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-0: #071018;      /* deepest: HUD cards, dialog backdrops */
+  --bg-1: #0e1319;      /* panels, cards */
+  --bg-2: #101418;      /* page background */
+  --bg-raise: #16202b;  /* inputs, raised wells */
+  --bg-well: #0a0e13;   /* inset wells: CLI output, readouts */
+
+  /* Text */
+  --text: #cfe3f0;
+  --text-bright: #eff9ff;
+  --muted: #91a9ba;
+  --muted-dim: #6b7f90;
+
+  /* Accent (interactive, brand) */
+  --accent: #7fd0ff;
+  --accent-hi: #8fd7ff;
+  --accent-bg: #142536;
+  --accent-btn: #1d5275;
+  --accent-btn-border: #377ba5;
+
+  /* Status */
+  --ok: #57ff7a;
+  --ok-dim: #baffca;
+  --ok-bg: #1d5530;
+  --warn: #ffe5a8;
+  --warn-bg: #5d4419;
+  --danger: #ff5757;
+  --danger-dim: #ff8f8f;
+  --danger-bg: #542a2a;
+
+  /* Borders */
+  --border: #35597c;
+  --border-dim: #2a3540;
+  --hairline: #ffffff18;
+
+  /* Typography.
+     --font-display is generated from the drone's active Betaflight OSD .mcm font
+     (sim/tools/mcm2font) so menus speak in the same face as the goggles. When an
+     OSD font picker exists, the UI re-themes with it. Display surfaces only
+     (titles, nav, labels, numbers); body text and inputs use --font-mono. */
+  --font-display: 'BF OSD', 'JetBrains Mono', ui-monospace, monospace;
+  --font-ui: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  --font-mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+
+  /* Spacing (4px base) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  /* Radii */
+  --r-1: 4px;
+  --r-2: 7px;
+  --r-3: 12px;
+
+  /* Z-index ladder (mirrors sim/index.html layering) */
+  --z-hud: 10;
+  --z-panel: 20;
+  --z-buttons: 25;
+  --z-toast: 30;
+  --z-replay: 40;
+  --z-screen: 45;
+  --z-wizard: 50;
+  --z-dialog: 60;
+  --z-fatal: 100;
+
+  /* Effects */
+  --shadow-dialog: 0 18px 60px #000a;
+}

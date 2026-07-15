@@ -1,0 +1,68 @@
+<!-- @dsCard group="Foundations" -->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="../../fonts.css">
+<title>Color tokens</title>
+<style>
+  body { margin: 0; padding: var(--sp-5); background: var(--bg-2); color: var(--text);
+         font: 13px/1.5 var(--font-ui); }
+  h1 { font: 400 18px/1.2 var(--font-display); color: var(--text-bright); margin: 0 0 4px;
+       letter-spacing: .04em; text-transform: uppercase; }
+  p.lede { color: var(--muted); margin: 0 0 var(--sp-5); }
+  h2 { font: 400 12px/1.2 var(--font-display); color: var(--accent); letter-spacing: .12em;
+       text-transform: uppercase; margin: var(--sp-5) 0 var(--sp-3); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-3); }
+  .swatch { border: 1px solid var(--border-dim); border-radius: var(--r-2); overflow: hidden;
+            background: var(--bg-1); }
+  .chip { height: 56px; }
+  .meta { padding: var(--sp-2) var(--sp-3); }
+  .name { font: 700 11px/1.4 var(--font-mono); color: var(--text-bright); }
+  .val  { font: 400 10px/1.4 var(--font-mono); color: var(--muted); }
+</style>
+<h1>FPVsim — Color Tokens</h1>
+<p class="lede">v1 encodes the sim's current de facto palette. All values live in <code>design/tokens.css</code>.</p>
+
+<h2>Surfaces</h2>
+<div class="grid">
+  <div class="swatch"><div class="chip" style="background:var(--bg-0)"></div><div class="meta"><div class="name">--bg-0</div><div class="val">#071018 · HUD cards, backdrops</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--bg-1)"></div><div class="meta"><div class="name">--bg-1</div><div class="val">#0e1319 · panels, cards</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--bg-2)"></div><div class="meta"><div class="name">--bg-2</div><div class="val">#101418 · page background</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--bg-raise)"></div><div class="meta"><div class="name">--bg-raise</div><div class="val">#16202b · inputs, wells</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--bg-well)"></div><div class="meta"><div class="name">--bg-well</div><div class="val">#0a0e13 · inset readouts</div></div></div>
+</div>
+
+<h2>Text</h2>
+<div class="grid">
+  <div class="swatch"><div class="chip" style="background:var(--text)"></div><div class="meta"><div class="name">--text</div><div class="val">#cfe3f0 · body</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--text-bright)"></div><div class="meta"><div class="name">--text-bright</div><div class="val">#eff9ff · headings, values</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--muted)"></div><div class="meta"><div class="name">--muted</div><div class="val">#91a9ba · secondary</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--muted-dim)"></div><div class="meta"><div class="name">--muted-dim</div><div class="val">#6b7f90 · hints</div></div></div>
+</div>
+
+<h2>Accent</h2>
+<div class="grid">
+  <div class="swatch"><div class="chip" style="background:var(--accent)"></div><div class="meta"><div class="name">--accent</div><div class="val">#7fd0ff · brand, links</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--accent-hi)"></div><div class="meta"><div class="name">--accent-hi</div><div class="val">#8fd7ff · highlights</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--accent-bg)"></div><div class="meta"><div class="name">--accent-bg</div><div class="val">#142536 · tinted fills</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--accent-btn)"></div><div class="meta"><div class="name">--accent-btn</div><div class="val">#1d5275 · primary button</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--accent-btn-border)"></div><div class="meta"><div class="name">--accent-btn-border</div><div class="val">#377ba5</div></div></div>
+</div>
+
+<h2>Status</h2>
+<div class="grid">
+  <div class="swatch"><div class="chip" style="background:var(--ok)"></div><div class="meta"><div class="name">--ok</div><div class="val">#57ff7a · armed, ready</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--ok-dim)"></div><div class="meta"><div class="name">--ok-dim</div><div class="val">#baffca</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--ok-bg)"></div><div class="meta"><div class="name">--ok-bg</div><div class="val">#1d5530</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--warn)"></div><div class="meta"><div class="name">--warn</div><div class="val">#ffe5a8 · start, caution</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--warn-bg)"></div><div class="meta"><div class="name">--warn-bg</div><div class="val">#5d4419</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--danger)"></div><div class="meta"><div class="name">--danger</div><div class="val">#ff5757 · crashed, destructive</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--danger-dim)"></div><div class="meta"><div class="name">--danger-dim</div><div class="val">#ff8f8f</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--danger-bg)"></div><div class="meta"><div class="name">--danger-bg</div><div class="val">#542a2a</div></div></div>
+</div>
+
+<h2>Borders</h2>
+<div class="grid">
+  <div class="swatch"><div class="chip" style="background:var(--border)"></div><div class="meta"><div class="name">--border</div><div class="val">#35597c · interactive edges</div></div></div>
+  <div class="swatch"><div class="chip" style="background:var(--border-dim)"></div><div class="meta"><div class="name">--border-dim</div><div class="val">#2a3540 · passive edges</div></div></div>
+  <div class="swatch"><div class="chip" style="background:#0e1319"><div style="height:100%;border-top:28px solid transparent;border-bottom:1px solid var(--hairline)"></div></div><div class="meta"><div class="name">--hairline</div><div class="val">#ffffff18 · row dividers</div></div></div>
+</div>

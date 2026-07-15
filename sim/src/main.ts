@@ -2,6 +2,7 @@
  * Main thread: orchestration, input polling, rendering, HUD, debug panel,
  * tuning-bridge client. Physics/FC live in the sim worker.
  */
+import './ui/styles/base.css';
 import { createSAB, CTRL_I32, REGION, POSE_F64, TELEM_F32, OSD_GRID_BYTES } from './sab/layout';
 import { SeqlockWriter, SeqlockReader } from './sab/seqlock';
 import { OsdOverlay } from './render/osd';

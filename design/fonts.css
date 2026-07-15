@@ -1,0 +1,31 @@
+/* FPVsim vendored fonts — served same-origin (COEP-safe). Fallback stacks in
+   tokens.css mean a missing file degrades to the system look, never breaks layout.
+
+   BF OSD is generated from the drone's Betaflight MAX7456 OSD font
+   (sim/public/bf/osd_font_default.mcm) via sim/tools/mcm2font — the UI renders
+   in the exact face the pilot sees in the goggles. Regenerate with:
+     node sim/tools/mcm2font/mcm2font.mjs sim/public/bf/osd_font_default.mcm \
+       design/fonts/bf-osd-default.ttf "BF OSD"
+   License: derived from Betaflight (GPLv3) — see fonts/LICENSE-BF-OSD.txt.
+   JetBrains Mono is SIL OFL — see fonts/OFL.txt. */
+@font-face {
+  font-family: 'BF OSD';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/bf-osd-default.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/jetbrains-mono-latin-700-normal.woff2') format('woff2');
+}

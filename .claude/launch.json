@@ -6,6 +6,21 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "--prefix", "sim", "--", "--port", "5173", "--strictPort"],
       "port": 5173
+    },
+    {
+      "name": "fpvsim-dev-ui-worktree",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--prefix",
+        "/Volumes/BERNIES DRIVE/Apps/FPVsim/.claude/worktrees/ui-design/sim",
+        "--",
+        "--port",
+        "5175",
+        "--strictPort"
+      ],
+      "port": 5175
     }
   ]
 }
