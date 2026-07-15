@@ -1,0 +1,57 @@
+<!-- @dsCard group="Race" -->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="../../fonts.css">
+<title>Race — pre-race</title>
+<style>
+  html, body { margin: 0; min-height: 760px; }
+  body { background: linear-gradient(180deg, var(--bg-2), var(--bg-0)); color: var(--text);
+         font: 13px/1.5 var(--font-ui); min-height: 760px; display: grid; place-items: center; }
+  .card { width: min(520px, calc(100vw - 40px)); background: var(--bg-1); border: 1px solid var(--border);
+          border-radius: 12px; padding: 28px; box-shadow: var(--shadow-dialog); display: grid; gap: 16px; }
+  .crumb { font: 400 10px/1 var(--font-display); letter-spacing: .2em; color: var(--muted-dim); }
+  h2 { margin: 0; font: 400 24px/1.1 var(--font-display); color: var(--text-bright); letter-spacing: .05em; }
+  .modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .mode { text-align: center; padding: 12px 4px; border: 1px solid var(--border-dim); border-radius: 6px;
+          font: 400 10px/1.3 var(--font-display); letter-spacing: .1em; color: var(--muted); cursor: pointer; }
+  .mode small { display: block; font-size: 8px; color: var(--muted-dim); letter-spacing: .06em; margin-top: 4px; }
+  .mode.sel { border-color: var(--accent); color: var(--accent-hi); background: var(--accent-bg);
+              box-shadow: 0 0 16px #7fd0ff1c; }
+  .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .fact { background: var(--bg-well); border-radius: 6px; padding: 10px 12px; }
+  .fact .k { font: 400 8px/1 var(--font-display); letter-spacing: .18em; color: var(--muted-dim); }
+  .fact .v { font: 400 15px/1.5 var(--font-display); color: var(--text-bright); letter-spacing: .05em; }
+  .fact .v em { font-style: normal; color: var(--hot); }
+  .arm-hint { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: 6px;
+              background: var(--ok-bg); border: 1px solid #357c4c; color: var(--ok-dim);
+              font: 400 11px/1.4 var(--font-mono); }
+  .row { display: flex; gap: 10px; }
+  .btn { flex: 1; font: 400 14px/1 var(--font-display); letter-spacing: .14em; padding: 14px 0;
+         text-align: center; border-radius: 6px; cursor: pointer; }
+  .btn.start { background: var(--warn-bg); border: 1px solid #9b7130; color: var(--warn); }
+  .btn.start:hover { box-shadow: 0 0 22px #ffb02e33; }
+  .btn.back { background: var(--bg-raise); border: 1px solid var(--border-dim); color: var(--muted); flex: 0 0 120px; }
+</style>
+<div class="card">
+  <div>
+    <div class="crumb">RACE · MUNICH GATES</div>
+    <h2>GRID READY</h2>
+  </div>
+  <div class="modes">
+    <div class="mode">PRACTICE<small>free laps</small></div>
+    <div class="mode">QUALIFY<small>2 min window</small></div>
+    <div class="mode sel">TIME TRIAL<small>standing start</small></div>
+    <div class="mode">RACE<small>vs ghosts</small></div>
+  </div>
+  <div class="facts">
+    <div class="fact"><div class="k">TRACK</div><div class="v">MUNICH GATES · 11 GATES</div></div>
+    <div class="fact"><div class="k">LAPS</div><div class="v">3</div></div>
+    <div class="fact"><div class="k">AIRCRAFT</div><div class="v">BOXER 5"</div></div>
+    <div class="fact"><div class="k">PERSONAL BEST</div><div class="v"><em>0:31.204</em></div></div>
+  </div>
+  <div class="arm-hint">ARM (ENTER) — THEN PRESS START FOR THE COUNTDOWN</div>
+  <div class="row">
+    <span class="btn back">&lt;&lt; TRACKS</span>
+    <span class="btn start">START &gt;&gt;</span>
+  </div>
+</div>
