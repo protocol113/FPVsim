@@ -15,36 +15,52 @@
    Shadow order matters: the outline entries come first so they render above
    the fringe entries — the border stays clean, the color leaks from behind. */
 :root {
-  --px-outline: -1px 0 #000, 1px 0 #000, 0 -1px #000, 0 1px #000,
-    -1px -1px #000, 1px 1px #000, -1px 1px #000, 1px -1px #000;
+  /* retro pseudo-3D extrusion behind a white cap: teal -> red -> black at
+     the deepest step (stays static; only the shimmer moves) */
+  --px-3d: -1px 1px 0 #35e0ff, -2px 2px 0 #ff3355, -3px 3px 0 #000;
+}
+/* display-size text gets a chunkier stack (resolved per element inside the
+   same keyframes) */
+:is(.tile, .track-card) :is(.name, .track-name) {
+  --px-3d: -2px 2px 0 #35e0ff, -4px 4px 0 #ff3355, -6px 6px 0 #000;
 }
 @keyframes fx-fringe {
-  0%   { text-shadow: var(--px-outline), 0 0 3px #7fd0ff26, -2px 0 var(--fringe-r-soft), 2px 0 var(--fringe-b-soft); }
-  16%  { text-shadow: var(--px-outline), 0 0 5px #7fd0ff40, -2px 2px var(--fringe-r), 2px -1px var(--fringe-b-soft), 3px 2px #ffffff4d; }
-  33%  { text-shadow: var(--px-outline), 0 0 2px #7fd0ff1c, 2px 2px var(--fringe-r-soft), -2px -2px var(--fringe-b); }
-  51%  { text-shadow: var(--px-outline), 0 0 6px #7fd0ff4d, -3px 0 var(--fringe-r-soft), 3px 0 var(--fringe-b), -2px -2px #ffffff38; }
-  67%  { text-shadow: var(--px-outline), 0 0 4px #7fd0ff2e, 2px -2px var(--fringe-r), -2px 2px var(--fringe-b-soft); }
-  84%  { text-shadow: var(--px-outline), 0 0 5px #7fd0ff3d, 0 2px var(--fringe-r-soft), -2px -1px var(--fringe-b-soft), 2px -1px #ffffff30; }
-  100% { text-shadow: var(--px-outline), 0 0 3px #7fd0ff26, -2px 0 var(--fringe-r-soft), 2px 0 var(--fringe-b-soft); }
+  0%   { text-shadow: var(--px-3d), 0 0 3px #7fd0ff1a, 2px -1px #ff335526; }
+  16%  { text-shadow: var(--px-3d), 0 0 5px #7fd0ff26, 3px -2px #35e0ff33, 2px 1px #ffffff21; }
+  33%  { text-shadow: var(--px-3d), 0 0 2px #7fd0ff12, 2px 2px #ff335521, -1px -2px #35e0ff26; }
+  51%  { text-shadow: var(--px-3d), 0 0 6px #7fd0ff2e, -2px -2px #ff335530, 3px 0 #35e0ff2b, 1px -2px #ffffff1c; }
+  67%  { text-shadow: var(--px-3d), 0 0 3px #7fd0ff1f, 3px 1px #ff33552b, -2px -1px #35e0ff21; }
+  84%  { text-shadow: var(--px-3d), 0 0 4px #7fd0ff29, 1px -2px #ff335524, -1px 2px #35e0ff2e, -2px 0 #ffffff17; }
+  100% { text-shadow: var(--px-3d), 0 0 3px #7fd0ff1a, 2px -1px #ff335526; }
 }
 @keyframes fx-tear {
   0%   { top: 24%; opacity: 0; }
-  12%  { top: 24%; opacity: .75; }
+  12%  { top: 24%; opacity: .34; }
   21%  { top: 66%; opacity: 0; }
-  38%  { top: 66%; opacity: .6; }
+  38%  { top: 66%; opacity: .28; }
   52%  { top: 41%; opacity: 0; }
-  66%  { top: 79%; opacity: .7; }
+  66%  { top: 79%; opacity: .32; }
   81%  { top: 12%; opacity: 0; }
-  92%  { top: 12%; opacity: .55; }
+  92%  { top: 12%; opacity: .25; }
   100% { top: 24%; opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(button:not(:disabled), .ticker, .area-back, .pilot-chip):hover,
-  button:not(:disabled):focus-visible {
+  :is(button:not(:disabled), .ticker, .area-back, .pilot-chip):not(.tile, .track-card, .pilot-chip):hover,
+  button:not(:disabled):not(.tile, .track-card):focus-visible {
     animation: fx-fringe .9s steps(1, end) infinite;
+    color: #fff !important; /* white cap above the extrusion, everywhere */
+  }
+  /* cards animate only their display name; body copy goes clean white */
+  .pilot-chip:hover b, .pilot-chip:focus-visible b {
+    animation: fx-fringe .9s steps(1, end) infinite;
+    color: #fff !important;
+  }
+  :is(.tile, .track-card):is(:hover, :focus-visible) :is(.desc, .go, .track-go) {
+    color: #fff !important;
   }
   :is(.tile, .track-card):is(:hover, :focus-visible) :is(.name, .track-name) {
     animation: fx-fringe .9s steps(1, end) infinite;
+    color: #fff !important;
   }
   /* torn scanline + noise behind the content plane */
   :is(button:not(:disabled), .tile, .track-card):hover {
@@ -62,6 +78,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   :is(button:not(:disabled), .ticker, .area-back, .pilot-chip):hover {
-    text-shadow: var(--px-outline), 0 0 5px #7fd0ff33, -2px 0 var(--fringe-r-soft), 2px 0 var(--fringe-b-soft);
+    text-shadow: var(--px-3d), 0 0 4px #7fd0ff21;
+    color: #fff !important;
   }
 }
