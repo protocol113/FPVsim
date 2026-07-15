@@ -1162,6 +1162,10 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
     setPanelOpen(!panelOpen);
   } else if (e.key === 'Escape' && panelOpen) {
     setPanelOpen(false);
+  } else if (e.key === 'Escape' && pilotDialog.el.classList.contains('open')) {
+    pilotDialog.close();
+  } else if (e.key === 'Escape' && multiplayerEl.classList.contains('open')) {
+    closeMultiplayer();
   } else if (e.key === 'Escape' && screens.active === 'race') {
     if (raceSelect.preRaceOpen) raceSelect.closePreRace();
     else screens.show('landing');
@@ -1193,6 +1197,7 @@ const landing = new LandingScreen({
   onResults: () => { refreshRaceResults(true); resultsEl.classList.add('open'); },
   onEditProfile: () => pilotDialog.open(),
 });
+trackEditor.onExit = () => screens.show('landing'); // EXIT / Esc returns to the menu
 document.getElementById('screen-root')!.appendChild(landing.el);
 screens.register('landing', {
   ...landing.screen(),

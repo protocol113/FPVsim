@@ -58,55 +58,99 @@ export class TrackEditor {
   ) => void, initialTerrain: TerrainSettings = DEFAULT_TERRAIN) {
     this.terrain = sanitizeTerrainSettings(initialTerrain);
     this.root = document.createElement('div');
+    this.root.id = 'te-root';
     this.root.style.cssText = 'display:none;position:fixed;inset:0;z-index:30;background:var(--bg-0);color:var(--text);font:13px/1.4 var(--font-mono);';
-    this.root.innerHTML = `<div style="height:100%;display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:10px;padding:10px;box-sizing:border-box">
-      <div style="position:relative;min-width:0;min-height:0;overflow:hidden"><canvas id="te-canvas" style="position:absolute;inset:0;display:block;width:100%;height:100%;background:#10251b;border:1px solid var(--border);touch-action:none;box-sizing:border-box"></canvas><div id="te-hint" style="position:absolute;left:12px;top:10px;background:var(--bg-0);padding:6px">orbit · pan · zoom · select objects</div></div>
-      <aside style="overflow:auto;background:var(--bg-1);padding:12px;border:1px solid var(--border)">
-        <h2 style="margin-top:0">TRACK EDITOR</h2>
-        <label>name <input id="te-name" value="Custom Track" style="width:100%"></label>
-        <h3>landscape</h3>
-        <label>shape <select id="te-terrain-profile" style="width:150px">${TERRAIN_PROFILES.map((p) => `<option value="${p.id}">${p.label}</option>`).join('')}</select></label>
-        <label>surface <select id="te-terrain-theme" style="width:150px">${TERRAIN_THEMES.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}</select></label>
-        <label>relief <input id="te-terrain-relief" type="range" min="25" max="200" step="5"><span id="te-terrain-relief-v"></span></label>
-        <label>seed <input id="te-terrain-seed" type="number" step="1" style="width:90px"></label>
-        <label style="display:block;margin-top:5px"><span style="display:inline-block;padding:5px 8px;background:var(--bg-raise);border:1px solid var(--border)">import heightmap</span><input id="te-heightmap-import" type="file" accept="image/png,image/jpeg,image/webp" style="display:none"></label>
-        <div style="color:var(--muted);font-size:10px">black = 0 m · white = 30 m at 100% relief · center-cropped</div>
-        <h3>assets</h3><div style="color:var(--accent);font-size:11px;margin-bottom:5px">drag into the world · or click then click terrain</div>
-        <div id="te-palette" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">${COURSE_ASSET_CATALOG.map((a) => `<button type="button" draggable="true" data-asset="${a.id}" title="Drag ${a.label} into the world" style="min-height:42px;padding:5px;cursor:grab;background:var(--bg-raise);color:var(--text);border:1px solid var(--border);border-radius:4px;font:11px/1.2 var(--font-mono)">${a.label}</button>`).join('')}</div>
-        <div style="margin-top:8px"><button id="te-move">move W</button><button id="te-rotate">rotate E</button><button id="te-scale">scale S</button></div>
-        <div style="margin-top:8px"><button id="te-undo">undo</button><button id="te-redo">redo</button><label style="margin-left:8px">snap <select id="te-snap"><option value="0">off</option><option value="0.1" selected>0.1 m</option><option value="0.25">0.25 m</option><option value="0.5">0.5 m</option><option value="1">1 m</option></select></label></div>
-        <h3>selected object(s)</h3><div id="te-none">select an object · shift-click adds</div><div id="te-fields" style="display:none">
+    this.root.innerHTML = `<style>
+      #te-root .te-head { display:flex; align-items:center; gap:16px; padding:12px 16px 2px; }
+      #te-root .te-crumb { font:10px/1.4 var(--font-display); letter-spacing:.2em; color:var(--muted-dim); }
+      #te-root .te-title { font:18px/1 var(--font-display); letter-spacing:.06em; color:var(--text-bright); }
+      #te-root #te-close { background:none; border:0; color:var(--muted); font:11px/1 var(--font-display);
+        letter-spacing:.18em; cursor:pointer; padding:8px 4px; }
+      #te-root #te-close:hover { color:var(--accent); }
+      #te-root #te-status { margin:0 0 0 auto; color:var(--ok-dim); font-size:11px; text-align:right;
+        min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      #te-root #te-fly { background:var(--ok-bg); border:1px solid #357c4c; color:var(--ok-dim);
+        font:12px/1 var(--font-display); letter-spacing:.12em; padding:11px 18px; flex:none; }
+      #te-root #te-fly:hover { box-shadow:0 0 18px #57ff7a22; }
+      #te-root button { background:var(--bg-raise); color:var(--text); border:1px solid var(--border);
+        border-radius:4px; padding:5px 9px; cursor:pointer; font:11px/1.3 var(--font-mono); }
+      #te-root button:hover { border-color:var(--accent); color:var(--text-bright); }
+      #te-root select, #te-root input:not([type=range]):not([type=file]) { background:var(--bg-well);
+        color:var(--text-bright); border:1px solid var(--border); border-radius:4px; padding:4px 6px;
+        font:12px/1.3 var(--font-mono); }
+      #te-root input[type=range] { accent-color: var(--accent); }
+      #te-root aside label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0; }
+      #te-root details { border-top:1px solid var(--hairline); margin-top:6px; }
+      #te-root summary { cursor:pointer; list-style:none; font:11px/1 var(--font-display); letter-spacing:.16em;
+        color:var(--accent); padding:10px 0 8px; user-select:none; }
+      #te-root summary::-webkit-details-marker { display:none; }
+      #te-root summary::before { content:'+ '; color:var(--muted-dim); }
+      #te-root details[open] > summary::before { content:'\\2212 '; }
+      #te-root .te-sub { color:var(--muted); font-size:10px; }
+      #te-root .te-row { display:flex; flex-wrap:wrap; gap:4px; margin:5px 0; }
+    </style>
+    <div style="height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);box-sizing:border-box">
+      <header class="te-head">
+        <button id="te-close" type="button" title="Exit to menu (Esc)">&lt;&lt; EXIT</button>
+        <div><div class="te-crumb">BUILD</div><div class="te-title">TRACK BUILDER</div></div>
+        <p id="te-status"></p>
+        <button id="te-fly" type="button">FLY THIS TRACK &gt;&gt;</button>
+      </header>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:10px;padding:10px 16px 16px;box-sizing:border-box;min-height:0">
+      <div style="position:relative;min-width:0;min-height:0;overflow:hidden"><canvas id="te-canvas" style="position:absolute;inset:0;display:block;width:100%;height:100%;background:#10251b;border:1px solid var(--border);border-radius:8px;touch-action:none;box-sizing:border-box"></canvas><div id="te-hint" style="position:absolute;left:12px;top:10px;background:var(--bg-0);padding:6px 9px;border-radius:4px;font-size:11px;color:var(--muted)">orbit · pan · zoom · select objects</div></div>
+      <aside style="overflow:auto;background:var(--bg-1);padding:12px;border:1px solid var(--border);border-radius:8px">
+        <label>name <input id="te-name" value="Custom Track" style="flex:1"></label>
+        <div class="te-row"><button id="te-move" title="keyboard W">move W</button><button id="te-rotate" title="keyboard E">rotate E</button><button id="te-scale" title="keyboard S">scale S</button><button id="te-undo" title="ctrl/cmd Z">undo</button><button id="te-redo" title="ctrl/cmd shift Z">redo</button><button id="te-fit">fit view</button></div>
+        <label>snap <select id="te-snap"><option value="0">off</option><option value="0.1" selected>0.1 m</option><option value="0.25">0.25 m</option><option value="0.5">0.5 m</option><option value="1">1 m</option></select></label>
+        <details open><summary>ASSETS</summary>
+          <div class="te-sub" style="color:var(--accent);font-size:11px;margin-bottom:5px">drag into the world · or click then click terrain</div>
+          <div id="te-palette" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">${COURSE_ASSET_CATALOG.map((a) => `<button type="button" draggable="true" data-asset="${a.id}" title="Drag ${a.label} into the world" style="min-height:42px;padding:5px;cursor:grab;background:var(--bg-raise);color:var(--text);border:1px solid var(--border);border-radius:4px;font:11px/1.2 var(--font-mono)">${a.label}</button>`).join('')}</div>
+        </details>
+        <details open><summary>SELECTED OBJECTS</summary>
+          <div id="te-none" class="te-sub">select an object · shift-click adds</div><div id="te-fields" style="display:none">
           <label>X m <input id="te-x" type="number" step="0.1"></label><label>height above ground m <input id="te-y" type="number" step="0.1"></label><label>Z m <input id="te-z" type="number" step="0.1"></label>
           <label>pitch ° <input id="te-pitch" type="number" step="5"></label><label>yaw ° <input id="te-yaw" type="number" step="5"></label><label>roll ° <input id="te-roll" type="number" step="5"></label><label>size m <input id="te-size" type="number" min="0.1" step="0.1"></label>
-          <div><button id="te-duplicate">duplicate</button><button id="te-delete">delete</button><button id="te-copy">copy</button><button id="te-paste">paste</button></div>
-        </div>
-        <h3>race setup</h3>
-        <div id="te-route-summary" style="color:var(--accent)">automatic route</div>
-        <div><button id="te-route-detect">detect route</button><button id="te-route-start">author route</button><button id="te-route-undo">undo gate</button><button id="te-route-finish">finish route</button><button id="te-route-auto">automatic timing</button></div>
-        <label>laps <input id="te-race-laps" type="number" min="1" max="99" value="3" style="width:58px"></label>
-        <label>start slots <input id="te-grid-slots" type="number" min="1" max="16" value="8" style="width:58px"></label>
-        <label>grid spacing m <input id="te-grid-spacing" type="number" min="0.5" max="20" step="0.1" value="1.5" style="width:58px"></label>
-        <label>setback m <input id="te-grid-setback" type="number" min="1" max="100" step="0.5" value="4" style="width:58px"></label>
-        <h3>track</h3><div><button id="te-default">default</button><button id="te-blank">blank</button><button id="te-fit">fit view</button></div>
-        <div style="margin-top:6px"><button id="te-save">save to library</button><button id="te-share">copy share link</button></div>
-        <div id="te-share-result" style="display:none;margin-top:6px"><input id="te-share-url" readonly aria-label="share link" style="width:100%"><a id="te-share-open" target="_blank" rel="noopener" style="color:var(--accent)">open shared copy</a></div>
-        <div style="margin-top:6px"><select id="te-library" style="max-width:170px"><option value="">saved tracks…</option></select><button id="te-load">load</button><button id="te-remove">delete</button></div>
-        <div style="margin-top:6px"><button id="te-export">export track</button><label style="display:inline-block"><span style="display:inline-block;padding:5px 8px;background:var(--bg-raise);border:1px solid var(--border)">import track</span><input id="te-import" type="file" accept="application/json,.fpvtrack.json,.json,.txt" style="display:none"></label></div>
-        <div id="te-velo-block" style="display:none;margin-top:6px">
+          <div class="te-row"><button id="te-duplicate">duplicate</button><button id="te-delete">delete</button><button id="te-copy">copy</button><button id="te-paste">paste</button></div>
+          </div>
+        </details>
+        <details open><summary>RACE SETUP</summary>
+          <div id="te-route-summary" style="color:var(--accent);font-size:11px">automatic route</div>
+          <div class="te-row"><button id="te-route-detect">detect route</button><button id="te-route-start">author route</button><button id="te-route-undo">undo gate</button><button id="te-route-finish">finish route</button><button id="te-route-auto">automatic timing</button></div>
+          <label>laps <input id="te-race-laps" type="number" min="1" max="99" value="3" style="width:58px"></label>
+          <label>start slots <input id="te-grid-slots" type="number" min="1" max="16" value="8" style="width:58px"></label>
+          <label>grid spacing m <input id="te-grid-spacing" type="number" min="0.5" max="20" step="0.1" value="1.5" style="width:58px"></label>
+          <label>setback m <input id="te-grid-setback" type="number" min="1" max="100" step="0.5" value="4" style="width:58px"></label>
+        </details>
+        <details><summary>LANDSCAPE</summary>
+          <label>shape <select id="te-terrain-profile" style="width:150px">${TERRAIN_PROFILES.map((p) => `<option value="${p.id}">${p.label}</option>`).join('')}</select></label>
+          <label>surface <select id="te-terrain-theme" style="width:150px">${TERRAIN_THEMES.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}</select></label>
+          <label>relief <input id="te-terrain-relief" type="range" min="25" max="200" step="5"><span id="te-terrain-relief-v"></span></label>
+          <label>seed <input id="te-terrain-seed" type="number" step="1" style="width:90px"></label>
+          <label style="display:block;margin-top:5px"><span style="display:inline-block;padding:5px 8px;background:var(--bg-raise);border:1px solid var(--border);border-radius:4px;cursor:pointer">import heightmap</span><input id="te-heightmap-import" type="file" accept="image/png,image/jpeg,image/webp" style="display:none"></label>
+          <div class="te-sub">black = 0 m · white = 30 m at 100% relief · center-cropped</div>
+        </details>
+        <details><summary>TRACK FILES</summary>
+          <div class="te-row"><button id="te-default">default</button><button id="te-blank">blank</button></div>
+          <div class="te-row"><button id="te-save">save to library</button><button id="te-share">copy share link</button></div>
+          <div id="te-share-result" style="display:none;margin-top:6px"><input id="te-share-url" readonly aria-label="share link" style="width:100%"><a id="te-share-open" target="_blank" rel="noopener" style="color:var(--accent)">open shared copy</a></div>
+          <div class="te-row"><select id="te-library" style="max-width:170px"><option value="">saved tracks…</option></select><button id="te-load">load</button><button id="te-remove">delete</button></div>
+          <div class="te-row"><button id="te-export">export track</button><label style="display:inline-block;margin:0"><span style="display:inline-block;padding:5px 8px;background:var(--bg-raise);border:1px solid var(--border);border-radius:4px;cursor:pointer">import track</span><input id="te-import" type="file" accept="application/json,.fpvtrack.json,.json,.txt" style="display:none"></label></div>
+        </details>
+        <details id="te-velo-block" style="display:none">
+          <summary>VELOCIDRONE IMPORT</summary>
           <select id="te-velo-list" style="width:100%"><option value="">VelociDrone tracks on this machine…</option></select>
-          <div style="margin-top:5px"><button id="te-velo-load">import selected</button><button id="te-velo-refresh">refresh</button></div>
-          <div style="color:var(--muted);font-size:10px;margin-top:3px">Read directly from the local VelociDrone install (plaintext tracks only) · dev server feature</div>
-        </div>
-        <h3>community</h3>
-        <div style="display:flex;gap:4px"><input id="te-community-search" placeholder="track or pilot" maxlength="80" style="min-width:0;flex:1"><button id="te-community-find">find</button></div>
-        <select id="te-community-difficulty" style="width:100%;margin-top:5px"><option value="">any estimated difficulty</option>${([0, 1, 2, 3, 4, 5] as TrackDifficultyRating[]).map((rating) => `<option value="${rating}">${rating === 0 ? '' : `${rating} · `}${TRACK_DIFFICULTY_LABELS[rating]}</option>`).join('')}</select>
-        <select id="te-community-list" style="width:100%;margin-top:5px"><option value="">browse community tracks…</option></select>
-        <div style="margin-top:5px"><button id="te-community-load">open selected</button><button id="te-community-refresh">refresh</button></div>
-        <div style="margin-top:7px;display:flex;gap:4px"><input id="te-community-author" placeholder="pilot name" maxlength="24" style="min-width:0;flex:1"><button id="te-community-publish">publish this track</button></div>
-        <div style="color:var(--muted);font-size:10px;margin-top:3px">Public immutable copy · no account/moderation yet</div>
-        <button id="te-fly" style="width:100%;margin-top:18px;background:var(--ok-bg)">FLY THIS TRACK</button><button id="te-close" style="width:100%;margin-top:6px">close</button>
-        <p id="te-status" style="color:var(--ok-dim)"></p>
-      </aside></div>`;
+          <div class="te-row"><button id="te-velo-load">import selected</button><button id="te-velo-refresh">refresh</button></div>
+          <div class="te-sub" style="margin-top:3px">Read directly from the local VelociDrone install (plaintext tracks only) · dev server feature</div>
+        </details>
+        <details><summary>COMMUNITY</summary>
+          <div style="display:flex;gap:4px"><input id="te-community-search" placeholder="track or pilot" maxlength="80" style="min-width:0;flex:1"><button id="te-community-find">find</button></div>
+          <select id="te-community-difficulty" style="width:100%;margin-top:5px"><option value="">any estimated difficulty</option>${([0, 1, 2, 3, 4, 5] as TrackDifficultyRating[]).map((rating) => `<option value="${rating}">${rating === 0 ? '' : `${rating} · `}${TRACK_DIFFICULTY_LABELS[rating]}</option>`).join('')}</select>
+          <select id="te-community-list" style="width:100%;margin-top:5px"><option value="">browse community tracks…</option></select>
+          <div class="te-row"><button id="te-community-load">open selected</button><button id="te-community-refresh">refresh</button></div>
+          <div style="margin-top:7px;display:flex;gap:4px"><input id="te-community-author" placeholder="pilot name" maxlength="24" style="min-width:0;flex:1"><button id="te-community-publish">publish this track</button></div>
+          <div class="te-sub" style="margin-top:3px">Public immutable copy · no account/moderation yet</div>
+        </details>
+      </aside></div></div>`;
     document.body.appendChild(this.root);
     this.canvas = this.root.querySelector('#te-canvas')!;
     this.viewport = new TrackEditorViewport(this.canvas, {
@@ -129,6 +173,9 @@ export class TrackEditor {
   }
   close(): void { this.endAssetDrag(); this.root.style.display = 'none'; this.viewport.setActive(false); }
   get isOpen(): boolean { return this.root.style.display !== 'none'; }
+  /** Host-provided navigation for the EXIT button / Escape (e.g. back to the menu). */
+  onExit?: () => void;
+  private exit(): void { this.close(); this.onExit?.(); }
   setTerrain(settings: TerrainSettings): void {
     this.terrain = sanitizeTerrainSettings(settings);
     this.viewport.setTerrain(this.terrain);
@@ -298,9 +345,10 @@ export class TrackEditor {
         q('te-status').textContent = 'finish or fix the race route before flying';
       }
     };
-    q('te-close').onclick = () => this.close();
+    q('te-close').onclick = () => this.exit();
     window.addEventListener('keydown', (e) => {
       if (this.root.style.display === 'none' || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (e.key === 'Escape') { e.preventDefault(); this.exit(); return; }
       const command = e.metaKey || e.ctrlKey;
       if (command && e.key.toLowerCase() === 'z') { e.preventDefault(); this.restore(e.shiftKey ? this.history.redo(this.snapshot()) : this.history.undo(this.snapshot())); }
       else if (command && e.key.toLowerCase() === 'c') { e.preventDefault(); this.clipboard = cloneCourse([...this.selectedSet].map((i) => this.course[i]).filter(Boolean)); }
