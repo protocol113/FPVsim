@@ -7,7 +7,7 @@
 
 /* Flight chrome exists only on the flight screen. !important beats the
    inline display toggles main.ts uses on some of these controls. */
-body[data-screen='landing'] :is(.hud, #throttle-bar, #help, #replay-hud,
+body:not([data-screen='flight']) :is(.hud, #throttle-bar, #help, #replay-hud,
   #config-toggle, #race-toggle, #race-mode, #race-start,
   #multi-toggle, #menu-toggle) { display: none !important; }
 
@@ -80,6 +80,73 @@ body[data-screen='landing'] :is(.hud, #throttle-bar, #help, #replay-hud,
   .landing-head, .landing-main, .landing-foot { padding-left: 20px; padding-right: 20px; }
   .wordmark { font-size: 38px; }
 }
+
+/* ---------------- race area: track select + pre-race ---------------- */
+#race-select {
+  grid-template-rows: auto 1fr;
+  background: linear-gradient(180deg, var(--bg-2), var(--bg-0));
+  color: var(--text); font: 13px/1.5 var(--font-ui);
+}
+.area-head { display: flex; align-items: baseline; gap: 22px; padding: 34px 48px 10px; }
+.area-back { font: 400 11px/1 var(--font-display); letter-spacing: .18em; color: var(--muted);
+             background: none; border: 0; cursor: pointer; padding: 4px; }
+.area-back:hover, .area-back:focus-visible { color: var(--accent); outline: none; }
+.area-crumb { font: 400 10px/1 var(--font-display); letter-spacing: .2em; color: var(--muted-dim); }
+.area-title { margin: 0; font: 400 26px/1 var(--font-display); color: var(--text-bright); letter-spacing: .06em; }
+.area-search { margin-left: auto; background: var(--bg-well); border: 1px solid var(--border);
+               border-radius: 5px; padding: 8px 12px; color: var(--text-bright);
+               font: 400 12px/1 var(--font-mono); width: 210px; }
+.area-main { padding: 12px 48px 40px; overflow: auto; }
+.track-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+.track-empty { color: var(--muted); font: 400 12px/1.6 var(--font-display); letter-spacing: .1em; }
+.track-card { position: relative; border: 1px solid #2a3540aa; border-radius: 10px; overflow: hidden;
+              background: linear-gradient(165deg, var(--bg-1), var(--bg-2) 75%); cursor: pointer;
+              padding: 16px; display: grid; gap: 7px; text-align: left; color: inherit; font: inherit;
+              transition: transform .15s ease-out, border-color .15s, box-shadow .15s; }
+.track-card:hover, .track-card:focus-visible { border-color: var(--accent); transform: translateY(-4px);
+              box-shadow: 0 10px 30px #7fd0ff1c; outline: none; }
+.track-card.unraceable { opacity: .55; }
+.track-map { height: 86px; border-radius: 6px; display: grid; place-items: center; color: #7fd0ff55;
+             background: radial-gradient(60px 30px at 30% 55%, #7fd0ff22, transparent 70%), var(--bg-well);
+             border: 1px solid var(--border-dim); }
+.track-name { font: 400 15px/1.2 var(--font-display); color: var(--text-bright); letter-spacing: .06em; }
+.track-meta { display: flex; gap: 10px; font: 400 9px/1 var(--font-display); letter-spacing: .12em;
+              color: var(--muted); }
+.track-meta .pb { color: var(--hot); }
+.track-meta .src { margin-left: auto; color: var(--muted-dim); }
+.track-go { font: 400 10px/1 var(--font-display); letter-spacing: .16em; color: var(--muted-dim); }
+.track-card:hover .track-go { color: var(--accent); }
+.diff { position: absolute; top: 12px; right: 12px; font: 400 8px/1 var(--font-display);
+        letter-spacing: .14em; padding: 4px 7px; border-radius: 3px; z-index: 1; }
+.diff.d1 { color: var(--ok-dim); background: var(--ok-bg); border: 1px solid #357c4c; }
+.diff.d2 { color: var(--warn); background: var(--warn-bg); border: 1px solid #9b7130; }
+.diff.d3 { color: var(--danger-dim); background: var(--danger-bg); border: 1px solid #854747; }
+
+.prerace { position: absolute; inset: 0; display: grid; place-items: center; background: #02070db8; }
+.prerace[hidden] { display: none; }
+.prerace-card { width: min(520px, calc(100vw - 40px)); background: var(--bg-1); border: 1px solid var(--border);
+                border-radius: 12px; padding: 28px; box-shadow: var(--shadow-dialog); display: grid; gap: 16px; }
+.prerace-card h2 { margin: 0; font: 400 24px/1.1 var(--font-display); color: var(--text-bright); letter-spacing: .05em; }
+.mode-chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.mode-chip { text-align: center; padding: 12px 4px; border: 1px solid var(--border-dim); border-radius: 6px;
+             font: 400 10px/1.3 var(--font-display); letter-spacing: .1em; color: var(--muted);
+             background: none; cursor: pointer; }
+.mode-chip small { display: block; font-size: 8px; color: var(--muted-dim); letter-spacing: .06em; margin-top: 4px; }
+.mode-chip.sel { border-color: var(--accent); color: var(--accent-hi); background: var(--accent-bg);
+                 box-shadow: 0 0 16px #7fd0ff1c; }
+.prerace-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.prerace-facts .fact { background: var(--bg-well); border-radius: 6px; padding: 10px 12px; }
+.prerace-facts .k { font: 400 8px/1 var(--font-display); letter-spacing: .18em; color: var(--muted-dim); }
+.prerace-facts .v { font: 400 15px/1.5 var(--font-display); color: var(--text-bright); letter-spacing: .05em; }
+.prerace-facts .v.hot { color: var(--hot); }
+.arm-hint { padding: 11px 14px; border-radius: 6px; background: var(--ok-bg); border: 1px solid #357c4c;
+            color: var(--ok-dim); font: 400 11px/1.4 var(--font-mono); }
+.prerace-row { display: flex; gap: 10px; }
+.pr-btn { font: 400 14px/1 var(--font-display); letter-spacing: .14em; padding: 14px 0; text-align: center;
+          border-radius: 6px; cursor: pointer; }
+.pr-btn.start { flex: 1; background: var(--warn-bg); border: 1px solid #9b7130; color: var(--warn); }
+.pr-btn.start:hover, .pr-btn.start:focus-visible { box-shadow: 0 0 22px #ffb02e33; outline: none; }
+.pr-btn.back { flex: 0 0 130px; background: var(--bg-raise); border: 1px solid var(--border-dim); color: var(--muted); }
 
 /* ---------------- pilot profile dialog ---------------- */
 #pilot-dialog { position: fixed; inset: 0; z-index: var(--z-dialog); display: none; place-items: center;

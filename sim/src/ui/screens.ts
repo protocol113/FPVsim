@@ -11,7 +11,7 @@
  * without a DOM.
  */
 
-export type ScreenName = 'landing' | 'flight';
+export type ScreenName = 'landing' | 'flight' | 'race';
 
 export interface ScreenEl {
   classList: { add(cls: string): void; remove(cls: string): void };

@@ -7,7 +7,10 @@ import './ui/styles/screens.css';
 import { ScreenManager } from './ui/screens';
 import { LandingScreen } from './ui/landing';
 import { PilotProfileDialog } from './ui/profile-dialog';
+import { RaceSelectScreen, type RaceTrackInfo } from './ui/race-select';
 import { migrateLegacyPilotName, savePilotProfile } from './pilot/profile';
+import { loadTrackLibrary } from './map/track-library';
+import { estimateTrackDifficulty } from './map/track-difficulty';
 import { createSAB, CTRL_I32, REGION, POSE_F64, TELEM_F32, OSD_GRID_BYTES } from './sab/layout';
 import { SeqlockWriter, SeqlockReader } from './sab/seqlock';
 import { OsdOverlay } from './render/osd';
@@ -284,7 +287,9 @@ let currentAuthoredRace: AuthoredRace | null = null;
 const videoLinkModel = new VideoLinkModel(currentCourse, terrainSettings, videoLinkSettings);
 let videoLinkState: VideoLinkState = { quality: 1, distanceM: 0, obstacleHits: 0, terrainBlocked: false };
 let lastVideoLinkEvaluationMs = -Infinity;
-const trackEditor = new TrackEditor((course, name, race, trackId, trackTerrain) => {
+function applyTrackToSim(
+  course: CourseItem[], name: string, race: AuthoredRace | null, trackId: string, trackTerrain: TerrainSettings,
+): void {
   currentCourse = cloneCourse(course);
   currentAuthoredRace = race ? { ...race, checkpointIds: [...race.checkpointIds], startGrid: { ...race.startGrid } } : null;
   videoLinkModel.setCourse(currentCourse);
@@ -293,7 +298,8 @@ const trackEditor = new TrackEditor((course, name, race, trackId, trackTerrain) 
   applyTerrainSettings(trackTerrain);
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   toast(`track applied: ${name} · ${course.length} objects`);
-}, terrainSettings);
+}
+const trackEditor = new TrackEditor(applyTrackToSim, terrainSettings);
 // Track editing is reached from the landing BUILD tile (which guards the
 // multiplayer-room lock); no dedicated flight-chrome button anymore.
 
@@ -1147,6 +1153,9 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
     setPanelOpen(!panelOpen);
   } else if (e.key === 'Escape' && panelOpen) {
     setPanelOpen(false);
+  } else if (e.key === 'Escape' && screens.active === 'race') {
+    if (raceSelect.preRaceOpen) raceSelect.closePreRace();
+    else screens.show('landing');
   } else if (
     e.key === 'Escape' && screens.active === 'flight'
     && !trackEditor.isOpen
@@ -1165,10 +1174,7 @@ document.body.appendChild(pilotDialog.el);
 const screens = new ScreenManager(document.body);
 const landing = new LandingScreen({
   onFly: () => screens.show('flight'),
-  onRace: () => {
-    screens.show('flight');
-    if (!raceTimingEnabled) raceToggle.click(); // handles no-route toast itself
-  },
+  onRace: () => screens.show('race'),
   onBuild: () => {
     if (multiplayer.state.status === 'lobby') { toast('leave the multiplayer room before editing the track'); return; }
     screens.show('flight'); // editor overlay sits below the screen layer
@@ -1184,6 +1190,84 @@ screens.register('landing', {
   onEnter: () => refreshLandingRecords(),
 });
 screens.register('flight', { el: null, coversCanvas: false });
+
+// Race area: track select + pre-race. Applying a track is asynchronous
+// (worker replies with race-config), so GO TO GRID parks the chosen mode in
+// pendingRaceMode and the race-config handler finishes the job.
+let pendingRaceMode: RaceMode | null = null;
+const DEFAULT_TRACK_ID = 'default-course-v1';
+
+function raceTrackList(): RaceTrackInfo[] {
+  const results = loadRaceResults();
+  const pbOf = (trackId: string): number | null => {
+    let best: number | null = null;
+    for (const r of results) {
+      if (r.trackId === trackId && r.bestLapUs !== null) best = best === null ? r.bestLapUs : Math.min(best, r.bestLapUs);
+    }
+    return best;
+  };
+  const library = loadTrackLibrary();
+  const list: RaceTrackInfo[] = [{
+    id: 'current', name: currentRaceTrackName, gates: Math.max(0, raceCheckpoints - 1),
+    laps: raceLaps || 3, difficultyLabel: 'Loaded', difficultyRating: 1, source: 'CURRENT',
+    pbUs: pbOf(currentRaceTrackId), raceable: raceAvailable,
+  }];
+  if (currentRaceTrackId !== DEFAULT_TRACK_ID) {
+    const checkpoints = inferRaceCheckpointIds(COURSE).length;
+    list.push({
+      id: DEFAULT_TRACK_ID, name: 'Default GP', gates: Math.max(0, checkpoints - 1), laps: 3,
+      difficultyLabel: 'Beginner', difficultyRating: 1, source: 'BUILT-IN',
+      pbUs: pbOf(DEFAULT_TRACK_ID), raceable: checkpoints >= 2,
+    });
+  }
+  for (const track of library) {
+    if (track.id === currentRaceTrackId) continue; // already shown as CURRENT
+    const difficulty = estimateTrackDifficulty(track);
+    const checkpoints = track.race?.checkpointIds.length ?? inferRaceCheckpointIds(track.course).length;
+    list.push({
+      id: track.id, name: track.name, gates: Math.max(0, checkpoints - 1), laps: track.race?.laps ?? 3,
+      difficultyLabel: difficulty.label, difficultyRating: difficulty.rating, source: 'MY LIBRARY',
+      pbUs: pbOf(track.id), raceable: checkpoints >= 2,
+    });
+  }
+  return list;
+}
+
+function goToGrid(trackId: string, mode: RaceMode): void {
+  if (multiplayer.state.status === 'lobby') {
+    toast('the room setup controls track and mode during multiplayer');
+    screens.show('flight');
+    return;
+  }
+  if (raceTimingEnabled) raceToggle.click(); // re-enter timing so the new mode applies
+  raceModeSelect.value = mode;
+  if (trackId === 'current') {
+    screens.show('flight');
+    raceToggle.click(); // toasts if the loaded track has no route
+    return;
+  }
+  if (trackId === DEFAULT_TRACK_ID) {
+    pendingRaceMode = mode;
+    applyTrackToSim(cloneCourse(COURSE), 'Default GP', null, DEFAULT_TRACK_ID, { ...DEFAULT_TERRAIN });
+  } else {
+    const track = loadTrackLibrary().find((t) => t.id === trackId);
+    if (!track) { toast('track not found in the library'); return; }
+    pendingRaceMode = mode;
+    applyTrackToSim(cloneCourse(track.course), track.name, track.race, track.id, track.terrain);
+  }
+  screens.show('flight');
+}
+
+const raceSelect = new RaceSelectScreen({
+  listTracks: raceTrackList,
+  aircraftName: () => AIRCRAFT_PROFILES[activeAircraftId]?.label ?? activeAircraftId,
+  formatUs: formatRaceTime,
+  currentMode: () => (raceModeSelect.value as RaceMode) || 'time-trial',
+  onBack: () => screens.show('landing'),
+  onGoToGrid: goToGrid,
+});
+document.getElementById('screen-root')!.appendChild(raceSelect.el);
+screens.register('race', raceSelect.screen());
 landing.setPilot(bootPilotProfile);
 pilotDialog.onSave((profile) => {
   landing.setPilot(profile);
@@ -1787,6 +1871,16 @@ worker.onmessage = (e) => {
     raceToggle.title = raceAvailable
       ? `${msg.name} · ${raceLaps} laps · ${raceCheckpoints - 1} gates · ${Number(msg.startSlots) || 1} start slot${Number(msg.startSlots) === 1 ? '' : 's'}${msg.authored ? ' · authored route' : ' · automatic route'}`
       : 'add a start arch and gate to this track';
+    if (pendingRaceMode) {
+      const mode = pendingRaceMode;
+      pendingRaceMode = null;
+      if (raceAvailable && !raceTimingEnabled) {
+        raceModeSelect.value = mode;
+        raceToggle.click();
+      } else if (!raceAvailable) {
+        toast('this track has no race route — open it in the builder');
+      }
+    }
     if (raceTimingEnabled) {
       raceStartUs = raceFinishedUs = raceLastLapUs = raceBestLapUs = 0;
       raceLap = raceNextCheckpoint = 0;
