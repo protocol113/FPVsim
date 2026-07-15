@@ -10,7 +10,7 @@
  *   [64..192)    RC_INPUT   — seqlock + f32[16] channels (main → worker),
  *                             raw 1000..2000, AETR + AUX order
  *   [192..448)   FC_OUT     — reserved (motor outputs live in TELEMETRY)
- *   [448..1216)  POSE       — seqlock + f64[15] pose snapshot (worker → main)
+ *   [448..1216)  POSE       — seqlock + f64[24] pose snapshot (worker → main)
  *   [1216..2240) TELEMETRY  — seqlock + f32[32] (worker → main, ~20 Hz)
  *   [2240..2752) OSD        — seqlock + u32 frame counter + u8[480] char grid
  *                             (worker → main, on change only; 30×16 MAX7456
@@ -81,7 +81,10 @@ export const POSE_F64 = {
   CAMERA_SHAKE_Z: 16,
   LENS_CRACK: 17,
   CAMERA_DEFOCUS: 18,
-  WORDS: 20,
+  LENS_CRACK_UV_X: 19,
+  LENS_CRACK_UV_Y: 20,
+  LENS_CRACK_PATTERN: 21,
+  WORDS: 24,
 } as const;
 
 // ---- TELEMETRY payload (f32 indices after the seqlock header) ----

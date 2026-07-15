@@ -15,6 +15,7 @@ import {
   AIRCRAFT_PROFILES,
   AircraftProfileId,
   FC_TUNE_SETTING_NAMES,
+  aircraftFcConfigCommands,
   isAircraftProfileId,
   resolveAircraftParams,
 } from '../physics/aircraft';
@@ -212,7 +213,6 @@ function repairHostRequiredConfig(bf: Betaflight): void {
   bf.cliCommand('set battery_meter = ADC');
   bf.cliCommand('set current_meter = ADC');
   bf.cliCommand('set ibata_scale = 100');
-  bf.cliCommand('set force_battery_cell_count = 6');
   bf.cliCommand('save', 500);
 }
 
@@ -314,19 +314,22 @@ function captureFcTune(): FcTuneSnapshot {
 }
 
 function applyAircraftFcConfig(id: AircraftProfileId, tune: FcTuneSnapshot): void {
-  const fc = AIRCRAFT_PROFILES[id].fc;
   const output = runCliText(
     [
       ...FC_TUNE_SETTING_NAMES.map((name) => `set ${name} = ${tune[name]}`),
       HOST_ARM_AUX,
       HOST_TURTLE_AUX,
-      `set motor_kv = ${fc.motorKv}`,
-      `set rpm_limit = ${fc.rpmLimit > 0 ? 'ON' : 'OFF'}`,
-      ...(fc.rpmLimit > 0 ? [`set rpm_limit_value = ${fc.rpmLimit}`] : []),
+      ...aircraftFcConfigCommands(id),
       'save',
     ].join('\n'),
   );
   if (output.includes('###ERROR')) throw new Error(`FC rejected ${AIRCRAFT_PROFILES[id].label} tune`);
+}
+
+function applyAircraftBatteryCells(id: AircraftProfileId): void {
+  const cells = AIRCRAFT_PROFILES[id].fc.batteryCells;
+  const output = runCliText(`set force_battery_cell_count = ${cells}\nsave`);
+  if (output.includes('###ERROR')) throw new Error(`FC rejected ${cells}S battery configuration`);
 }
 
 // ---------------- real-time loop ----------------
@@ -630,6 +633,9 @@ function tick(): void {
     p[POSE_F64.CAMERA_SHAKE_Z] = loop!.cameraShakeAngle[2];
     p[POSE_F64.LENS_CRACK] = q.lensCrackSeverity;
     p[POSE_F64.CAMERA_DEFOCUS] = q.cameraDefocus;
+    p[POSE_F64.LENS_CRACK_UV_X] = q.lensCrackUvX;
+    p[POSE_F64.LENS_CRACK_UV_Y] = q.lensCrackUvY;
+    p[POSE_F64.LENS_CRACK_PATTERN] = q.lensCrackPattern;
   });
 
   // A browned-out FC's memory still reads "armed"; the aircraft is not.
@@ -772,6 +778,7 @@ self.onmessage = async (e: MessageEvent) => {
     const nextProfileId: AircraftProfileId = msg.id;
     const previousProfileId = activeProfileId;
     let tuneSource = 'retained';
+    let rebooting = false;
     try {
       if (msg.applyFc === true && loop && previousProfileId !== nextProfileId) {
         const previousTune = captureFcTune();
@@ -786,6 +793,11 @@ self.onmessage = async (e: MessageEvent) => {
           tuneSource = 'saved';
         }
         applyAircraftFcConfig(nextProfileId, nextTune!);
+        rebooting = true;
+      } else if (loop && loop.bf.batteryCellCount !== AIRCRAFT_PROFILES[nextProfileId].fc.batteryCells) {
+        // Repair old saved OZR sessions without replacing their pilot tune.
+        applyAircraftBatteryCells(nextProfileId);
+        rebooting = true;
       }
     } catch (err) {
       post({
@@ -805,7 +817,7 @@ self.onmessage = async (e: MessageEvent) => {
       id: activeProfileId,
       label: AIRCRAFT_PROFILES[activeProfileId].label,
       mass: pendingParams.mass,
-      rebooting: msg.applyFc === true,
+      rebooting,
       tuneSource,
     });
   } else if (msg?.type === 'crash-mode' && typeof msg.enabled === 'boolean') {
@@ -988,6 +1000,9 @@ self.onmessage = async (e: MessageEvent) => {
     post({ type: 'status', text: `fixed ${msg.level} flyable damage — prop + arm resonance` });
   } else if (msg?.type === 'camera-damage-playback' && loop && damagePolicy.enabled && damagePolicy.opticalScale > 0) {
     loop.quad.s.lensCrackSeverity = msg.kind === 'crack' ? 0.72 : loop.quad.s.lensCrackSeverity;
+    loop.quad.s.lensCrackUvX = msg.kind === 'crack' ? 0.28 : loop.quad.s.lensCrackUvX;
+    loop.quad.s.lensCrackUvY = msg.kind === 'crack' ? 0.66 : loop.quad.s.lensCrackUvY;
+    loop.quad.s.lensCrackPattern = msg.kind === 'crack' ? 2 : loop.quad.s.lensCrackPattern;
     loop.quad.s.cameraDefocus = msg.kind === 'defocus' ? 0.62 : loop.quad.s.cameraDefocus;
     post({ type: 'status', text: msg.kind === 'crack' ? 'debug: FPV lens cracked' : 'debug: FPV camera focus shifted' });
   } else if (msg?.type === 'course-update' && loop && Array.isArray(msg.course)) {

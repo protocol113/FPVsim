@@ -2140,7 +2140,11 @@ function frame(now = performance.now()): void {
     renderer.setPoseNED(spectatorPose.position, spectatorPose.rotation);
     renderer.setCameraDamage(0, 0);
   } else {
-    renderer.setCameraDamage(poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS]);
+    renderer.setCameraDamage(
+      poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS],
+      poseB[POSE_F64.LENS_CRACK_UV_X], poseB[POSE_F64.LENS_CRACK_UV_Y],
+      poseB[POSE_F64.LENS_CRACK_PATTERN],
+    );
   }
   if (replayActive && replayGhost) {
     if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) stopReplay();

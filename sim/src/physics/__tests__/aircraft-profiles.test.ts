@@ -9,6 +9,7 @@ import {
   AIRCRAFT_COMPONENTS,
   AIRCRAFT_LOADOUTS,
   FC_TUNE_SETTING_NAMES,
+  aircraftFcConfigCommands,
   resolveAircraftParams,
 } from '../aircraft';
 import { QuadDynamics } from '../quad';
@@ -67,6 +68,9 @@ describe('aircraft profiles', () => {
     expect(ozr.params.batteryCapacityAh).toBe(1.3);
     expect(ozr.params.motorKvRpmPerVolt).toBe(2500);
     expect(ozr.params.propRadius).toBeCloseTo(0.0635);
+    expect(ozr.fc.batteryCells).toBe(4);
+    expect(aircraftFcConfigCommands('ozr-5x')).toContain('set force_battery_cell_count = 4');
+    expect(aircraftFcConfigCommands('justin-5')).toContain('set force_battery_cell_count = 6');
     expect(ozr.description).toContain('provisional');
   });
 

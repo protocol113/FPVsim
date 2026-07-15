@@ -21,6 +21,7 @@ export interface AircraftProfile {
   fc: {
     motorKv: number;
     rpmLimit: number;
+    batteryCells: number;
   };
   confidence: 'tuned' | 'engineering-baseline';
   /** Official seed for tune/filter fields only. Null = inherit pilot tune. */
@@ -104,7 +105,11 @@ const profile = (
     id, label: definition.label, description: definition.description,
     params: resolved.params, fingerprint: resolved.fingerprint,
     components: definition.components,
-    fc: { motorKv: resolved.params.motorKvRpmPerVolt, rpmLimit: definition.fc.rpmLimit },
+    fc: {
+      motorKv: resolved.params.motorKvRpmPerVolt,
+      rpmLimit: definition.fc.rpmLimit,
+      batteryCells: resolved.params.batteryCells,
+    },
     confidence,
     fcTuneSeed,
   };
@@ -123,6 +128,17 @@ export const AIRCRAFT_PROFILES: Readonly<Record<AircraftProfileId, AircraftProfi
 };
 
 export const AIRCRAFT_PROFILE_LIST = Object.values(AIRCRAFT_PROFILES);
+
+/** Host-owned Betaflight settings that must follow the physical loadout. */
+export function aircraftFcConfigCommands(id: AircraftProfileId): string[] {
+  const fc = AIRCRAFT_PROFILES[id].fc;
+  return [
+    `set motor_kv = ${fc.motorKv}`,
+    `set rpm_limit = ${fc.rpmLimit > 0 ? 'ON' : 'OFF'}`,
+    ...(fc.rpmLimit > 0 ? [`set rpm_limit_value = ${fc.rpmLimit}`] : []),
+    `set force_battery_cell_count = ${fc.batteryCells}`,
+  ];
+}
 
 export function isAircraftProfileId(value: unknown): value is AircraftProfileId {
   return typeof value === 'string' && value in AIRCRAFT_PROFILES;
