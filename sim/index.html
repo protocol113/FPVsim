@@ -96,39 +96,7 @@
       /* room-status chip: hidden until the pilot is in a multiplayer room;
          sits left of START so both fit during a standing multiplayer race */
       #multi-toggle { right: 370px; display: none; }
-      #multiplayer {
-        position: fixed; inset: 0; z-index: 60; display: none; place-items: center;
-        background: #02070db8; color: #dcecf7; font: 13px/1.45 system-ui, sans-serif;
-      }
-      #multiplayer.open { display: grid; }
-      #multi-card { width: min(440px, calc(100vw - 36px)); max-height: calc(100vh - 36px); overflow: auto;
-        box-sizing: border-box; background: #101923f5; border: 1px solid #36536b;
-        border-radius: 12px; padding: 22px; box-shadow: 0 18px 60px #000a; }
-      #multi-card h2 { margin: 0 0 4px; font-size: 22px; }
-      #multi-card p { color: #91a9ba; margin: 4px 0 16px; }
-      .multi-row { display: flex; gap: 8px; margin: 8px 0; }
-      #multi-card input { min-width: 0; flex: 1; background: #09111a; color: #eff9ff; border: 1px solid #36536b;
-        border-radius: 5px; padding: 9px; font: inherit; text-transform: none; }
-      #multi-code { text-transform: uppercase !important; letter-spacing: .16em; }
-      #multi-card button { background: #1d5275; color: white; border: 1px solid #377ba5; border-radius: 5px;
-        padding: 9px 13px; cursor: pointer; font: inherit; }
-      #multi-card button.secondary { background: #1a2833; border-color: #3b4c59; }
-      #multi-card button:disabled { opacity: .45; cursor: default; }
-      #multi-room { display: none; }
-      #multi-room-code { font: 700 26px/1 monospace; letter-spacing: .18em; color: #8fd7ff; }
-      #multi-roster { list-style: none; padding: 0; margin: 14px 0; border-top: 1px solid #ffffff18; }
-      #multi-roster li { display: flex; justify-content: space-between; padding: 8px 2px; border-bottom: 1px solid #ffffff12; }
-      #multi-error { min-height: 1.4em; color: #ff8f8f; }
-      #multi-rule { color: #b9cfdd; background: #09111a; border-radius: 5px; padding: 8px; font-size: 12px; }
-      #multi-chat-log { height: 116px; overflow: auto; margin: 12px 0 6px; padding: 8px;
-        background: #070e15; border: 1px solid #ffffff16; border-radius: 5px; }
-      .multi-chat-line { margin: 0 0 4px; overflow-wrap: anywhere; color: #dcecf7; }
-      .multi-chat-name { color: #72c9ff; font-weight: 700; }
-      #multi-chat-form { margin-top: 6px; }
-      #multi-records { margin: 10px 0; padding: 8px; background: #09111a; border-radius: 5px; font-size: 12px; }
-      .multi-record-row { display: grid; grid-template-columns: 28px 1fr auto; gap: 7px; padding: 3px 0; color: #cfe3f0; }
-      .multi-record-row span:first-child { color: #72c9ff; }
-      .multi-record-note { color: #758b9a; font-size: 10px; margin-top: 5px; }
+      /* #multiplayer lobby styles live in src/ui/styles/lobby.css */
       /* #race-results styles live in src/ui/styles/results.css */
       #replay-hud { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 40;
         display: none; grid-template-columns: auto minmax(180px, 420px) auto auto auto auto; gap: 8px;
