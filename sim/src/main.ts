@@ -42,6 +42,7 @@ import {
   bestGhost, compareGhostLines, compatibleGhosts, GhostRecorder, loadGhosts, removeGhostLap, sampleGhost,
   storeGhostLap, validGhostLap, type GhostLap, type GhostLinePoint,
 } from './race/ghost';
+import { buildVelocidroneInputTrace } from './race/velocidrone-input-trace';
 import {
   AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
@@ -52,10 +53,13 @@ import {
   DAMAGE_PRESETS, damagePresetFor, sanitizeDamagePolicy, type DamagePolicy, type DamagePresetId,
 } from './physics/damage-policy';
 import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from './physics/wind';
+import { sanitizeBatteryMode, type BatteryMode } from './physics/battery-mode';
 import {
-  DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES,
+  DEFAULT_TERRAIN, sanitizeTerrainSettings, TERRAIN_PROFILES, TERRAIN_THEMES, TerrainField,
   type TerrainProfileId, type TerrainSettings, type TerrainThemeId,
 } from './map/terrain';
+import { compileStructures } from './map/snap/compile';
+import type { SnapStructureJSON } from './map/snap/serialize';
 import { defaultMultiplayerUrl, MultiplayerClient, type MultiplayerState } from './multiplayer/client';
 import { RemotePilotBuffer, type RemotePose } from './multiplayer/interpolation';
 import type { LobbyRules, PilotSnapshot } from './multiplayer/protocol';
@@ -243,6 +247,17 @@ function applyTerrainSettings(next: TerrainSettings): void {
   videoLinkModel.setTerrain(terrainSettings);
   worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
   trackEditor?.setTerrain(terrainSettings);
+  // Snap-structure clearances are pre-compensated against a specific terrain;
+  // re-derive them whenever terrain changes so rigid builds cannot bend.
+  if (currentStructures.length > 0) {
+    const flightCourse = courseWithStructures(currentCourse, terrainSettings);
+    videoLinkModel.setCourse(flightCourse);
+    renderer.setCourse(flightCourse);
+    worker.postMessage({
+      type: 'course-update', course: flightCourse, name: currentRaceTrackName,
+      race: currentAuthoredRace, trackId: currentRaceTrackId,
+    });
+  }
 }
 const VIDEO_LINK_KEY = 'fpvsim-video-link-v1';
 let videoLinkSettings: VideoLinkSettings = (() => {
@@ -264,6 +279,14 @@ function applyWindSettings(next: WindSettings): void {
   localStorage.setItem(WIND_KEY, JSON.stringify(windSettings));
   renderer.setWind(windSettings);
   worker.postMessage({ type: 'wind-settings', settings: windSettings });
+}
+const BATTERY_MODE_KEY = 'fpvsim-battery-mode-v1';
+let batteryMode: BatteryMode = sanitizeBatteryMode(localStorage.getItem(BATTERY_MODE_KEY));
+function applyBatteryMode(next: BatteryMode): void {
+  batteryMode = sanitizeBatteryMode(next);
+  localStorage.setItem(BATTERY_MODE_KEY, batteryMode);
+  worker.postMessage({ type: 'battery-mode', mode: batteryMode });
+  refreshActiveGhost();
 }
 const renderer = new SimRenderer(document.getElementById('app')!, settings);
 const adaptiveResolution = new AdaptiveResolutionController(settings.resolutionScale);
@@ -288,20 +311,38 @@ renderer.setTerrain(terrainSettings);
 renderer.setWind(windSettings);
 let currentCourse: CourseItem[] = cloneCourse(COURSE);
 let currentAuthoredRace: AuthoredRace | null = null;
+/** Snap-built PVC structures: authored graphs, kept OUT of currentCourse. */
+let currentStructures: SnapStructureJSON[] = [];
+
+/**
+ * The course the renderer/physics/video-link actually consume: the authored
+ * items plus the collider items derived from snap structures. The authored
+ * list stays clean for packaging/hashing; derived items are appended here at
+ * every application point so what you see is exactly what you hit.
+ */
+function courseWithStructures(course: CourseItem[], terrain: TerrainSettings): CourseItem[] {
+  if (currentStructures.length === 0) return course;
+  const field = new TerrainField(sanitizeTerrainSettings(terrain));
+  return [...course, ...compileStructures(currentStructures, (x, z) => field.heightAtWorld(x, z))];
+}
+
 const videoLinkModel = new VideoLinkModel(currentCourse, terrainSettings, videoLinkSettings);
 let videoLinkState: VideoLinkState = { quality: 1, distanceM: 0, obstacleHits: 0, terrainBlocked: false };
 let lastVideoLinkEvaluationMs = -Infinity;
 function applyTrackToSim(
   course: CourseItem[], name: string, race: AuthoredRace | null, trackId: string, trackTerrain: TerrainSettings,
+  structures: SnapStructureJSON[] = [],
 ): void {
   currentCourse = cloneCourse(course);
   currentAuthoredRace = race ? { ...race, checkpointIds: [...race.checkpointIds], startGrid: { ...race.startGrid } } : null;
-  videoLinkModel.setCourse(currentCourse);
-  renderer.setCourse(course);
-  worker.postMessage({ type: 'course-update', course, name, race, trackId });
+  currentStructures = structures;
+  const flightCourse = courseWithStructures(currentCourse, trackTerrain);
+  videoLinkModel.setCourse(flightCourse);
+  renderer.setCourse(flightCourse);
+  worker.postMessage({ type: 'course-update', course: flightCourse, name, race, trackId });
   applyTerrainSettings(trackTerrain);
   Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
-  toast(`track applied: ${name} · ${course.length} objects`);
+  toast(`track applied: ${name} · ${flightCourse.length} objects`);
 }
 const trackEditor = new TrackEditor(applyTrackToSim, terrainSettings);
 // Track editing is reached from the landing BUILD tile (which guards the
@@ -493,7 +534,11 @@ function refreshActiveGhost(): void {
 }
 
 function currentGhostEnvironmentId(): string {
-  return JSON.stringify({ trackId: currentRaceTrackId, terrain: terrainSettings, wind: windSettings, damage: damagePolicy });
+  return JSON.stringify({
+    trackId: currentRaceTrackId, terrain: terrainSettings, wind: windSettings,
+    damage: damagePolicy, batteryMode,
+    aircraftFingerprint: AIRCRAFT_PROFILES[activeAircraftId].fingerprint,
+  });
 }
 
 function beginGhostLap(atUs: number): void {
@@ -663,6 +708,7 @@ function lobbyConfigurationReady(): boolean {
     && JSON.stringify(terrainSettings) === JSON.stringify(rules!.terrain)
     && JSON.stringify(damagePolicy) === JSON.stringify(rules!.damage)
     && JSON.stringify(windSettings) === JSON.stringify(rules!.wind)
+    && batteryMode === rules!.batteryMode
     && JSON.stringify(videoLinkSettings) === JSON.stringify(rules!.videoLink)));
 }
 
@@ -689,6 +735,7 @@ function setLobbyConfigurationLocked(locked: boolean): void {
     'p-aircraft', 'p-damage-preset', 'p-damage-threshold', 'p-damage-severity', 'p-damage-optical',
     'p-terrain-profile', 'p-terrain-theme', 'p-terrain-amplitude', 'p-terrain-seed',
     'p-wind-enabled', 'p-wind-direction', 'p-wind-speed', 'p-wind-gust', 'p-wind-seed',
+    'p-battery-mode',
     'p-video-enabled', 'p-video-power', 'p-video-range', 'p-video-interference',
   ]) {
     const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
@@ -711,14 +758,17 @@ async function installLobbyConfiguration(rules: LobbyRules): Promise<void> {
       : null;
     currentRaceTrackId = track.id;
     currentRaceTrackName = track.name;
-    videoLinkModel.setCourse(currentCourse);
-    renderer.setCourse(currentCourse);
+    currentStructures = track.structures ?? [];
+    const flightCourse = courseWithStructures(currentCourse, rules.terrain);
+    videoLinkModel.setCourse(flightCourse);
+    renderer.setCourse(flightCourse);
     worker.postMessage({
-      type: 'course-update', course: currentCourse, name: track.name, race: currentAuthoredRace, trackId: track.id,
+      type: 'course-update', course: flightCourse, name: track.name, race: currentAuthoredRace, trackId: track.id,
     });
     applyTerrainSettings(rules.terrain);
     applyDamagePolicy(rules.damage);
     applyWindSettings(rules.wind);
+    applyBatteryMode(rules.batteryMode);
     applyVideoLinkSettings(rules.videoLink);
     raceMode = rules.raceMode === 'qualify' ? 'qualifying' : rules.raceMode;
     raceModeSelect.value = raceMode;
@@ -749,6 +799,7 @@ async function lobbyRules(): Promise<LobbyRules> {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION, id: currentRaceTrackId, name: currentRaceTrackName,
     createdAt: timestamp, updatedAt: timestamp, course: cloneCourse(currentCourse), race: currentAuthoredRace,
     terrain: { ...terrainSettings },
+    structures: currentStructures,
   };
   let track = createTrackPackage(currentRaceTrackName, currentCourse, previous, currentAuthoredRace, terrainSettings);
   const inferredIds = currentAuthoredRace ? [] : inferRaceCheckpointIds(track.course);
@@ -762,9 +813,10 @@ async function lobbyRules(): Promise<LobbyRules> {
   track = createTrackPackage(currentRaceTrackName, track.course, track, raceForLobby, terrainSettings);
   currentCourse = cloneCourse(track.course);
   currentAuthoredRace = raceForLobby;
-  videoLinkModel.setCourse(currentCourse);
+  const flightCourse = courseWithStructures(currentCourse, terrainSettings);
+  videoLinkModel.setCourse(flightCourse);
   worker.postMessage({
-    type: 'course-update', course: currentCourse, name: track.name, race: raceForLobby, trackId: track.id,
+    type: 'course-update', course: flightCourse, name: track.name, race: raceForLobby, trackId: track.id,
   });
   const trackFields = await encodeLobbyTrack(track);
   const raceModeRule: LobbyRules['raceMode'] = raceMode === 'qualifying' ? 'qualify' : raceMode;
@@ -774,6 +826,7 @@ async function lobbyRules(): Promise<LobbyRules> {
     laps,
     gridSlots: Math.min(12, raceForLobby.startGrid.slots),
     aircraft: activeAircraftId,
+    batteryMode,
     terrain: { ...terrainSettings },
     damage: { ...damagePolicy },
     wind: { ...windSettings },
@@ -912,7 +965,9 @@ multiplayer.onState((state) => {
   const modeRule = rules.raceMode === 'qualify' ? 'QUALIFY · 2 min'
     : rules.raceMode === 'practice' ? 'PRACTICE · open laps'
       : `${rules.raceMode.toUpperCase()} · ${rules.laps} laps`;
-  multiRule.textContent = `${modeRule} · ${state.rules.aircraft} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.rules.wind.enabled ? `${state.rules.wind.speedMs.toFixed(1)} m/s wind` : 'calm'} · ${state.rules.videoLink.enabled ? `${state.rules.videoLink.powerMw} mW video` : 'clean video'} · ${state.roundTripMs.toFixed(0)} ms`;
+  const batteryRule = state.rules.batteryMode === 'ideal' ? 'infinite/no-sag battery'
+    : state.rules.batteryMode === 'lap-two' ? 'infinite/lap-two battery' : 'realistic battery';
+  multiRule.textContent = `${modeRule} · ${state.rules.aircraft} · ${batteryRule} · ${state.rules.terrain.profile}/${state.rules.terrain.theme} · ${damagePresetFor(state.rules.damage)} damage · ${state.rules.wind.enabled ? `${state.rules.wind.speedMs.toFixed(1)} m/s wind` : 'calm'} · ${state.rules.videoLink.enabled ? `${state.rules.videoLink.powerMw} mW video` : 'clean video'} · ${state.roundTripMs.toFixed(0)} ms`;
   multiRoster.replaceChildren(...state.pilots.map((pilot) => {
     const row = document.createElement('li');
     const label = document.createElement('span');
@@ -1356,6 +1411,9 @@ function buildPanel(): void {
     <label>lens effect <input id="p-fisheye" type="range" min="0" max="100" value="${Math.round(settings.fisheyeStrength * 100)}"><span id="p-fisheye-v">${Math.round(settings.fisheyeStrength * 100)}%</span></label>
     <label>Betaflight OSD <input id="p-osd" type="checkbox" ${settings.osdEnabled !== false ? 'checked' : ''}><span>real osd.c overlay</span></label>
     <label>practice reset <button id="p-reset-set">Set here (L)</button><button id="p-reset-clear">Clear</button><span id="p-reset-status">default</span></label>
+    <h3>battery</h3>
+    <label>pack behavior <select id="p-battery-mode" style="width:180px"><option value="realistic" ${batteryMode === 'realistic' ? 'selected' : ''}>Realistic · depletes</option><option value="ideal" ${batteryMode === 'ideal' ? 'selected' : ''}>Infinite · no sag</option><option value="lap-two" ${batteryMode === 'lap-two' ? 'selected' : ''}>Infinite · lap-two feel</option></select></label>
+    <div id="p-battery-mode-note" style="color:#8fbf8f"></div>
     <h3>damage</h3>
     <label>preset <select id="p-damage-preset" style="width:110px"><option value="off">Off</option><option value="forgiving">Forgiving</option><option value="realistic">Realistic</option><option value="custom">Custom</option></select></label>
     <label>damage threshold <input id="p-damage-threshold" type="range" min="100" max="400" step="5" value="${Math.round(damagePolicy.thresholdScale * 100)}"><span id="p-damage-threshold-v">${Math.round(damagePolicy.thresholdScale * 100)}%</span></label>
@@ -1405,7 +1463,7 @@ function buildPanel(): void {
     <button id="p-ghost-toggle">${ghostEnabled ? 'Ghost ON' : 'Ghost OFF'}</button>
     <button id="p-replay-watch">Watch FPV</button>
     <select id="p-replay-select" style="width:100%;margin:4px 0" aria-label="saved lap replay"></select>
-    <div><button id="p-replay-export">Export</button><button id="p-replay-import">Import</button><button id="p-replay-delete">Delete</button></div>
+    <div><button id="p-replay-export">Export</button><button id="p-replay-vd-export">VelociDrone inputs</button><button id="p-replay-import">Import</button><button id="p-replay-delete">Delete</button></div>
     <input id="p-replay-file" type="file" accept="application/json,.fpvreplay.json" hidden>
     <div id="p-ghost-status">loading…</div>
     <h3>pilot training</h3>
@@ -1462,6 +1520,21 @@ function buildPanel(): void {
       : adaptiveResolution.reset(settings.resolutionScale));
   }, 'res', () => renderer.resolutionDescription());
   bind('p-fisheye', (v) => (settings.fisheyeStrength = v / 100), 'fisheye', (v) => `${v}%`);
+  const batterySelect = document.getElementById('p-battery-mode') as HTMLSelectElement;
+  const batteryNote = document.getElementById('p-battery-mode-note')!;
+  const syncBatteryNote = (): void => {
+    batteryNote.textContent = batteryMode === 'ideal'
+      ? '25.2 V forever · unlimited current · no sag'
+      : batteryMode === 'lap-two'
+        ? 'infinite capacity · long pulls droop · throttle relief recovers'
+        : 'full LiPo sag, recovery, depletion, and brownout';
+  };
+  syncBatteryNote();
+  batterySelect.addEventListener('change', () => {
+    applyBatteryMode(batterySelect.value as BatteryMode);
+    syncBatteryNote();
+    toast(`battery: ${batterySelect.options[batterySelect.selectedIndex].text}`);
+  });
   (document.getElementById('p-lens') as HTMLSelectElement).addEventListener('change', (e) => {
     settings.lensProfile = (e.currentTarget as HTMLSelectElement).value as LensProfileId;
     renderer.applySettings();
@@ -1495,6 +1568,19 @@ function buildPanel(): void {
     link.href = url;
     link.download = `${currentRaceTrackName.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 48) || 'lap'}-${Math.round(replayGhost.lapMs)}.fpvreplay.json`;
     link.click(); URL.revokeObjectURL(url);
+  });
+  document.getElementById('p-replay-vd-export')!.addEventListener('click', () => {
+    if (!replayGhost) { toast('No replay selected.'); return; }
+    try {
+      const trace = buildVelocidroneInputTrace(replayGhost, currentRaceTrackName);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(trace)], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${currentRaceTrackName.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 48) || 'lap'}-${Math.round(replayGhost.lapMs)}.vdinput.json`;
+      link.click(); URL.revokeObjectURL(url);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Input export failed.', 5000);
+    }
   });
   const replayFile = document.getElementById('p-replay-file') as HTMLInputElement;
   document.getElementById('p-replay-import')!.addEventListener('click', () => replayFile.click());
@@ -1900,6 +1986,7 @@ worker.onmessage = (e) => {
     worker.postMessage({ type: 'aircraft-profile', id: activeAircraftId, applyFc: false });
     worker.postMessage({ type: 'terrain-settings', settings: terrainSettings });
     worker.postMessage({ type: 'wind-settings', settings: windSettings });
+    worker.postMessage({ type: 'battery-mode', mode: batteryMode });
     void loadInitialParams();
   } else if (msg?.type === 'sim-error') {
     fatal(`sim worker failed:\n${msg.error}`);
@@ -2145,6 +2232,7 @@ worker.onmessage = (e) => {
 
 worker.postMessage({ type: 'init', sab });
 worker.postMessage({ type: 'damage-policy', policy: damagePolicy });
+worker.postMessage({ type: 'battery-mode', mode: batteryMode });
 // Debugging defaults to forgiving bounce-only contacts. The panel can turn
 // full prop-strike/motor-kill behavior back on when crash realism is wanted.
 worker.postMessage({ type: 'crash-mode', enabled: false });
@@ -2276,7 +2364,11 @@ function frame(now = performance.now()): void {
     renderer.setPoseNED(spectatorPose.position, spectatorPose.rotation);
     renderer.setCameraDamage(0, 0);
   } else {
-    renderer.setCameraDamage(poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS]);
+    renderer.setCameraDamage(
+      poseB[POSE_F64.LENS_CRACK], poseB[POSE_F64.CAMERA_DEFOCUS],
+      poseB[POSE_F64.LENS_CRACK_UV_X], poseB[POSE_F64.LENS_CRACK_UV_Y],
+      poseB[POSE_F64.LENS_CRACK_PATTERN],
+    );
   }
   if (replayActive && replayGhost) {
     if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) stopReplay();
@@ -2394,6 +2486,13 @@ function frame(now = performance.now()): void {
       ? `${baseRaceHud}\n${trainingProgress.headline} · ${trainingProgress.detail}`
       : baseRaceHud;
   }
+
+  const routeIds = currentAuthoredRace?.checkpointIds ?? inferRaceCheckpointIds(currentCourse);
+  const markerIndex = raceStartUs ? raceNextCheckpoint : 0;
+  renderer.setRaceTarget(
+    raceTimingEnabled && !raceFinishedUs ? routeIds[markerIndex] ?? null : null,
+    markerIndex, routeIds.length,
+  );
 
   throttleFill.style.height = `${input.throttlePct}%`;
 

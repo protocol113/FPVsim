@@ -32,7 +32,9 @@
  */
 import { gate, arch, type CourseItem } from './course';
 import { rotateVector } from './course-transform';
-import { createTrackPackage, newCourseObjectId, type TrackPackage } from './track-package';
+import {
+  createTrackPackage, MAX_TRACK_OBJECTS, newCourseObjectId, type TrackPackage,
+} from './track-package';
 import { VELOCIDRONE_MESHES } from './velocidrone-meshes';
 import { VELOCIDRONE_PREFABS } from './velocidrone-prefabs';
 
@@ -130,6 +132,28 @@ function poseItem(item: CourseItem, entry: VelocidroneObject): CourseItem {
   return item;
 }
 
+/** VelociDrone checkpoint +Z -> CourseItem checkpoint -Z. */
+function checkpointPoseItem(item: CourseItem, entry: VelocidroneObject): CourseItem {
+  const [w, x, y, z] = entry.trans.rot;
+  return poseItem(item, {
+    ...entry,
+    // q * 180° local-Y, still in VelociDrone's stored [w,x,y,z] order.
+    trans: { ...entry.trans, rot: [-y, -z, w, x] },
+  });
+}
+
+/**
+ * VelociDrone flag checkpoints share the same pose conversion as gates, but
+ * do not have one universal enforced entry side.
+ */
+function checkpointPoseForPrefab(
+  item: CourseItem, entry: VelocidroneObject, prefabName: string,
+): CourseItem {
+  const isFlag = /Flag/i.test(prefabName);
+  if (isFlag) item.bidirectional = true;
+  return checkpointPoseItem(item, entry);
+}
+
 /**
  * VelociDrone's stored scale is normalized per prefab (visible gates default
  * to 100, invisible trigger poles to 10000, ...), and the plaintext JSON does
@@ -176,7 +200,7 @@ const INVISIBLE_CHECKPOINT_HALF = 2;
 function invisibleCheckpointItem(entry: VelocidroneObject, isStart: boolean): CourseItem {
   const half = INVISIBLE_CHECKPOINT_HALF;
   const side = half * 2;
-  return poseItem({
+  return checkpointPoseItem({
     type: isStart ? 'arch' : 'gate',
     position: [0, 0, 0], yaw: 0,
     size: side,
@@ -201,7 +225,7 @@ function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: numbe
   // manifest carries one. Scaled instances fall back to the primitive path —
   // the GLB and its measured colliders are only exact at 1x.
   if (meshSpec?.aperture && Math.abs(relativeScale(entry, modal) - 1) < 0.05) {
-    return poseItem({
+    return checkpointPoseForPrefab({
       type: isStart ? 'arch' : 'gate',
       position: [0, 0, 0],
       yaw: 0,
@@ -211,16 +235,20 @@ function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: numbe
       colliders: meshSpec.colliders.map((c) => c.kind === 'box'
         ? { ...c, center: [...c.center], size: [...c.size] }
         : { ...c, center: [...c.center] }),
-    }, entry);
+    }, entry, prefab!.name);
   }
   const aperture = apertureFor(prefab?.name ?? '', entry, modal);
   if (isStart) {
     // AuthoredRace requires an 'arch' at checkpointIds[0]. Keep the towers
     // low so a converted 5 ft gate does not become a monument.
-    return poseItem(arch(0, 0, 0, aperture, Math.max(2.5, aperture * 1.1)), entry);
+    return checkpointPoseForPrefab(
+      arch(0, 0, 0, aperture, Math.max(2.5, aperture * 1.1)),
+      entry,
+      prefab?.name ?? '',
+    );
   }
   const hCenter = Math.max(aperture / 2 + 0.6, 1.31);
-  return poseItem(gate(0, 0, 0, aperture, hCenter), entry);
+  return checkpointPoseForPrefab(gate(0, 0, 0, aperture, hCenter), entry, prefab?.name ?? '');
 }
 
 /** Scale a manifest's measured colliders by a uniform instance factor. */
@@ -310,12 +338,16 @@ export function importVelocidroneTrack(json: unknown, options: VelocidroneImport
     checkpointItem(startEntry, true, modal.get(startEntry.prefab)!),
     ...rest.map((entry) => checkpointItem(entry, false, modal.get(entry.prefab)!)),
   ];
-  const obstacles = json.barriers
-    .map((entry) => barrierItem(entry, (reason) => report(entry, reason)))
-    .filter((item): item is CourseItem => item !== null);
+  const obstacleBudget = Math.max(0, MAX_TRACK_OBJECTS - checkpoints.length);
+  const obstacles: CourseItem[] = [];
+  for (const entry of json.barriers) {
+    const item = barrierItem(entry, (reason) => report(entry, reason));
+    if (!item) continue;
+    if (obstacles.length < obstacleBudget) obstacles.push(item);
+    else report(entry, `track object limit (${MAX_TRACK_OBJECTS}); extra scenery omitted`);
+  }
 
   const course = [...checkpoints, ...obstacles];
-  if (course.length > 500) throw new Error(`VelociDrone track has too many objects (${course.length})`);
 
   return createTrackPackage(options.name ?? 'VelociDrone Import', course, undefined, {
     laps: 3,

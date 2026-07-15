@@ -13,6 +13,8 @@ export interface RaceCheckpoint {
   right?: [number, number, number];
   up?: [number, number, number];
   forward?: [number, number, number];
+  /** Accept either sign change across the aperture plane. */
+  bidirectional?: boolean;
   width: number;
   height: number;
 }
@@ -61,6 +63,7 @@ function checkpointFromItem(item: CourseItem, index: number): RaceCheckpoint | n
       position: localToWorld(item, item.aperture.center),
       yaw: Math.atan2(-axes.forward[0], -axes.forward[2]),
       ...axes,
+      bidirectional: item.bidirectional,
       width: item.aperture.width,
       height: item.aperture.height,
     };
@@ -85,6 +88,7 @@ function checkpointFromItem(item: CourseItem, index: number): RaceCheckpoint | n
     position,
     yaw: Math.atan2(-axes.forward[0], -axes.forward[2]),
     ...axes,
+    bidirectional: item.bidirectional,
     width: item.size,
     height,
   };
@@ -130,6 +134,8 @@ export function deriveStartGridPoses(definition: RaceDefinition, grid: AuthoredR
  * Conservative automatic route for legacy/editor tracks without authored race
  * metadata: first arch is start/finish, following gates are the lap, and a
  * second arch begins another circuit rather than silently joining both.
+ * Derived snap-structure gates (ids `snap_…`) never join automatically —
+ * their append order is arbitrary; racing them requires an authored route.
  */
 export function deriveRaceDefinition(course: readonly CourseItem[], name = 'Race'): RaceDefinition | null {
   const start = course.findIndex((item) => item.type === 'arch');
@@ -139,6 +145,7 @@ export function deriveRaceDefinition(course: readonly CourseItem[], name = 'Race
   if (startCheckpoint) checkpoints.push(startCheckpoint);
   for (let i = start + 1; i < course.length; i++) {
     if (course[i].type === 'arch') break;
+    if (course[i].id?.startsWith('snap_')) continue;
     const checkpoint = checkpointFromItem(course[i], i);
     if (checkpoint) checkpoints.push(checkpoint);
   }
@@ -275,7 +282,9 @@ export class RaceTracker {
       + (point[2] - checkpoint.position[2]) * axis[2];
     const d0 = relative(from, axes.forward);
     const d1 = relative(to, axes.forward);
-    if (d0 > 0 || d1 <= 0 || d1 === d0) return null;
+    const forwardCrossing = d0 <= 0 && d1 > 0;
+    const reverseCrossing = d0 >= 0 && d1 < 0;
+    if (!forwardCrossing && !(checkpoint.bidirectional && reverseCrossing)) return null;
     const fraction = -d0 / (d1 - d0);
     const x = from[0] + (to[0] - from[0]) * fraction - checkpoint.position[0];
     const y = from[1] + (to[1] - from[1]) * fraction - checkpoint.position[1];

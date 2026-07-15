@@ -8,10 +8,37 @@ import { DEFAULT_TERRAIN, terrainConformedY, TerrainField, type TerrainSettings 
 
 export type EditorTransformMode = 'translate' | 'rotate' | 'scale';
 
+/** World-space pointer sample handed to the snap builder (THREE-free shape). */
+export interface BuildPick {
+  ray: { origin: [number, number, number]; dir: [number, number, number] };
+  ground: { x: number; y: number; z: number } | null;
+  /** Raw client pixels, for pointer-noise guards on the editor side. */
+  client: [number, number];
+}
+
+export interface BuildGhostView {
+  start: [number, number, number];
+  end: [number, number, number];
+  radius: number;
+  ok: boolean;
+  irl: boolean;
+  matched?: boolean;
+}
+
+export interface BuildSocketView {
+  socketId: string;
+  pos: [number, number, number];
+  kind: 'end' | 'mid' | 'corner';
+}
+
 export interface EditorViewportCallbacks {
   select(index: number, additive: boolean): void;
+  /** A derived snap-structure item was clicked in normal mode (route authoring). */
+  selectSnap(id: string): void;
   place(x: number, z: number): void;
   transform(updates: readonly EditorTransformUpdate[]): void;
+  buildHover(pick: BuildPick): void;
+  buildAction(pick: BuildPick, modifiers: { delete: boolean; secondary: boolean }): void;
 }
 
 /** Three.js authoring viewport. Preview geometry is built from collider specs. */
@@ -23,6 +50,15 @@ export class TrackEditorViewport {
   private readonly transform: TransformControls;
   private readonly content = new THREE.Group();
   private readonly dropPreview = new THREE.Group();
+  private readonly buildContent = new THREE.Group();
+  private readonly buildSockets = new THREE.Group();
+  private readonly buildGhost: THREE.Mesh;
+  private readonly socketMeshes = new Map<string, THREE.Mesh>();
+  private faceHighlight: THREE.Mesh | null = null;
+  private buildMode = false;
+  private lastHoverX = -Infinity;
+  private lastHoverY = -Infinity;
+  private savedView: { target: THREE.Vector3; position: THREE.Vector3 } | null = null;
   private readonly selectionPivot = new THREE.Group();
   private dropPreviewShapeKey = '';
   private readonly raycaster = new THREE.Raycaster();
@@ -50,6 +86,14 @@ export class TrackEditorViewport {
     this.renderer.setClearColor(0x10251b, 1);
     this.scene.add(this.content);
     this.scene.add(this.dropPreview);
+    this.scene.add(this.buildContent);
+    this.scene.add(this.buildSockets);
+    this.buildGhost = new THREE.Mesh(
+      new THREE.CylinderGeometry(1, 1, 1, 12),
+      new THREE.MeshBasicMaterial({ color: 0x6cecff, transparent: true, opacity: 0.55, depthWrite: false }),
+    );
+    this.buildGhost.visible = false;
+    this.scene.add(this.buildGhost);
     this.scene.add(new THREE.HemisphereLight(0xddeeff, 0x31452f, 2.2));
     this.grid = new THREE.GridHelper(1200, 120, 0x58796a, 0x294738);
     this.grid.position.y = 0.012;
@@ -80,6 +124,19 @@ export class TrackEditorViewport {
     });
     this.scene.add(this.transform.getHelper());
     canvas.addEventListener('pointerdown', (event) => this.pointerDown(event));
+    canvas.addEventListener('pointermove', (event) => {
+      if (!this.buildMode || this.gizmoDragging) return;
+      // Ignore sub-3px jitter so keyboard aiming isn't stolen back by noise.
+      if (Math.hypot(event.clientX - this.lastHoverX, event.clientY - this.lastHoverY) < 3) return;
+      this.lastHoverX = event.clientX;
+      this.lastHoverY = event.clientY;
+      this.callbacks.buildHover(this.buildPick(event));
+    });
+    canvas.addEventListener('contextmenu', (event) => {
+      if (!this.buildMode) return;
+      event.preventDefault();
+      this.callbacks.buildAction(this.buildPick(event), { delete: false, secondary: true });
+    });
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
     this.resize();
@@ -97,6 +154,196 @@ export class TrackEditorViewport {
     if (value) this.transform.detach();
   }
   setMode(mode: EditorTransformMode): void { this.transformMode = mode; this.transform.setMode(mode); }
+
+  setBuildMode(on: boolean): void {
+    this.buildMode = on;
+    if (on) {
+      this.transform.detach();
+      this.transform.enabled = false;
+      this.placing = false;
+      // Build view: remember the track-scale camera so leaving build mode
+      // puts the author right back where they were.
+      this.savedView = {
+        target: this.orbit.target.clone(),
+        position: this.camera.position.clone(),
+      };
+    } else {
+      this.transform.enabled = true;
+      this.updateBuildGhost(null);
+      this.renderBuildSockets([]);
+      this.updateFaceHighlight(null, false);
+      if (this.savedView) {
+        this.orbit.target.copy(this.savedView.target);
+        this.camera.position.copy(this.savedView.position);
+        this.orbit.update();
+        this.savedView = null;
+      }
+    }
+  }
+
+  /**
+   * Close-in build framing: orbit target moves onto the structure so a drag
+   * (or Q/E) spins AROUND the piece; the camera keeps its current viewing
+   * direction and dollies to a working distance scaled by the piece size.
+   */
+  focusBuild(center: readonly [number, number, number], radius: number): void {
+    const target = new THREE.Vector3(...center);
+    const direction = this.camera.position.clone().sub(this.orbit.target);
+    if (direction.lengthSq() < 1e-6) direction.set(1, 0.8, 1);
+    direction.normalize();
+    const distance = Math.min(14, Math.max(2.5, radius * 2.6));
+    this.orbit.target.copy(target);
+    this.camera.position.copy(target.clone().add(direction.multiplyScalar(distance)));
+    // keep the camera meaningfully above the deck so the piece reads in 3D
+    this.camera.position.y = Math.max(this.camera.position.y, target.y + distance * 0.35);
+    this.orbit.update();
+  }
+
+  /** Spin the camera about the orbit target's vertical axis (Q/E keys). */
+  spinAboutTarget(deltaRad: number): void {
+    const offset = this.camera.position.clone().sub(this.orbit.target);
+    const sin = Math.sin(deltaRad), cos = Math.cos(deltaRad);
+    const x = offset.x * cos - offset.z * sin;
+    const z = offset.x * sin + offset.z * cos;
+    offset.x = x; offset.z = z;
+    this.camera.position.copy(this.orbit.target.clone().add(offset));
+    this.orbit.update();
+  }
+
+  /** Rebuild the derived-structure preview (cylinders/hubs from colliders). */
+  renderBuildItems(items: readonly CourseItem[]): void {
+    for (const child of [...this.buildContent.children]) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        (Array.isArray(child.material) ? child.material : [child.material]).forEach((m) => m.dispose());
+      }
+      this.buildContent.remove(child);
+    }
+    for (const item of items) {
+      const group = new THREE.Group();
+      group.position.set(item.position[0], terrainConformedY(item.position, this.terrain), item.position[2]);
+      group.quaternion.set(...itemQuaternion(item));
+      group.userData.snapId = item.id;
+      const color = item.id?.startsWith('snap_fab_') ? 0xe8622a // fabric = gate orange
+        : item.id?.startsWith('snap_fit_') ? 0x9aa7b0 : 0xe8e4da; // fittings darker than pipe white
+      if (item.phantom && item.aperture) {
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(item.aperture.width, item.aperture.height, 0.01),
+          new THREE.MeshBasicMaterial({
+            color: 0x56e37b, transparent: true, opacity: 0.34,
+            depthTest: false, depthWrite: false,
+          }),
+        );
+        mesh.position.set(...item.aperture.center);
+        mesh.renderOrder = 2;
+        mesh.userData.snapId = item.id;
+        group.add(mesh);
+      } else {
+        for (const spec of item.colliders) {
+          const geometry = spec.kind === 'box'
+            ? new THREE.BoxGeometry(...spec.size)
+            : new THREE.CylinderGeometry(spec.radius, spec.radius, spec.height, 10);
+          const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color }));
+          mesh.position.set(...spec.center);
+          mesh.userData.snapId = item.id;
+          group.add(mesh);
+        }
+      }
+      this.buildContent.add(group);
+    }
+  }
+
+  /** Open-socket markers (rebuild on structure change, recolor on hover). */
+  renderBuildSockets(sockets: readonly BuildSocketView[]): void {
+    for (const child of [...this.buildSockets.children]) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        (Array.isArray(child.material) ? child.material : [child.material]).forEach((m) => m.dispose());
+      }
+      this.buildSockets.remove(child);
+    }
+    this.socketMeshes.clear();
+    for (const socket of sockets) {
+      const base = socket.kind === 'end' ? 0xffc65c : socket.kind === 'corner' ? 0x6cecff : 0x8fb7d1;
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(socket.kind === 'end' ? 0.06 : socket.kind === 'corner' ? 0.075 : 0.045, 10, 8),
+        new THREE.MeshBasicMaterial({ color: base, depthWrite: false, transparent: true, opacity: 0.85 }),
+      );
+      mesh.position.set(...socket.pos);
+      mesh.renderOrder = 5;
+      mesh.userData.baseColor = base;
+      this.buildSockets.add(mesh);
+      this.socketMeshes.set(socket.socketId, mesh);
+    }
+  }
+
+  /** Recolor/scale hovered + anchored markers without rebuilding geometry. */
+  highlightSockets(ids: readonly string[]): void {
+    for (const [id, mesh] of this.socketMeshes) {
+      const on = ids.includes(id);
+      (mesh.material as THREE.MeshBasicMaterial).color.setHex(on ? 0x35d84a : mesh.userData.baseColor as number);
+      mesh.scale.setScalar(on ? 1.6 : 1);
+    }
+  }
+
+  /** Translucent fill over the frame cycle under the pointer (F = fabric). */
+  updateFaceHighlight(polygon: readonly [number, number, number][] | null, hasFabric: boolean): void {
+    if (this.faceHighlight) {
+      this.faceHighlight.geometry.dispose();
+      (this.faceHighlight.material as THREE.Material).dispose();
+      this.scene.remove(this.faceHighlight);
+      this.faceHighlight = null;
+    }
+    if (!polygon || polygon.length < 3) return;
+    const centroid = polygon.reduce<[number, number, number]>(
+      (acc, p) => [acc[0] + p[0] / polygon.length, acc[1] + p[1] / polygon.length, acc[2] + p[2] / polygon.length],
+      [0, 0, 0]);
+    const positions: number[] = [];
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+      positions.push(...centroid, ...a, ...b);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    this.faceHighlight = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      color: hasFabric ? 0xe8433a : 0x6cecff, transparent: true, opacity: 0.22,
+      side: THREE.DoubleSide, depthWrite: false,
+    }));
+    this.faceHighlight.renderOrder = 4;
+    this.scene.add(this.faceHighlight);
+  }
+
+  /** Translucent commit preview: green = matched length, cyan = fitting, amber = free angle. */
+  updateBuildGhost(ghost: BuildGhostView | null): void {
+    if (!ghost) { this.buildGhost.visible = false; return; }
+    const start = new THREE.Vector3(...ghost.start);
+    const end = new THREE.Vector3(...ghost.end);
+    const dir = end.clone().sub(start);
+    const length = Math.max(0.01, dir.length());
+    this.buildGhost.position.copy(start.clone().add(end).multiplyScalar(0.5));
+    this.buildGhost.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    this.buildGhost.scale.set(Math.max(0.012, ghost.radius) * 2.2, length, Math.max(0.012, ghost.radius) * 2.2);
+    (this.buildGhost.material as THREE.MeshBasicMaterial).color.setHex(
+      !ghost.ok ? 0xe8433a : ghost.matched ? 0x56e37b : ghost.irl ? 0x6cecff : 0xffc65c,
+    );
+    this.buildGhost.visible = true;
+  }
+
+  private buildPick(event: PointerEvent | MouseEvent): BuildPick {
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const { origin, direction } = this.raycaster.ray;
+    const hit = this.raycaster.intersectObject(this.terrainMesh, false)[0];
+    return {
+      ray: { origin: [origin.x, origin.y, origin.z], dir: [direction.x, direction.y, direction.z] },
+      ground: hit ? { x: hit.point.x, y: hit.point.y, z: hit.point.z } : null,
+      client: [event.clientX, event.clientY],
+    };
+  }
   setTerrain(settings: TerrainSettings): void {
     this.terrain = new TerrainField(settings);
     this.terrainMesh.geometry?.dispose();
@@ -343,6 +590,10 @@ export class TrackEditorViewport {
     this.orbit.dispose();
     this.transform.dispose();
     this.clearDropPreview();
+    this.renderBuildItems([]);
+    this.renderBuildSockets([]);
+    this.buildGhost.geometry.dispose();
+    (this.buildGhost.material as THREE.Material).dispose();
     this.terrainMesh.geometry.dispose();
     const materials = Array.isArray(this.terrainMesh.material) ? this.terrainMesh.material : [this.terrainMesh.material];
     materials.forEach((material) => material.dispose());
@@ -351,6 +602,10 @@ export class TrackEditorViewport {
 
   private pointerDown(event: PointerEvent): void {
     if (this.gizmoDragging || event.button !== 0) return;
+    if (this.buildMode) {
+      this.callbacks.buildAction(this.buildPick(event), { delete: event.shiftKey, secondary: false });
+      return;
+    }
     const rect = this.canvas.getBoundingClientRect();
     this.pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -362,7 +617,9 @@ export class TrackEditorViewport {
       if (hit) this.callbacks.place(hit.point.x, hit.point.z);
       return;
     }
-    const hits = this.raycaster.intersectObjects(this.content.children, true);
+    const hits = this.raycaster.intersectObjects([...this.content.children, ...this.buildContent.children], true);
+    const snapId = hits.length ? hits[0].object.userData.snapId as string | undefined : undefined;
+    if (snapId) { this.callbacks.selectSnap(snapId); return; }
     const index = hits.length ? Number(hits[0].object.userData.index) : -1;
     this.callbacks.select(Number.isFinite(index) ? index : -1, event.shiftKey);
   }

@@ -33,12 +33,13 @@
 import type { Collider, Cuboid, World } from '@dimforge/rapier3d-compat';
 import { COURSE, ColliderSpec, CourseItem } from '../map/course';
 import { itemAxes, localToWorld } from '../map/course-transform';
-import { Vec3, Quat, v3 } from './math3d';
+import { Vec3, Quat, qRotate, v3 } from './math3d';
 
 type RapierModule = typeof import('@dimforge/rapier3d-compat');
 
 /** Quad collision shape: cuboid half-extents in body frame (NED body), m. */
 export const QUAD_HALF_EXTENTS: readonly [number, number, number] = [0.09, 0.09, 0.03];
+const ZERO_COLLISION_OFFSET: Vec3 = [0, 0, 0];
 
 /** Max contacts reported per query (quad vs thin frames: 1-2 typical). */
 const MAX_CONTACTS = 8;
@@ -144,6 +145,7 @@ export class CollisionWorld {
   // reused Rapier argument objects (no per-query allocation)
   private readonly qPos = { x: 0, y: 0, z: 0 };
   private readonly qRot = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly quadCenterWorld = v3();
 
   constructor(RAPIER: RapierModule, course: readonly CourseItem[] = COURSE) {
     this.world = new RAPIER.World({ x: 0, y: 0, z: 0 });
@@ -238,10 +240,11 @@ export class CollisionWorld {
    * ([w,x,y,z]). Returns the number of contacts written into `this.contacts`
    * (penetrating pairs only). Allocation-free when nothing is nearby.
    */
-  query(posNED: Vec3, quatBodyToNED: Quat): number {
-    const px = posNED[0];
-    const py = posNED[1];
-    const pz = posNED[2];
+  query(posNED: Vec3, quatBodyToNED: Quat, centerOffsetBody: Vec3 = ZERO_COLLISION_OFFSET): number {
+    qRotate(this.quadCenterWorld, quatBodyToNED, centerOffsetBody);
+    const px = posNED[0] + this.quadCenterWorld[0];
+    const py = posNED[1] + this.quadCenterWorld[1];
+    const pz = posNED[2] + this.quadCenterWorld[2];
     const items = this.itemSphere;
     const nItems = this.itemRange.length / 2;
     let n = 0;

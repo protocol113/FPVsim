@@ -15,8 +15,10 @@ import { tallGrassGlsl } from '../map/grass';
 import {
   conformCourseToTerrain, DEFAULT_TERRAIN, TerrainField, type TerrainSettings,
 } from '../map/terrain';
+import { raceTargetMarkerSpec } from '../race/target-marker';
 import { LENS_PROFILES, type LensProfileId } from './lensProfiles';
 import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from '../physics/wind';
+import type { AircraftProfileId } from '../physics/aircraft-components';
 import { DEFAULT_RESOLUTION_SCALE, effectivePixelRatio } from './render-quality';
 
 export interface RenderSettings {
@@ -52,6 +54,7 @@ export class SimRenderer {
   private cameraPos = new THREE.Vector3();
   private tiltQuat = new THREE.Quaternion();
   private lensOverlay: HTMLDivElement;
+  private lensCrackGroups: SVGGraphicsElement[] = [];
   private postTarget!: THREE.WebGLRenderTarget;
   private postMaterial!: THREE.ShaderMaterial;
   private osdTexture: THREE.CanvasTexture | null = null;
@@ -68,6 +71,8 @@ export class SimRenderer {
   private nearGrassCamera = { value: new THREE.Vector2() };
   private nearGrassAltitude = { value: 0 };
   private remotePilots = new Map<string, THREE.Mesh>();
+  private raceTargetMarker = new THREE.Group();
+  private raceTargetKey = '';
   private effectiveResolutionScale: number;
   // T: columns are the three.js images of the NED basis vectors
   private T = new THREE.Matrix4().set(0, 1, 0, 0, 0, 0, -1, 0, -1, 0, 0, 0, 0, 0, 0, 1);
@@ -90,19 +95,18 @@ export class SimRenderer {
     this.lensOverlay = document.createElement('div');
     this.lensOverlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;opacity:0;';
     this.lensOverlay.innerHTML = `
-      <svg viewBox="0 0 1000 600" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true" style="position:absolute;inset:0;filter:blur(1.7px) drop-shadow(0 0 2px rgba(255,255,255,.18))">
-      <defs><linearGradient id="glassGlint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="rgba(255,255,255,.18)"/><stop offset=".48" stop-color="rgba(120,220,255,.025)"/><stop offset="1" stop-color="rgba(255,110,205,.08)"/></linearGradient></defs>
-      <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62" fill="none" stroke="rgba(65,220,255,.42)" stroke-width="3.2" transform="translate(-2 0)"/>
-      <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62" fill="none" stroke="rgba(255,65,155,.34)" stroke-width="3.2" transform="translate(2 0)"/>
-      <path d="M730 176L760 116 818 241 776 282 889 290 821 497 746 453 625 430 582 310 667 150Z" fill="url(#glassGlint)" stroke="rgba(255,255,255,.12)" stroke-width=".7"/>
-      <g fill="none" stroke="rgba(235,245,255,.72)" stroke-width="1.15">
-        <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62"/>
-        <path d="M729 158l-62-8-38 26-76-18-54 39"/><path d="M699 229l77 12 42 41 71 8"/>
-        <path d="M667 314l-85-4-46 30-93-9"/><path d="M666 368l62 34 18 51 75 44"/>
-        <circle cx="730" cy="176" r="18"/><circle cx="730" cy="176" r="5"/>
-      </g><g fill="none" stroke="rgba(18,25,30,.36)" stroke-width="2.6">
-        <path d="M760 116l-31 42 18 28-48 43 11 33-67 52 23 54-41 62"/>
-      </g></svg>`;
+      <svg viewBox="0 0 1000 600" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true" style="position:absolute;inset:0;filter:blur(.55px) drop-shadow(0 0 2px rgba(255,255,255,.22))">
+        <defs><radialGradient id="crack-glass"><stop stop-color="rgba(220,250,255,.13)"/><stop offset=".65" stop-color="rgba(120,210,255,.035)"/><stop offset="1" stop-color="rgba(255,110,205,0)"/></radialGradient></defs>
+        <g fill="none" stroke="rgba(238,248,255,.78)" stroke-width="1.35">
+          <g data-crack-pattern="0"><ellipse rx="145" ry="110" fill="url(#crack-glass)" stroke="none"/><path d="M0 0L-28-42-18-93-64-136M0 0L46-28 113-22 171-67M0 0L21 47 9 112 58 153M0 0L-58 25-126 16-181 55M-28-42L-91-59M21 47L86 79"/><circle r="14"/><circle r="39" stroke-opacity=".45"/></g>
+          <g data-crack-pattern="1"><ellipse rx="150" ry="105" fill="url(#crack-glass)" stroke="none"/><path d="M0 0L12-51-22-101 4-160M0 0L61 12 109-17 186 4M0 0L-44 48-32 96-107 143M12-51L75-81 109-128M61 12L96 67 159 91M-44 48L-112 40-170 78"/><path d="M-22-101L-67-123M-32 96L22 139"/><circle r="9"/></g>
+          <g data-crack-pattern="2"><ellipse rx="160" ry="95" fill="url(#crack-glass)" stroke="none"/><path d="M0 0L-69-19-132-5-198-37M0 0L-58 43-119 55-176 111M0 0L9-62-22-111 8-172M0 0L62 36 125 24 190 63M-69-19L-96-72M-58 43L-65 98M62 36L87 92"/><path d="M-132-5L-160 28M125 24L159-9"/><circle r="12"/><ellipse rx="57" ry="41" stroke-opacity=".42"/></g>
+          <g data-crack-pattern="3"><ellipse rx="135" ry="120" fill="url(#crack-glass)" stroke="none"/><path d="M0 0L-37-50-24-111-79-165M0 0L54-35 121-29 177-91M0 0L51 50 73 118 139 151M0 0L-49 43-111 59-164 119"/><path d="M-37-50Q9-88 54-35M54-35Q86 6 51 50M51 50Q0 87-49 43M-49 43Q-78-5-37-50M-24-111Q62-132 121-29M73 118Q-31 143-111 59" stroke-opacity=".56"/><circle r="7"/><circle r="24"/></g>
+        </g>
+      </svg>`;
+    this.lensCrackGroups = Array.from(
+      this.lensOverlay.querySelectorAll<SVGGraphicsElement>('[data-crack-pattern]'),
+    );
     container.appendChild(this.lensOverlay);
     this.buildLensPass();
 
@@ -113,6 +117,8 @@ export class SimRenderer {
     this.camera = new THREE.PerspectiveCamera(settings.fovDeg, innerWidth / innerHeight, 0.05, 1000);
 
     this.buildMap();
+    this.raceTargetMarker.visible = false;
+    this.scene.add(this.raceTargetMarker);
     this.nearGrass = this.buildNearGrass();
     this.scene.add(this.nearGrass);
 
@@ -179,6 +185,8 @@ export class SimRenderer {
         uAspect: { value: innerWidth / innerHeight },
         uTexel: { value: new THREE.Vector2(1, 1) },
         uCrack: { value: 0 },
+        uCrackCenter: { value: new THREE.Vector2(0.5, 0.5) },
+        uCrackPattern: { value: 0 },
         uDefocus: { value: 0 },
         uSignalQuality: { value: 1 },
         uSignalTime: { value: 0 },
@@ -191,8 +199,8 @@ export class SimRenderer {
         varying vec2 vUv;
         uniform sampler2D tScene;
         uniform vec4 uIntrinsics,uDistortion;
-        uniform float uStretch,uStrength,uTanHalfFov,uAspect,uCrack,uDefocus,uSignalQuality,uSignalTime,uOsdOn;
-        uniform vec2 uTexel;
+        uniform float uStretch,uStrength,uTanHalfFov,uAspect,uCrack,uCrackPattern,uDefocus,uSignalQuality,uSignalTime,uOsdOn;
+        uniform vec2 uTexel,uCrackCenter;
         uniform sampler2D tOsd;
         float seg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
         vec3 sceneSample(vec2 uv){
@@ -208,18 +216,24 @@ export class SimRenderer {
           float scale=td>.00001?tan(clamp(theta,0.,1.5))/td:1.;vec2 pin=dxy*scale;
           vec2 lensUv=vec2(.5+.5*pin.x/(uTanHalfFov*uAspect),.5+.5*pin.y/uTanHalfFov);
           vec2 uv=mix(vUv,lensUv,uStrength);
-          float cd=min(seg(vUv,vec2(.76,.19),vec2(.70,.44)),min(seg(vUv,vec2(.70,.44),vec2(.64,.72)),seg(vUv,vec2(.70,.44),vec2(.89,.53))));
-          float edge=1.-smoothstep(.002,.018,cd);
-          vec2 center=vec2(.71,.45),cp=vUv-center;float radius=length(cp);
-          float glass=(1.-smoothstep(.16,.255,radius))*uCrack;
+          vec2 center=uCrackCenter,cp=vUv-center;cp.x*=uAspect;float radius=length(cp);
+          float pattern=floor(uCrackPattern+.5);
+          float spokeCount=pattern<.5?6.:(pattern<1.5?5.:(pattern<2.5?7.:4.));
+          float angle=atan(cp.y,cp.x)+(pattern*.53);
+          float spokeDistance=radius*abs(sin(angle*spokeCount*.5));
+          float ringDistance=abs(radius-(pattern>2.5?.085:.055));
+          float edge=(1.-smoothstep(.0015,.0065,spokeDistance))*(1.-smoothstep(.025,.23,radius));
+          edge=max(edge,(1.-smoothstep(.0015,.0055,ringDistance))*(pattern>.5?1.:.38));
+          float glass=(1.-smoothstep(.11,.235,radius))*uCrack;
           // Broken lens facets redirect rays in piecewise-constant directions;
           // unlike the old tiny sinusoidal line offset, scenery visibly jumps
           // and magnifies across each shard boundary.
-          float sector=floor((atan(cp.y,cp.x)+3.14159265)/1.04719755);
-          float facetAngle=sector*1.04719755+0.41;
+          float sectorWidth=6.2831853/spokeCount;
+          float sector=floor((angle+3.14159265)/sectorWidth);
+          float facetAngle=sector*sectorWidth+.31+pattern*.19;
           vec2 facetDir=vec2(cos(facetAngle),sin(facetAngle));
           float facetMag=(5.+7.*mod(sector,2.))*uCrack;
-          uv=center+(uv-center)*(1.-.032*glass);
+          uv=center+(uv-center)*(1.-(.024+.008*mod(pattern,2.))*glass);
           uv+=facetDir*uTexel*facetMag*glass;
           uv=clamp(uv,uTexel,vec2(1.)-uTexel);
           vec3 finalColor;
@@ -277,12 +291,29 @@ export class SimRenderer {
   }
 
   /** Persistent optical damage; blur affects the camera canvas, never the HUD. */
-  setCameraDamage(crackSeverity: number, defocus: number): void {
+  setCameraDamage(
+    crackSeverity: number,
+    defocus: number,
+    crackUvX = 0.5,
+    crackUvY = 0.5,
+    crackPattern = 0,
+  ): void {
     const crack = Math.max(0, Math.min(1, crackSeverity));
     const focus = Math.max(0, Math.min(1, defocus));
-    this.lensOverlay.style.opacity = crack > 0 ? String(0.035 + 0.11 * crack) : '0';
-    this.lensOverlay.style.transform = `scale(${1 + 0.018 * crack})`;
+    const x = Number.isFinite(crackUvX) ? Math.max(0.08, Math.min(0.92, crackUvX)) : 0.5;
+    const y = Number.isFinite(crackUvY) ? Math.max(0.08, Math.min(0.92, crackUvY)) : 0.5;
+    const pattern = Math.abs(Math.round(crackPattern)) % Math.max(1, this.lensCrackGroups.length);
+    this.lensOverlay.style.opacity = crack > 0 ? String(0.08 + 0.2 * crack) : '0';
+    this.lensCrackGroups.forEach((group, index) => {
+      group.style.display = index === pattern ? '' : 'none';
+      group.setAttribute(
+        'transform',
+        `translate(${x * 1000} ${(1 - y) * 600}) rotate(${pattern * 17 - 23}) scale(${0.76 + 0.34 * crack})`,
+      );
+    });
     this.postMaterial.uniforms.uCrack.value = crack;
+    this.postMaterial.uniforms.uCrackCenter.value.set(x, y);
+    this.postMaterial.uniforms.uCrackPattern.value = pattern;
     this.postMaterial.uniforms.uDefocus.value = focus;
   }
 
@@ -330,11 +361,59 @@ export class SimRenderer {
   /** Atomically replace visual course geometry after an editor Apply action. */
   setCourse(course: readonly CourseItem[]): void {
     this.sourceCourse = course.map((item) => ({ ...item })) as CourseItem[];
+    this.raceTargetKey = '';
     this.rebuildCourseAssets();
+  }
+
+  /** Highlight the next authored aperture; presentation only, never physics. */
+  setRaceTarget(checkpointId: string | null, index: number, total: number): void {
+    const key = checkpointId ? `${checkpointId}:${index}:${total}` : '';
+    if (key === this.raceTargetKey) return;
+    this.raceTargetKey = key;
+    for (const child of [...this.raceTargetMarker.children]) {
+      child.traverse((node) => {
+        if (!(node instanceof THREE.Mesh || node instanceof THREE.Line)) return;
+        node.geometry.dispose();
+        const materials = Array.isArray(node.material) ? node.material : [node.material];
+        materials.forEach((material) => material.dispose());
+      });
+      this.raceTargetMarker.remove(child);
+    }
+    const spec = raceTargetMarkerSpec(
+      conformCourseToTerrain(this.sourceCourse, this.terrain), checkpointId,
+    );
+    if (!spec) { this.raceTargetMarker.visible = false; return; }
+
+    this.raceTargetMarker.position.set(...spec.position);
+    this.raceTargetMarker.quaternion.set(...spec.rotation);
+    const center = new THREE.Group();
+    center.position.set(...spec.center);
+    const margin = Math.min(0.5, Math.max(0.18, Math.min(spec.width, spec.height) * 0.12));
+    const hw = spec.width / 2 + margin, hh = spec.height / 2 + margin;
+    const outline = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-hw, -hh, -0.04), new THREE.Vector3(hw, -hh, -0.04),
+        new THREE.Vector3(hw, hh, -0.04), new THREE.Vector3(-hw, hh, -0.04),
+      ]),
+      new THREE.LineBasicMaterial({ color: 0x39f6ff, transparent: true, opacity: 0.95, depthTest: false }),
+    );
+    outline.renderOrder = 30;
+    center.add(outline);
+    const arrow = new THREE.Mesh(
+      new THREE.ConeGeometry(Math.min(0.32, spec.width * 0.14), 0.7, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffb12b, depthTest: false, depthWrite: false }),
+    );
+    arrow.rotation.z = Math.PI;
+    arrow.position.y = hh + 0.55;
+    arrow.renderOrder = 31;
+    center.add(arrow);
+    this.raceTargetMarker.add(center);
+    this.raceTargetMarker.visible = true;
   }
 
   setTerrain(settings: TerrainSettings): void {
     this.terrain = new TerrainField(settings);
+    this.raceTargetKey = '';
     const desert = this.terrain.settings.theme === 'sand';
     const alpine = this.terrain.settings.profile === 'alpine';
     this.scene.background = new THREE.Color(desert ? 0xaec8d2 : alpine ? 0x91b8d5 : 0x87b5d8);
@@ -495,7 +574,7 @@ export class SimRenderer {
   /** Presentation-only remote aircraft. Never participates in local collision/physics. */
   setRemotePilotPose(
     id: string, pos: ArrayLike<number>, quat: ArrayLike<number>,
-    aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11', stale = false, opacity = 0.9,
+    aircraft: AircraftProfileId, stale = false, opacity = 0.9,
   ): void {
     let mesh = this.remotePilots.get(id);
     if (!mesh) {
@@ -523,7 +602,7 @@ export class SimRenderer {
   }
 
   private buildRemoteAircraft(
-    id: string, aircraft: 'justin-5' | 'multigp-pro-7' | 'aer-elite-11',
+    id: string, aircraft: AircraftProfileId,
   ): THREE.Mesh {
     const span = aircraft === 'aer-elite-11' ? 0.58 : aircraft === 'multigp-pro-7' ? 0.39 : 0.23;
     const thickness = span * 0.055;

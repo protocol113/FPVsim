@@ -8,6 +8,7 @@ import {
 import { MultiplayerRooms, type RoomDelivery } from './src/multiplayer/room';
 import { decodeLobbyTrack, verifyLobbyConfiguration } from './src/multiplayer/configuration';
 import { conformCourseToTerrain, TerrainField } from './src/map/terrain';
+import { compileStructures } from './src/map/snap/compile';
 import { definitionFromAuthoredRace, deriveRaceDefinition, deriveStartGridPoses, type RaceDefinition } from './src/race/tracker';
 import { HostRaceAuthority } from './src/multiplayer/authority';
 import type { AuthoredRace } from './src/map/track-package';
@@ -99,7 +100,13 @@ export function attachMultiplayerRelay(
   const validateRaceConfig = async (rules: LobbyRules): Promise<RelayRaceConfig> => {
     await verifyLobbyConfiguration(rules);
     const track = await decodeLobbyTrack(rules);
-    const course = conformCourseToTerrain(track.course, new TerrainField(track.terrain));
+    const field = new TerrainField(track.terrain);
+    // Snap fabric gates are raceable: the relay times against the same
+    // combined authored+derived course every client flies.
+    const course = conformCourseToTerrain(
+      [...track.course, ...compileStructures(track.structures, (x, z) => field.heightAtWorld(x, z))],
+      field,
+    );
     const definition = track.race
       ? definitionFromAuthoredRace(course, track.race, track.name)
       : deriveRaceDefinition(course, track.name);

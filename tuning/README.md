@@ -10,12 +10,20 @@ params in force), so the agent can verify effects objectively.
 `sim/src/physics/params.ts`. Only put keys you want to change. Invalid JSON is
 ignored (dev server logs a warning, sim keeps last good values).
 
-The config panel selects a complete aircraft baseline: Justin's tuned 310 g
-5-inch, MultiGP Pro Spec 7-inch, or AER Aero Elite 11-inch. `params.json` is a
+The config panel selects a complete aircraft loadout: Justin's tuned 310 g
+5-inch, MultiGP Pro Spec 7-inch, AER Aero Elite 11-inch, or the provisional
+VelociDrone OZR-5X comparison model. `params.json` is a
 partial live override applied on top of whichever aircraft is selected. Keep it
-empty except for the knobs under active testing; profile-owned values live in
-`sim/src/physics/aircraft.ts`, so switching aircraft cannot inherit the previous
-model's mass, inertia, motor, prop, battery, or drag.
+empty except for the knobs under active testing; component values and loadouts
+live in `sim/src/physics/aircraft-components.ts`, while
+`sim/src/physics/aircraft.ts` exposes resolved profiles. Switching aircraft
+cannot inherit the previous model's mass, inertia, motor, prop, battery, or drag.
+
+For durable model changes, edit the owning component instead of
+`tuning/params.json`. Use the loadout's `calibration` only for cross-component
+effects or values not yet supported by measured component data, and keep its
+`calibrationEvidence` honest. Live tuning remains intentionally last so a pilot
+can A/B one knob without rewriting the component library.
 
 Justin's 5-inch profile preserves the current tuned values: xy rotor drag 0.72
 1/s, prop-drag cap 3.5x hover RPM, propwash onset 0.9 V_d/v_h, and light rate
@@ -60,6 +68,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `cV` | 1.5e-5 | N/(rad/s)/(m/s) | One-sided prop unloading: higher = thrust falls faster under forward/climb axial inflow. Descent inflow never adds thrust; VRS/propwash handles that regime. AER uses this to set top speed without fake disk braking. |
 | `inertia` | [0.0025, 0.0021, 0.0043] | kg·m² | Body inertia [roll, pitch, yaw]. Higher = lazier rotations for the same rates (FC compensates; shows up as PID strain/overshoot). |
 | `groundHalfExtents` | [0.083,0.083,0.025] | m | Oriented airframe/bumper contact footprint. Determines CG height at rest and when an arm hits first. |
+| `collisionCenterOffsetBody` | [0,0,0] | m | Collision-hull center from CG in body NED. Negative z means an underslung pack lowered the CG, making upright rest lower-energy without adding a self-righting force. Aircraft-profile owned. |
 | `cameraOffsetBody` | [0.03,0,-0.015] | m | FPV camera mount from CG in body NED [forward,right,down]. Negative z raises the camera. Profile-owned from aircraft geometry. |
 
 ### "Too floaty in dives / glides forever" — drag
@@ -70,6 +79,15 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `poweredDiskDragCdA` | 0 | m² | Retired powered axial-drag approximation. Keep zero for every model: large values can falsely arrest downward momentum while pitched forward. Top speed is fitted with one-sided prop unloading instead. |
 
 ### "Battery feels wrong" — sag & endurance
+The CONFIG panel also has three pack behaviors. **Realistic** uses the full
+model below and depletes. **Infinite · no sag** holds 4.20 V/cell regardless
+of current and never loses charge. **Infinite · lap-two feel** holds its SoC
+at a recovered ~4.05 V/cell while keeping the two polarization branches live:
+short throttle hits stay healthy, sustained maximum load can cross Betaflight's
+low-voltage warning, and backing off lets the voltage rebound. These modes do
+not bypass Betaflight—each still feeds real virtual VBAT/IBAT into the FC—and
+the selected mode is part of ghost and multiplayer configuration identity.
+
 2-RC LiPo model: sag = instant ohmic part (per amp, right now) + two
 polarization parts that BUILD under sustained amp load and relax after.
 Feel-language: "pack feels tired / sags on every punch" → raise `cellR0`.

@@ -21,7 +21,12 @@ import {
   DEFAULT_TERRAIN, TERRAIN_SURFACE_RESPONSE, TerrainField, type TerrainSettings,
 } from '../map/terrain';
 import { DAMAGE_PRESETS, sanitizeDamagePolicy, type DamagePolicy } from './damage-policy';
+import { applyCameraImpact } from './camera-damage';
 import { DEFAULT_WIND, WindField, type WindSettings } from './wind';
+import {
+  DEFAULT_BATTERY_MODE, LAP_TWO_BATTERY_SOC, LAP_TWO_SAG_SCALE,
+  sanitizeBatteryMode, type BatteryMode,
+} from './battery-mode';
 import {
   Vec3,
   Quat,
@@ -120,6 +125,9 @@ export interface QuadState {
   armDelamination: Float64Array;
   /** Persistent optical damage, repaired on reset. */
   lensCrackSeverity: number;
+  lensCrackUvX: number;
+  lensCrackUvY: number;
+  lensCrackPattern: number;
   cameraDefocus: number;
   grassSnagged: boolean[]; // tall grass wrapped around each prop/motor
   batterySoC: number; // 0..1
@@ -192,17 +200,27 @@ export class QuadDynamics {
   private cameraDamageCooldownRemaining = 0;
   private damagePolicy: DamagePolicy = { ...DAMAGE_PRESETS.realistic };
   private terrain = new TerrainField(DEFAULT_TERRAIN);
+  private batteryMode: BatteryMode = DEFAULT_BATTERY_MODE;
 
   setDamagePolicy(policy: DamagePolicy): void {
     this.damagePolicy = sanitizeDamagePolicy(policy);
     if (!this.damagePolicy.enabled || this.damagePolicy.severityScale === 0) this.repairDamage();
   }
 
+  get activeBatteryMode(): BatteryMode { return this.batteryMode; }
+
+  /** Switching modes starts a fresh instance of that pack without resetting flight. */
+  setBatteryMode(mode: BatteryMode): void {
+    this.batteryMode = sanitizeBatteryMode(mode);
+    this.resetBatteryState();
+  }
+
   repairDamage(): void {
     const s = this.s;
     s.propBend.fill(0); s.propCrumple.fill(0); s.propBladesMissing.fill(0);
     s.propChunkLoss.fill(0); s.armDelamination.fill(0); s.propBound.fill(false);
-    s.lensCrackSeverity = 0; s.cameraDefocus = 0;
+    s.lensCrackSeverity = 0; s.lensCrackUvX = 0.5; s.lensCrackUvY = 0.5;
+    s.lensCrackPattern = 0; s.cameraDefocus = 0;
   }
 
   setTerrain(settings: TerrainSettings | TerrainField): void {
@@ -237,44 +255,6 @@ export class QuadDynamics {
         this.s.armDelamination[nearest] + delaminationExcess * p.armDelaminationGain * policy.severityScale,
       );
     }
-    // Only forward/nose contacts can directly reach the FPV lens or shift its
-    // threaded focus. A deterministic hash gives replayable "chance" without
-    // introducing Math.random into the physics path.
-    if (this.cameraDamageCooldownRemaining <= 0
-      && contactBody[0] > p.armLength * 0.18
-      && policy.opticalScale > 0
-      && equivalentDeltaSpeed > p.lensCrackThreshold * policy.thresholdScale) {
-      this.cameraDamageCooldownRemaining = p.cameraDamageCooldown;
-      this.impactDamageSequence++;
-      let h = (Math.imul(this.impactDamageSequence, 0x9e3779b1)
-        ^ Math.imul(Math.round(contactBody[1] * 1000), 0x85ebca6b)
-        ^ Math.imul(Math.round(equivalentDeltaSpeed * 100), 0xc2b2ae35)) >>> 0;
-      h ^= h >>> 16;
-      h = Math.imul(h, 0x7feb352d) >>> 0;
-      h ^= h >>> 15;
-      const roll = (h >>> 0) / 4294967296;
-      const excessRatio = Math.min(
-        (equivalentDeltaSpeed - p.lensCrackThreshold * policy.thresholdScale)
-          / Math.max(p.lensCrackThreshold * policy.thresholdScale, 1e-6),
-        1,
-      );
-      // A glancing just-over-threshold hit should almost never damage optics;
-      // probability ramps quadratically toward truly hard nose strikes.
-      const impactWeight = 0.12 + 0.88 * excessRatio * excessRatio;
-      if (roll < p.lensCrackChance * impactWeight * policy.opticalScale) {
-        this.s.lensCrackSeverity = Math.min(1, Math.max(
-          this.s.lensCrackSeverity,
-          (0.22 + 0.68 * excessRatio) * policy.opticalScale,
-        ));
-      }
-      const focusRoll = ((h ^ 0xa511e9b3) >>> 0) / 4294967296;
-      if (focusRoll < p.cameraDefocusChance * impactWeight * policy.opticalScale) {
-        this.s.cameraDefocus = Math.min(1, Math.max(
-          this.s.cameraDefocus, (0.25 + 0.55 * excessRatio) * policy.opticalScale,
-        ));
-      }
-    }
-
     // A prop strike is phase-dependent: the disk can pass the obstacle while
     // the blades miss it. This deterministic azimuth test is the physical
     // source of "chance" and preserves replay determinism.
@@ -337,6 +317,7 @@ export class QuadDynamics {
     friction: number,
     strength = 1,
     disturbProp = false,
+    opticalChanceScale = 0,
   ): number {
     const p = this.p;
     const s = this.s;
@@ -390,6 +371,16 @@ export class QuadDynamics {
     s.omega[0] += this.contactCrossBody[0] / p.inertia[0];
     s.omega[1] += this.contactCrossBody[1] / p.inertia[1];
     s.omega[2] += this.contactCrossBody[2] / p.inertia[2];
+    if (this.cameraDamageCooldownRemaining <= 0) {
+      const optical = applyCameraImpact(
+        s, p, this.damagePolicy, contactBody, this.groundImpulseBody,
+        this.impactDamageSequence + 1, opticalChanceScale,
+      );
+      if (optical.attempted) {
+        this.impactDamageSequence++;
+        this.cameraDamageCooldownRemaining = p.cameraDamageCooldown;
+      }
+    }
     if (disturbProp) this.disturbNearestProp(contactBody, this.groundImpulseBody);
     return strength * jn;
   }
@@ -410,6 +401,9 @@ export class QuadDynamics {
       propCrumple: new Float64Array(MOTOR_COUNT),
       armDelamination: new Float64Array(MOTOR_COUNT),
       lensCrackSeverity: 0,
+      lensCrackUvX: 0.5,
+      lensCrackUvY: 0.5,
+      lensCrackPattern: 0,
       cameraDefocus: 0,
       grassSnagged: [false, false, false, false],
       batterySoC: 1.0,
@@ -455,7 +449,8 @@ export class QuadDynamics {
 
   reset(heightAboveGround = 0.1): void {
     const groundHeight = this.terrain.heightAtWorld(0, 0);
-    vSet(this.s.position, 0, 0, -groundHeight - Math.max(heightAboveGround, this.p.groundHalfExtents[2]));
+    const restingSupport = this.p.groundHalfExtents[2] + this.p.collisionCenterOffsetBody[2];
+    vSet(this.s.position, 0, 0, -groundHeight - Math.max(heightAboveGround, restingSupport));
     vZero(this.s.velocity);
     qSet(this.s.quat, 1, 0, 0, 0);
     vZero(this.s.omega);
@@ -468,6 +463,9 @@ export class QuadDynamics {
     this.s.propCrumple.fill(0);
     this.s.armDelamination.fill(0);
     this.s.lensCrackSeverity = 0;
+    this.s.lensCrackUvX = 0.5;
+    this.s.lensCrackUvY = 0.5;
+    this.s.lensCrackPattern = 0;
     this.s.cameraDefocus = 0;
     this.impactDamageSequence = 0;
     this.cameraDamageCooldownRemaining = 0;
@@ -480,13 +478,20 @@ export class QuadDynamics {
     this.groundContactActive = false;
     this.groundSkimTravel = 0;
     this.groundCatchCooldownRemaining = 0;
-    this.s.batterySoC = 1.0;
-    this.s.batteryVrc1 = 0;
-    this.s.batteryVrc2 = 0;
-    this.s.batteryCurrent = 0;
-    this.s.batteryCurrentLp = 0;
-    this.s.mahDrawn = 0;
-    this.s.batteryVterm = this.openCircuitVoltage();
+    this.resetBatteryState();
+  }
+
+  private resetBatteryState(): void {
+    const s = this.s;
+    s.batterySoC = this.batteryMode === 'lap-two' ? LAP_TWO_BATTERY_SOC : 1;
+    s.batteryVrc1 = 0;
+    s.batteryVrc2 = 0;
+    s.batteryCurrent = 0;
+    s.batteryCurrentLp = 0;
+    s.mahDrawn = 0;
+    s.batteryVterm = this.batteryMode === 'ideal'
+      ? this.p.cellVoltageFull * this.p.batteryCells
+      : this.openCircuitVoltage();
   }
 
   /** Clean level practice spawn at an authored NED location and heading. */
@@ -495,7 +500,8 @@ export class QuadDynamics {
     this.s.position[0] = north;
     this.s.position[1] = east;
     const groundHeight = this.terrain.heightAtWorld(east, -north);
-    this.s.position[2] = -groundHeight - Math.max(heightAboveGround, this.p.groundHalfExtents[2]);
+    const restingSupport = this.p.groundHalfExtents[2] + this.p.collisionCenterOffsetBody[2];
+    this.s.position[2] = -groundHeight - Math.max(heightAboveGround, restingSupport);
     qSet(this.s.quat, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2));
   }
 
@@ -580,10 +586,17 @@ export class QuadDynamics {
     // forms a non-physical 8 kHz relaxation oscillator (V crashes → current
     // reverses → V recovers → clamp again). Real bulk capacitors buffer
     // exactly this chop.
-    const vOC = this.openCircuitVoltage();
+    const idealBattery = this.batteryMode === 'ideal';
+    const infiniteRaceBattery = this.batteryMode === 'lap-two';
+    const sagScale = infiniteRaceBattery ? LAP_TWO_SAG_SCALE : 1;
+    const vOC = idealBattery
+      ? p.cellVoltageFull * p.batteryCells
+      : this.openCircuitVoltage();
     const rSoc = this.socResistanceScale();
-    const rOhmic = p.batteryCells * p.cellR0 * rSoc + p.packWiringR;
-    let vTerm = vOC - s.batteryCurrentLp * rOhmic - s.batteryVrc1 - s.batteryVrc2;
+    const rOhmic = (p.batteryCells * p.cellR0 * rSoc + p.packWiringR) * sagScale;
+    let vTerm = idealBattery
+      ? vOC
+      : vOC - s.batteryCurrentLp * rOhmic - s.batteryVrc1 - s.batteryVrc2;
     if (vTerm < 0.1) vTerm = 0.1;
     s.batteryVterm = vTerm;
 
@@ -831,15 +844,25 @@ export class QuadDynamics {
     // Polarization branches relax toward I·R with their own time constants:
     // V' = (I·R − V)/τ. Sub-second blips barely charge them; sustained amp
     // load droops progressively and recovers only partially on release.
-    const r1 = p.batteryCells * p.cellR1 * rSoc;
-    const r2 = p.batteryCells * p.cellR2 * rSoc;
-    s.batteryVrc1 += ((s.batteryCurrentLp * r1 - s.batteryVrc1) / p.batteryTau1S) * dt;
-    s.batteryVrc2 += ((s.batteryCurrentLp * r2 - s.batteryVrc2) / p.batteryTau2S) * dt;
-    s.batterySoC -= (packCurrent / (3600 * p.batteryCapacityAh)) * dt;
-    // no wall at "empty": the pack over-discharges through the collapse
-    // region until fully dead (see OVERDISCHARGE_SOC)
-    if (s.batterySoC < QuadDynamics.OVERDISCHARGE_SOC) {
-      s.batterySoC = QuadDynamics.OVERDISCHARGE_SOC;
+    if (idealBattery) {
+      s.batteryVrc1 = 0;
+      s.batteryVrc2 = 0;
+      s.batterySoC = 1;
+    } else {
+      const r1 = p.batteryCells * p.cellR1 * rSoc * sagScale;
+      const r2 = p.batteryCells * p.cellR2 * rSoc * sagScale;
+      s.batteryVrc1 += ((s.batteryCurrentLp * r1 - s.batteryVrc1) / p.batteryTau1S) * dt;
+      s.batteryVrc2 += ((s.batteryCurrentLp * r2 - s.batteryVrc2) / p.batteryTau2S) * dt;
+      if (infiniteRaceBattery) {
+        s.batterySoC = LAP_TWO_BATTERY_SOC;
+      } else {
+        s.batterySoC -= (packCurrent / (3600 * p.batteryCapacityAh)) * dt;
+        // no wall at "empty": the pack over-discharges through the collapse
+        // region until fully dead (see OVERDISCHARGE_SOC)
+        if (s.batterySoC < QuadDynamics.OVERDISCHARGE_SOC) {
+          s.batterySoC = QuadDynamics.OVERDISCHARGE_SOC;
+        }
+      }
     }
     s.mahDrawn += (packCurrent * dt * 1000) / 3600;
 
@@ -926,7 +949,9 @@ export class QuadDynamics {
     const r21 = 2 * (qy * qz + qw * qx);
     const r22 = 1 - 2 * (qx * qx + qy * qy);
     const gh = p.groundHalfExtents;
-    const groundSupport = Math.abs(r20) * gh[0] + Math.abs(r21) * gh[1] + Math.abs(r22) * gh[2];
+    const gc = p.collisionCenterOffsetBody;
+    const groundSupport = r20 * gc[0] + r21 * gc[1] + r22 * gc[2]
+      + Math.abs(r20) * gh[0] + Math.abs(r21) * gh[1] + Math.abs(r22) * gh[2];
     const terrainWorldX = s.position[1], terrainWorldZ = -s.position[0];
     const terrainHeight = this.terrain.heightAtWorld(terrainWorldX, terrainWorldZ);
     const surface = TERRAIN_SURFACE_RESPONSE[this.terrain.settings.theme];
@@ -957,21 +982,39 @@ export class QuadDynamics {
 
       vSet(this.tmp2, s.velocity[0], s.velocity[1], 0);
       qRotateInv(this.tmp, s.quat, this.tmp2);
+      qRotateInv(this.contactNormalBody, s.quat, this.groundNormalWorld);
       const horizontalBodySpeed = Math.hypot(this.tmp[0], this.tmp[1]);
-      if (horizontalBodySpeed > 0.5) {
-        this.groundContactBody[0] = gh[0] * this.tmp[0] / horizontalBodySpeed;
-        this.groundContactBody[1] = gh[1] * this.tmp[1] / horizontalBodySpeed;
-      } else {
+      // A nearly face-down tumble can put a side of the hull into the ground.
+      // Ordinary landings/slopes retain the stable, proven skid contact model.
+      if (Math.abs(this.contactNormalBody[0]) > 0.86) {
+        this.groundContactBody[0] = -Math.sign(this.contactNormalBody[0]) * gh[0];
+        this.groundContactBody[1] = this.groundContactBody[0] > 0
+          ? p.cameraOffsetBody[1] - gc[1] : 0;
+        this.groundContactBody[2] = this.groundContactBody[0] > 0
+          ? p.cameraOffsetBody[2] - gc[2] : 0;
+      } else if (Math.abs(this.contactNormalBody[1]) > 0.86) {
         this.groundContactBody[0] = 0;
-        this.groundContactBody[1] = 0;
+        this.groundContactBody[1] = -Math.sign(this.contactNormalBody[1]) * gh[1];
+        this.groundContactBody[2] = 0;
+      } else {
+        this.groundContactBody[0] = horizontalBodySpeed > 0.5
+          ? gh[0] * this.tmp[0] / horizontalBodySpeed : 0;
+        this.groundContactBody[1] = horizontalBodySpeed > 0.5
+          ? gh[1] * this.tmp[1] / horizontalBodySpeed : 0;
+        this.groundContactBody[2] = -Math.sign(this.contactNormalBody[2] || -1) * gh[2];
       }
-      this.groundContactBody[2] = gh[2];
+      this.groundContactBody[0] += gc[0];
+      this.groundContactBody[1] += gc[1];
+      this.groundContactBody[2] += gc[2];
 
       const impulse = this.applyContactImpulse(
         this.groundContactBody,
         this.groundNormalWorld,
         p.restitution * surface.restitutionScale,
         p.friction * surface.frictionScale,
+        1,
+        false,
+        0.12,
       );
       if (catchEvent && horizontalBodySpeed > 0.5) {
         this.contactNormalBody[0] = -this.tmp[0] / horizontalBodySpeed;
@@ -1014,7 +1057,7 @@ export class QuadDynamics {
     // custom ground plane above stays authoritative for z=0.
     const cw = this.collisionWorld;
     if (cw) {
-      const nHits = cw.query(s.position, s.quat);
+      const nHits = cw.query(s.position, s.quat, p.collisionCenterOffsetBody);
       for (let k = 0; k < nHits; k++) {
         this.out.contact = true;
         const hit = cw.contacts[k];
@@ -1035,6 +1078,7 @@ export class QuadDynamics {
           p.friction,
           p.courseArmCatchScale,
           true,
+          1,
         );
         if (impulse > 0) {
           if (this.crashEnabled && impulse > p.propStrikeImpulse) {

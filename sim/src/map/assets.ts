@@ -20,7 +20,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { COURSE, BoxSpec, CylinderSpec, CourseItem } from './course';
 import { itemQuaternion } from './course-transform';
-import { VELOCIDRONE_MESHES } from './velocidrone-meshes';
+import { VELOCIDRONE_MESHES, type VelocidroneMeshSpec } from './velocidrone-meshes';
 import { DEFAULT_TERRAIN, TerrainField, type TerrainThemeId } from './terrain';
 import {
   DEFAULT_WIND, sanitizeWindSettings, windTravelYawThree, type WindSettings,
@@ -480,6 +480,20 @@ function itemMatrix(item: CourseItem): THREE.Matrix4 {
   );
 }
 
+/**
+ * Visual transform for a VelociDrone GLB. Checkpoint forward-axis conversion
+ * belongs to the imported item pose; only asset-local up-axis and scale fixes
+ * belong here so rendering cannot diverge from collision or timing.
+ */
+export function velocidroneVisualMatrix(item: CourseItem, spec: VelocidroneMeshSpec): THREE.Matrix4 {
+  const local = itemMatrix(item);
+  if (spec.rotateX) local.multiply(new THREE.Matrix4().makeRotationX(spec.rotateX));
+  if (item.meshScale && item.meshScale !== 1) {
+    local.multiply(new THREE.Matrix4().makeScale(item.meshScale, item.meshScale, item.meshScale));
+  }
+  return local;
+}
+
 function pushBox(list: THREE.BufferGeometry[], spec: BoxSpec, m: THREE.Matrix4, build: (g: THREE.BoxGeometry) => void): void {
   const g = new THREE.BoxGeometry(spec.size[0], spec.size[1], spec.size[2]);
   build(g);
@@ -577,20 +591,37 @@ export function buildCourseAssets(
     const veloSpec = item.mesh ? VELOCIDRONE_MESHES[item.mesh] : undefined;
     if (veloSpec) {
       if (item.type === 'gate' || item.type === 'arch') gateNo++;
-      // Visual-only local fix: the manifest's rotateX aligns a Z-up GLB to the
-      // collider (Y-up) frame, and meshScale reproduces the VelociDrone
-      // instance scale. Colliders/aperture are already baked in that frame, so
-      // physics and race timing ignore both. Order (m · Rx · S) puts the local
-      // fixes innermost, under the item pose.
-      const local = m.clone();
-      if (veloSpec.rotateX) local.multiply(new THREE.Matrix4().makeRotationX(veloSpec.rotateX));
-      if (item.meshScale && item.meshScale !== 1) local.multiply(new THREE.Matrix4().makeScale(item.meshScale, item.meshScale, item.meshScale));
+      // Visual-only local fixes align the exported GLB under the authoritative
+      // item pose. Physics colliders and race apertures never consume them.
+      const local = velocidroneVisualMatrix(item, veloSpec);
       void loadVeloTemplate(veloSpec.file).then((template) => {
         if (!template || disposed) return;
         const instance = template.clone(true);
         instance.applyMatrix4(local);
         veloGroup.add(instance);
       });
+      continue;
+    }
+
+    // Snap-built PVC structures: derived items whose colliders ARE the visual
+    // truth (visuals==physics at the collider level). Pipes render as white
+    // PVC cylinders, fitting hubs as gray blocks, fabric panels in orange gate
+    // cloth — all merged into the one static atlas draw call.
+    if (item.id?.startsWith('snap_')) {
+      const fabric = item.id.startsWith('snap_fab_');
+      const fitting = item.id.startsWith('snap_fit_');
+      for (const c of item.colliders) {
+        if (c.kind === 'cylinder') {
+          const g = mapUVs(new THREE.CylinderGeometry(c.radius, c.radius, c.height, 10), CELLS.white);
+          g.translate(c.center[0], c.center[1], c.center[2]);
+          g.applyMatrix4(m);
+          staticGeos.push(g);
+        } else {
+          pushBox(staticGeos, c, m, (g) => mapBoxUVs(g, 'x',
+            fabric ? CELLS.orange : fitting ? CELLS.gray : CELLS.white,
+            fabric ? CELLS.orange : fitting ? CELLS.gray : CELLS.white));
+        }
+      }
       continue;
     }
 

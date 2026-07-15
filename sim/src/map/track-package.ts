@@ -1,11 +1,16 @@
 import {
   COURSE_ASSET_CATALOG, cloneCourse, type ColliderSpec, type CourseAssetId, type CourseItem,
 } from './course';
+import { compileStructures } from './snap/compile';
+import { isSnapStructureJSON, type SnapStructureJSON } from './snap/serialize';
 import { DEFAULT_TERRAIN, isTerrainSettings, type TerrainSettings } from './terrain';
 
-export const TRACK_PACKAGE_VERSION = 7 as const;
+export const TRACK_PACKAGE_VERSION = 8 as const;
 export const MAX_TRACK_OBJECTS = 500;
 export const MAX_TRACK_NAME_LENGTH = 80;
+export const MAX_TRACK_STRUCTURES = 40;
+/** Combined pipe budget across all snap structures (physics collider count). */
+export const MAX_STRUCTURE_PIPES = 800;
 
 export interface RaceStartGrid {
   slots: number;
@@ -31,6 +36,12 @@ export interface TrackPackage {
   race: AuthoredRace | null;
   /** Landscape is part of the authored/shared track, not recipient preference. */
   terrain: TerrainSettings;
+  /**
+   * Snap-built PVC structures (v8+). The GRAPH is the serialized truth;
+   * colliders/fittings re-derive at load via snap/compile. Absent or empty ⇒
+   * none, so every pre-v8 track loads unchanged.
+   */
+  structures?: SnapStructureJSON[];
 }
 
 const OBJECT_ID = /^[a-zA-Z0-9_-]{6,80}$/;
@@ -110,13 +121,17 @@ export function validCourse(value: unknown): value is CourseItem[] {
       && (item.mesh === undefined || (typeof item.mesh === 'string' && MESH_NAME.test(item.mesh)))
       && (item.meshScale === undefined || (finite(item.meshScale, 200) && item.meshScale > 0.01))
       && (item.phantom === undefined || typeof item.phantom === 'boolean')
+      && (item.bidirectional === undefined || typeof item.bidirectional === 'boolean')
       && (item.aperture === undefined || validAperture(item.aperture))
       && Array.isArray(item.colliders) && item.colliders.length > 0 && item.colliders.length <= 32
       && item.colliders.every(validCollider);
   });
 }
 
-export function validAuthoredRace(value: unknown, course: readonly CourseItem[]): value is AuthoredRace {
+export function validAuthoredRace(
+  value: unknown, course: readonly CourseItem[],
+  structures: readonly SnapStructureJSON[] = [],
+): value is AuthoredRace {
   if (!value || typeof value !== 'object') return false;
   const race = value as Partial<AuthoredRace>;
   if (!Number.isInteger(race.laps) || race.laps! < 1 || race.laps! > 99) return false;
@@ -128,7 +143,11 @@ export function validAuthoredRace(value: unknown, course: readonly CourseItem[])
     || new Set(race.checkpointIds).size !== race.checkpointIds.length) return false;
   const courseIds = course.map((item) => item.id);
   if (courseIds.some((id) => typeof id !== 'string') || new Set(courseIds).size !== course.length) return false;
-  const byId = new Map(course.map((item) => [item.id, item]));
+  // Snap fabric gates are raceable checkpoints; a route may reference their
+  // derived ids, so validity is judged against the same combined scope every
+  // consumer (worker, relay) actually races on.
+  const combined = structures.length > 0 ? [...course, ...compileStructures(structures)] : course;
+  const byId = new Map(combined.map((item) => [item.id, item]));
   return race.checkpointIds.every((id, index) => {
     if (typeof id !== 'string') return false;
     const item = byId.get(id);
@@ -138,6 +157,17 @@ export function validAuthoredRace(value: unknown, course: readonly CourseItem[])
 
 function cloneRace(race: AuthoredRace | null | undefined): AuthoredRace | null {
   return race ? { ...race, checkpointIds: [...race.checkpointIds], startGrid: { ...race.startGrid } } : null;
+}
+
+export function validStructures(value: unknown): value is SnapStructureJSON[] {
+  if (!Array.isArray(value) || value.length > MAX_TRACK_STRUCTURES) return false;
+  if (!value.every(isSnapStructureJSON)) return false;
+  const pipes = value.reduce((total, entry) => total + entry.pipes.length, 0);
+  return pipes <= MAX_STRUCTURE_PIPES;
+}
+
+function cloneStructures(structures: readonly SnapStructureJSON[] | undefined): SnapStructureJSON[] {
+  return (structures ?? []).map((entry) => structuredClone(entry));
 }
 
 function cleanName(value: unknown): string {
@@ -154,6 +184,7 @@ export function parseTrackPackage(value: unknown): TrackPackage {
   const raw = value as {
     format?: unknown; version?: unknown; id?: unknown; name?: unknown;
     createdAt?: unknown; updatedAt?: unknown; course?: unknown; race?: unknown; terrain?: unknown;
+    structures?: unknown;
   };
 
   // Import the original editor's version-1 JSON shape as a deliberate legacy
@@ -162,16 +193,21 @@ export function parseTrackPackage(value: unknown): TrackPackage {
     return createTrackPackage(cleanName(raw.name), raw.course);
   }
   if (raw.format !== 'fpvsim-track'
-    || ![1, 2, 3, 4, 5, 6, TRACK_PACKAGE_VERSION].includes(raw.version as number)) {
+    || ![1, 2, 3, 4, 5, 6, 7, TRACK_PACKAGE_VERSION].includes(raw.version as number)) {
     throw new Error('unsupported track format');
   }
   if (typeof raw.id !== 'string' || !OBJECT_ID.test(raw.id)) throw new Error('invalid track id');
   if (!validDate(raw.createdAt) || !validDate(raw.updatedAt)) throw new Error('invalid track timestamp');
   if (!validCourse(raw.course)) throw new Error('invalid track geometry');
   const course = identifyCourse(raw.course);
+  const structures = (typeof raw.version === 'number' && raw.version >= 8)
+    && raw.structures !== undefined
+    ? (validStructures(raw.structures) ? cloneStructures(raw.structures)
+      : (() => { throw new Error('invalid snap structures'); })())
+    : [];
   const race = (typeof raw.version === 'number' && raw.version >= 2)
     && raw.race !== null && raw.race !== undefined
-    ? (validAuthoredRace(raw.race, course) ? cloneRace(raw.race) : (() => { throw new Error('invalid race definition'); })())
+    ? (validAuthoredRace(raw.race, course, structures) ? cloneRace(raw.race) : (() => { throw new Error('invalid race definition'); })())
     : null;
   return {
     format: 'fpvsim-track', version: TRACK_PACKAGE_VERSION, id: raw.id,
@@ -180,6 +216,7 @@ export function parseTrackPackage(value: unknown): TrackPackage {
     terrain: typeof raw.version === 'number' && raw.version >= 4
       ? (isTerrainSettings(raw.terrain) ? { ...raw.terrain } : (() => { throw new Error('invalid terrain'); })())
       : { ...DEFAULT_TERRAIN },
+    structures,
   };
 }
 
@@ -189,10 +226,12 @@ export function createTrackPackage(
   previous?: TrackPackage,
   race: AuthoredRace | null = previous?.race ?? null,
   terrain: TerrainSettings = previous?.terrain ?? DEFAULT_TERRAIN,
+  structures: readonly SnapStructureJSON[] = previous?.structures ?? [],
 ): TrackPackage {
   if (!validCourse(course)) throw new Error('invalid track geometry');
   const identified = identifyCourse(course);
-  if (race && !validAuthoredRace(race, identified)) throw new Error('invalid race definition');
+  if (!validStructures([...structures])) throw new Error('invalid snap structures');
+  if (race && !validAuthoredRace(race, identified, structures)) throw new Error('invalid race definition');
   if (!isTerrainSettings(terrain)) throw new Error('invalid terrain');
   const now = new Date().toISOString();
   return {
@@ -200,6 +239,7 @@ export function createTrackPackage(
     id: previous?.id ?? crypto.randomUUID().replaceAll('-', ''), name: cleanName(name),
     createdAt: previous?.createdAt ?? now, updatedAt: now, course: identified, race: cloneRace(race),
     terrain: { ...terrain },
+    structures: cloneStructures(structures),
   };
 }
 

@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { rotateVector } from '../course-transform';
-import { definitionFromAuthoredRace } from '../../race/tracker';
-import { parseTrackPackage } from '../track-package';
+import { itemAxes, rotateVector } from '../course-transform';
+import { definitionFromAuthoredRace, RaceTracker, type RaceEvent } from '../../race/tracker';
+import { MAX_TRACK_OBJECTS, parseTrackPackage } from '../track-package';
 import { VELOCIDRONE_MESHES } from '../velocidrone-meshes';
+import { VELOCIDRONE_PREFABS } from '../velocidrone-prefabs';
 import {
   convertPosition, convertRotation, importVelocidroneTrack, isVelocidroneTrack,
   type VelocidroneSkip, type VelocidroneTrack,
@@ -106,10 +107,43 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     expect(start.position[0]).toBeCloseTo(-63.64, 6);
     expect(start.position[1]).toBeCloseTo(-0.01, 6);
     expect(start.position[2]).toBeCloseTo(-88.44, 6);
-    // raw rot [0,0,1000,0] is a pure 180° yaw: stays a legacy yaw-only item
-    // whose flight axis points along +Z in Three space.
+    // VelociDrone local +Z becomes CourseItem local -Z, so this raw 180° yaw
+    // imports as a zero-yaw course checkpoint.
     expect(start.rotation).toBeUndefined();
-    expect(Math.abs(start.yaw)).toBeCloseTo(Math.PI, 6);
+    expect(start.yaw).toBeCloseTo(0, 6);
+  });
+
+  it('maps VelociDrone local +Z to CourseItem forward for every checkpoint', () => {
+    const byId = new Map(track.course.map((item) => [item.id, item]));
+    const checkpoints = track.race!.checkpointIds.map((id) => byId.get(id)!);
+    const authored = [...fixture.gates].sort((a, b) => a.gate! - b.gate!);
+    checkpoints.forEach((item, index) => {
+      const sourceForward = rotateVector(convertRotation(authored[index].trans.rot), [0, 0, 1]);
+      const actual = itemAxes(item).forward;
+      expect(actual[0]).toBeCloseTo(sourceForward[0], 6);
+      expect(actual[1]).toBeCloseTo(sourceForward[1], 6);
+      expect(actual[2]).toBeCloseTo(sourceForward[2], 6);
+    });
+  });
+
+  it('counts a complete imported lap through the authored checkpoint order', () => {
+    const definition = definitionFromAuthoredRace(track.course, track.race!)!;
+    const events: RaceEvent[] = [];
+    const tracker = new RaceTracker(definition, (event) => events.push(event));
+    let atUs = 0;
+    const updateWorld = (world: readonly number[]): void => {
+      // Three world -> NED, inverse of the renderer/tracker's mapping.
+      tracker.update([-world[2], world[0], -world[1]], atUs += 1_000, true);
+    };
+    for (const checkpoint of [...definition.checkpoints, definition.checkpoints[0]]) {
+      const forward = checkpoint.forward!;
+      const entrySign = checkpoint.bidirectional ? 1 : -1;
+      updateWorld(checkpoint.position.map((value, axis) => value + forward[axis] * entrySign) as number[]);
+      updateWorld(checkpoint.position.map((value, axis) => value - forward[axis] * entrySign) as number[]);
+    }
+    expect(events[0]?.type).toBe('start');
+    expect(events.filter((event) => event.type === 'checkpoint')).toHaveLength(25);
+    expect(events.filter((event) => event.type === 'lap')).toHaveLength(1);
   });
 
   it('applies the documented mapping policy to barriers', () => {
@@ -136,6 +170,9 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     const flags = checkpoints.filter((item) => item.mesh === 'DefaultMGP4MFlag');
     expect(squares).toHaveLength(13);
     expect(flags).toHaveLength(5);
+    expect(flags.every((item) => item.bidirectional)).toBe(true);
+    expect(checkpoints.filter((item) => item.mesh !== 'DefaultMGP4MFlag')
+      .every((item) => item.bidirectional === undefined)).toBe(true);
     expect(checkpoints.filter((item) => !item.mesh)).toHaveLength(8);
     // measured 5 ft aperture: 1.524 m opening centred on VelociDrone's own
     // trigger height (0.7 m), floor-to-1.52 m tall.
@@ -194,5 +231,24 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
         && Math.abs(collider.size[1] - 1) < 1e-6
         && Math.abs(collider.size[2] - 31.85) < 1e-6;
     })).toBe(true);
+  });
+
+  it('preserves the race route and trims excess scenery to the package budget', () => {
+    const supported = fixture.barriers.find((entry) => /^Block/.test(
+      VELOCIDRONE_PREFABS.get(entry.prefab)?.name ?? '',
+    ))!;
+    const crowded: VelocidroneTrack = {
+      gates: fixture.gates,
+      barriers: Array.from({ length: 700 }, (_, index) => ({
+        ...structuredClone(supported),
+        trans: { ...structuredClone(supported.trans), pos: [index * 10, 0, 0] },
+      })),
+    };
+    const crowdedSkips: VelocidroneSkip[] = [];
+    const imported = importVelocidroneTrack(crowded, { onSkip: (skip) => crowdedSkips.push(skip) });
+    expect(imported.course).toHaveLength(MAX_TRACK_OBJECTS);
+    expect(imported.race?.checkpointIds).toHaveLength(26);
+    expect(crowdedSkips.some((skip) => skip.reason.includes('track object limit'))).toBe(true);
+    expect(() => parseTrackPackage(imported)).not.toThrow();
   });
 });

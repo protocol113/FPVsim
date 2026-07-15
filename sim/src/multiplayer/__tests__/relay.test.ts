@@ -34,7 +34,8 @@ beforeAll(async () => {
   guestGridNed = [-guestGrid[2], guestGrid[0], -guestGrid[1]];
   const trackFields = await encodeLobbyTrack(track);
   const fields: Omit<LobbyRules, 'configurationHash'> = {
-    ...trackFields, raceMode: 'race', laps: 3, gridSlots: 8, aircraft: 'justin-5', terrain,
+    ...trackFields, raceMode: 'race', laps: 3, gridSlots: 8, aircraft: 'justin-5',
+    batteryMode: 'realistic', terrain,
     damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
     wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0.25, seed: 4815 },
     videoLink: { enabled: false, powerMw: 25, rangeScale: 1, interference: 0 },

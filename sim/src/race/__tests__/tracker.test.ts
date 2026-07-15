@@ -33,6 +33,21 @@ describe('deterministic race tracker', () => {
     expect(events).toEqual([]);
   });
 
+  it('counts reverse passes only for bidirectional checkpoints', () => {
+    const events: RaceEvent[] = [];
+    const bidirectional: RaceDefinition = {
+      name: 'Flag', laps: 1,
+      checkpoints: [{
+        id: 'flag', label: 'flag', position: [0, 2, -10], yaw: 0,
+        width: 4, height: 4, bidirectional: true,
+      }],
+    };
+    const tracker = new RaceTracker(bidirectional, (event) => events.push(event));
+    tracker.update(ned(0, 2, -15), 0, true);
+    tracker.update(ned(0, 2, -5), 1_000, true);
+    expect(events.map((event) => event.type)).toEqual(['start']);
+  });
+
   it('reports gate-center error in aperture-normalized coordinates', () => {
     const events: RaceEvent[] = [];
     const tracker = new RaceTracker(definition, (event) => events.push(event));

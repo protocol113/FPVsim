@@ -20,6 +20,9 @@ export interface PhysicsParams {
   armLength: number; // m, motor to CG
   /** Body-aligned contact half-extents [forward,right,down], m. */
   groundHalfExtents: [number, number, number];
+  /** Collision-hull center from CG in body NED. Negative z models a CG below
+   * the frame center, such as an underslung racing battery. */
+  collisionCenterOffsetBody: [number, number, number];
   /** FPV camera mount from CG in body NED [forward,right,down], m. */
   cameraOffsetBody: [number, number, number];
 
@@ -136,6 +139,7 @@ export const defaultParams: PhysicsParams = {
   inertia: [0.0025, 0.0021, 0.0043],
   armLength: 0.118,
   groundHalfExtents: [0.083, 0.083, 0.025],
+  collisionCenterOffsetBody: [0, 0, 0],
   cameraOffsetBody: [0.030, 0, -0.015],
 
   // cT trimmed so hover duty lands in the SPEC's 28-35% band with the owner's

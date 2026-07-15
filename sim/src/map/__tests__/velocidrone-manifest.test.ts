@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { velocidroneVisualMatrix } from '../assets';
 import type { CourseItem } from '../course';
+import { itemAxes } from '../course-transform';
 import { validCourse } from '../track-package';
 import { VELOCIDRONE_MESHES, type VelocidroneMeshSpec } from '../velocidrone-meshes';
 
@@ -69,5 +72,27 @@ describe('generated VelociDrone asset manifest', () => {
     expect(VELOCIDRONE_MESHES.DefaultMGP4MFlag.colliders).toEqual([
       { kind: 'cylinder', center: [0, 2.8, 0], radius: 0.05, height: 5.6 },
     ]);
+  });
+
+  it('keeps gate visuals on the authored course pose', () => {
+    const spec = VELOCIDRONE_MESHES.DefaultMultiGPSquare;
+    const item: CourseItem = {
+      ...asItem('DefaultMultiGPSquare', spec),
+      position: [12, 3, -8], yaw: Math.PI / 3,
+    };
+    const authoredForward = new THREE.Vector3(...itemAxes(item).forward);
+    const visualOrigin = new THREE.Vector3(0, 0, 0).applyMatrix4(velocidroneVisualMatrix(item, spec));
+    const visualForward = new THREE.Vector3(0, 0, -1)
+      .transformDirection(velocidroneVisualMatrix(item, spec));
+
+    expect(visualOrigin.toArray()).toEqual(item.position);
+    expect(visualForward.dot(authoredForward)).toBeCloseTo(1, 6);
+    // The source item remains the race/collider truth; no pose field mutates.
+    expect(itemAxes(item).forward).toEqual(authoredForward.toArray());
+
+    const prop = asItem('DefaultMultiGPSquare', { ...spec, aperture: undefined });
+    const propVisualForward = new THREE.Vector3(0, 0, -1)
+      .transformDirection(velocidroneVisualMatrix(prop, { ...spec, aperture: undefined }));
+    expect(propVisualForward.toArray()).toEqual([0, 0, -1]);
   });
 });

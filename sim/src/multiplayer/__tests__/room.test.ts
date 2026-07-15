@@ -5,6 +5,7 @@ import type { LobbyRules } from '../protocol';
 const rules: LobbyRules = {
   trackId: 'field-track', trackHash: 'a'.repeat(64), configurationHash: 'b'.repeat(64), trackShare: 'abcdefghijklmnop', raceMode: 'race', laps: 3, gridSlots: 8,
   aircraft: 'justin-5',
+  batteryMode: 'realistic',
   terrain: { profile: 'flat', theme: 'grass', seed: 7331, amplitudeScale: 1 },
   damage: { enabled: true, thresholdScale: 1, severityScale: 1, opticalScale: 1 },
   wind: { enabled: false, directionDeg: 0, speedMs: 0, gustStrength: 0.25, seed: 4815 },

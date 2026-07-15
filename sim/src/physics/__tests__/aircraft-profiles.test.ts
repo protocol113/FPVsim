@@ -6,17 +6,21 @@ import {
   AER_INERTIA_FEEL_SCALE,
   AER_MASS_MODEL,
   AER_OFFICIAL_FC_TUNE,
+  AIRCRAFT_COMPONENTS,
+  AIRCRAFT_LOADOUTS,
   FC_TUNE_SETTING_NAMES,
+  aircraftFcConfigCommands,
   resolveAircraftParams,
 } from '../aircraft';
 import { QuadDynamics } from '../quad';
 
 describe('aircraft profiles', () => {
-  it('defines three complete independent parameter sets', () => {
+  it('defines four complete independent parameter sets', () => {
     expect(AIRCRAFT_PROFILE_LIST.map((p) => p.id)).toEqual([
       'justin-5',
       'multigp-pro-7',
       'aer-elite-11',
+      'ozr-5x',
     ]);
     const keys = Object.keys(AIRCRAFT_PROFILES['justin-5'].params).sort();
     for (const p of AIRCRAFT_PROFILE_LIST) {
@@ -25,6 +29,49 @@ describe('aircraft profiles', () => {
       expect(p.params.cT).toBeGreaterThan(0);
       expect(p.params.inertia.every((v) => v > 0)).toBe(true);
     }
+  });
+
+  it('fingerprints every proven runtime baseline exactly', () => {
+    const hash = (value: string): string => {
+      let result = 0xcbf29ce484222325n;
+      for (let i = 0; i < value.length; i++) {
+        result ^= BigInt(value.charCodeAt(i));
+        result = BigInt.asUintN(64, result * 0x100000001b3n);
+      }
+      return result.toString(16).padStart(16, '0');
+    };
+    expect(hash(JSON.stringify(AIRCRAFT_PROFILES['justin-5'].params))).toBe('c1ad86eda2a9ec2d');
+    expect(hash(JSON.stringify(AIRCRAFT_PROFILES['multigp-pro-7'].params))).toBe('092afcda5ecc5276');
+    expect(hash(JSON.stringify(AIRCRAFT_PROFILES['aer-elite-11'].params))).toBe('abe47d8a9c358e4f');
+  });
+
+  it('resolves each model from reusable component references with provenance', () => {
+    for (const profile of AIRCRAFT_PROFILE_LIST) {
+      const loadout = AIRCRAFT_LOADOUTS[profile.id];
+      expect(AIRCRAFT_COMPONENTS.worlds[loadout.components.world].evidence.reference).toBeTruthy();
+      expect(AIRCRAFT_COMPONENTS.frames[loadout.components.frame].evidence.reference).toBeTruthy();
+      expect(AIRCRAFT_COMPONENTS.motors[loadout.components.motor].evidence.reference).toBeTruthy();
+      expect(AIRCRAFT_COMPONENTS.props[loadout.components.prop].evidence.reference).toBeTruthy();
+      expect(AIRCRAFT_COMPONENTS.escs[loadout.components.esc].evidence.reference).toBeTruthy();
+      expect(AIRCRAFT_COMPONENTS.batteries[loadout.components.battery].evidence.reference).toBeTruthy();
+      expect(profile.fingerprint).toMatch(/^loadout-v1-[0-9a-f]{16}$/);
+    }
+  });
+
+  it('keeps extracted OZR contradictions explicit and uses duplicated numeric values', () => {
+    const ozr = AIRCRAFT_PROFILES['ozr-5x'];
+    expect(ozr.components).toEqual({
+      world: 'earth-standard', frame: 'velocidrone-frame-501', motor: 'vd-emax-mt2204', prop: 'vd-gemfan-5045',
+      esc: 'vd-simonk-12a', battery: 'vd-cnhl-4s-1300',
+    });
+    expect(ozr.params.batteryCells).toBe(4);
+    expect(ozr.params.batteryCapacityAh).toBe(1.3);
+    expect(ozr.params.motorKvRpmPerVolt).toBe(2500);
+    expect(ozr.params.propRadius).toBeCloseTo(0.0635);
+    expect(ozr.fc.batteryCells).toBe(4);
+    expect(aircraftFcConfigCommands('ozr-5x')).toContain('set force_battery_cell_count = 4');
+    expect(aircraftFcConfigCommands('justin-5')).toContain('set force_battery_cell_count = 6');
+    expect(ozr.description).toContain('provisional');
   });
 
   it('keeps profile arrays isolated and applies tuning overrides last', () => {
@@ -181,7 +228,7 @@ describe('aircraft profiles', () => {
     expect(quad.s.velocity[0]).toBeGreaterThan(4);
   });
 
-  it('slows a grounded skate continuously and forces a geometry-derived roughness catch', () => {
+  it('slows a grounded skate without forcing the low-CG racer to flip', () => {
     const p = AIRCRAFT_PROFILES['justin-5'].params;
     const quad = new QuadDynamics(p);
     quad.reset(0);
@@ -198,7 +245,8 @@ describe('aircraft profiles', () => {
     }
     expect(quad.s.velocity[0]).toBeGreaterThan(0);
     expect(quad.s.velocity[0]).toBeLessThan(1);
-    expect(maxRoughnessTumble).toBeGreaterThan(9.5);
+    expect(maxRoughnessTumble).toBeGreaterThan(0.05);
+    expect(maxRoughnessTumble).toBeLessThan(2);
   });
 
   it('derives end-over-end, cartwheel, and diagonal tumble axes from impact direction', () => {
@@ -241,6 +289,44 @@ describe('aircraft profiles', () => {
       quad.step([0, 0, 0, 0], 1 / p.physicsRateHz);
     }
     expect(Math.hypot(...quad.s.omega)).toBeLessThan(1);
+  });
+
+  it('makes underslung 5-inch packs physically favor upright resting attitudes', () => {
+    const lowCg = AIRCRAFT_PROFILES['justin-5'].params;
+    const ozr = AIRCRAFT_PROFILES['ozr-5x'].params;
+    expect(lowCg.collisionCenterOffsetBody).toEqual([0, 0, -0.016]);
+    expect(ozr.collisionCenterOffsetBody).toEqual([0, 0, -0.014]);
+    expect(AIRCRAFT_PROFILES['multigp-pro-7'].params.collisionCenterOffsetBody).toEqual([0, 0, 0]);
+    expect(AIRCRAFT_PROFILES['aer-elite-11'].params.collisionCenterOffsetBody).toEqual([0, 0, 0]);
+
+    const uprightSupport = lowCg.groundHalfExtents[2] + lowCg.collisionCenterOffsetBody[2];
+    const invertedSupport = lowCg.groundHalfExtents[2] - lowCg.collisionCenterOffsetBody[2];
+    expect(uprightSupport).toBeLessThan(invertedSupport * 0.25);
+
+    const settle = (rollDeg: number, offsetZ: number): number => {
+      const quad = new QuadDynamics({
+        ...lowCg,
+        collisionCenterOffsetBody: [0, 0, offsetZ],
+      });
+      quad.crashEnabled = false;
+      quad.reset(0);
+      const roll = rollDeg * Math.PI / 180;
+      quad.s.quat = [Math.cos(roll / 2), Math.sin(roll / 2), 0, 0];
+      quad.s.position[2] = 0;
+      quad.s.velocity = [0.7, 0.2, 0.3];
+      quad.s.omega = [3, 1.5, 0.5];
+      for (let i = 0; i < lowCg.physicsRateHz * 2; i++) {
+        quad.step([0, 0, 0, 0], 1 / lowCg.physicsRateHz);
+      }
+      return 1 - 2 * (quad.s.quat[1] ** 2 + quad.s.quat[2] ** 2);
+    };
+
+    const starts = [110, 130, 150, 230, 250, 290];
+    const centered = starts.map((roll) => settle(roll, 0));
+    const underslung = starts.map((roll) => settle(roll, lowCg.collisionCenterOffsetBody[2]));
+    expect(underslung.filter((alignment) => alignment > 0.3).length).toBeGreaterThanOrEqual(4);
+    expect(underslung.reduce((sum, alignment) => sum + alignment, 0))
+      .toBeGreaterThan(centered.reduce((sum, alignment) => sum + alignment, 0) + 2);
   });
 
   it('permanently bends only an exposed prop during a recoverable impact', () => {

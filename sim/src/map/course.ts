@@ -60,6 +60,8 @@ export interface CourseItem {
    * visible. Still a real checkpoint — `aperture` defines its timing plane.
    */
   phantom?: boolean;
+  /** Count a race-plane crossing from either side. Directional by default. */
+  bidirectional?: boolean;
   /**
    * Real asset mesh reference (velocidrone-meshes.ts). When present and the
    * manifest knows it, the renderer draws the GLB instead of collider-derived
