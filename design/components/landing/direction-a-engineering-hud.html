@@ -1,0 +1,71 @@
+<!-- @dsCard group="Landing" -->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="../../fonts.css">
+<title>Direction A — Engineering HUD</title>
+<style>
+  html, body { margin: 0; min-height: 800px; }
+  body {
+    background:
+      radial-gradient(1200px 600px at 50% 30%, #0d1a26 0%, transparent 60%),
+      repeating-linear-gradient(0deg, transparent 0 39px, #7fd0ff08 39px 40px),
+      repeating-linear-gradient(90deg, transparent 0 39px, #7fd0ff08 39px 40px),
+      var(--bg-2);
+    color: var(--text); font: 13px/1.5 var(--font-ui);
+    display: grid; grid-template-rows: auto 1fr auto; min-height: 800px; box-sizing: border-box;
+  }
+  /* OSD-style corner brackets */
+  .frame { position: fixed; inset: 14px; pointer-events: none; }
+  .frame i { position: absolute; width: 26px; height: 26px; border: 2px solid #7fd0ff55; }
+  .frame i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; }
+  .frame i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; }
+  .frame i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; }
+  .frame i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; }
+
+  header { display: flex; justify-content: space-between; align-items: center; padding: 34px 48px 0; }
+  .wordmark { font: 400 30px/1 var(--font-display); color: var(--text-bright); letter-spacing: .08em; }
+  .wordmark small { display: block; font: 400 10px/1.8 var(--font-display); color: var(--muted); letter-spacing: .3em; }
+  .pilot { display: flex; align-items: center; gap: 10px; border: 1px solid var(--border);
+           background: #0a121bcc; padding: 8px 14px; border-radius: var(--r-1); }
+  .pilot b { font: 400 13px/1.2 var(--font-display); color: var(--accent-hi); letter-spacing: .08em; }
+  .pilot span { color: var(--muted-dim); font-size: 10px; }
+  .pilot .dot { width: 26px; height: 26px; border-radius: 4px; background: linear-gradient(135deg, #57ff7a44, #7fd0ff44); border: 1px solid var(--border); }
+
+  main { display: grid; place-items: center; padding: 20px 48px; }
+  nav { width: min(660px, 100%); }
+  .hint-top { font: 400 10px/1.2 var(--font-display); color: var(--muted-dim); letter-spacing: .25em; margin: 0 0 10px 2px; }
+  .item { display: grid; grid-template-columns: 40px 200px 1fr auto; gap: 14px; align-items: center;
+          padding: 15px 18px; margin: 6px 0; border: 1px solid #2a354066; background: #0a121b99;
+          border-radius: var(--r-1); cursor: pointer; }
+  .item .sym { font: 400 20px/1 var(--font-display); color: var(--muted); text-align: center; }
+  .item .name { font: 400 17px/1 var(--font-display); letter-spacing: .12em; color: var(--text-bright); }
+  .item .desc { color: var(--muted); font-size: 12px; }
+  .item .key { font: 400 10px/1 var(--font-display); color: var(--muted-dim); letter-spacing: .1em;
+               border: 1px solid var(--border-dim); padding: 4px 7px; border-radius: 3px; }
+  .item.active { border-color: var(--accent); background: linear-gradient(90deg, #12283ae6, #0a121bcc);
+                 box-shadow: 0 0 22px #7fd0ff22, inset 2px 0 0 var(--accent); }
+  .item.active .sym, .item.active .name { color: var(--accent-hi); }
+
+  footer { display: flex; justify-content: space-between; align-items: center; padding: 0 48px 30px;
+           font: 400 10px/1.4 var(--font-display); color: var(--muted-dim); letter-spacing: .14em; }
+  footer .live { color: var(--ok); }
+</style>
+<div class="frame"><i></i><i></i><i></i><i></i></div>
+<header>
+  <div class="wordmark">FPVSIM<small>BETAFLIGHT IN THE LOOP</small></div>
+  <div class="pilot"><div class="dot"></div><div><b>JUSTIN</b><br><span>switch pilot</span></div></div>
+</header>
+<main>
+  <nav>
+    <p class="hint-top">SELECT MODE</p>
+    <div class="item active"><span class="sym">&#xe09b;</span><span class="name">FLY</span><span class="desc">Free flight — pick a scene, rip packs, tune by feel</span><span class="key">ENTER</span></div>
+    <div class="item"><span class="sym">&#xe060;</span><span class="name">RACE</span><span class="desc">Time trial, qualifying and race modes with lap timing &amp; replays</span><span class="key">R</span></div>
+    <div class="item"><span class="sym">&#xe062;</span><span class="name">TRACK BUILDER</span><span class="desc">Author tracks, import VelociDrone courses, publish to community</span><span class="key">B</span></div>
+    <div class="item"><span class="sym">&#xe018;</span><span class="name">MULTIPLAYER</span><span class="desc">Private rooms, ready-up, verified records against friends</span><span class="key">M</span></div>
+    <div class="item"><span class="sym">&#xe092;</span><span class="name">RESULTS</span><span class="desc">Session history, personal bests, CSV export</span><span class="key">L</span></div>
+  </nav>
+</main>
+<footer>
+  <span>SITL 8KHZ &nbsp;·&nbsp; PHYSICS 2KHZ &nbsp;·&nbsp; <span class="live">LINK OK</span></span>
+  <span>BETAFLIGHT 2025.12.5 &nbsp;·&nbsp; V0.0.1</span>
+</footer>
