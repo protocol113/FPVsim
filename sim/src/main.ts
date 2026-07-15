@@ -2191,7 +2191,9 @@ function frame(now = performance.now()): void {
       );
     } else renderer.removeRemotePilot('__best_lap_ghost__');
   } else renderer.removeRemotePilot('__best_lap_ghost__');
-  renderer.render();
+  // GPU idles while an opaque screen covers the canvas; worker, SAB pumps,
+  // input, and HUD bookkeeping stay hot so FLY resumes instantly.
+  if (!screens.coversCanvas) renderer.render();
 
   // HUD
   telemReader.read(() => {
