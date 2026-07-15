@@ -2,13 +2,15 @@
    Shared by design/ mockup cards AND the sim app (imported from sim/src/ui/styles/base.css).
    v1 encodes the sim's current de facto palette; values will be re-set once the owner
    picks a visual direction (see design/README.md). Never hard-code these values elsewhere. */
+/* v2 — "Race Day" direction (owner pick, 2026-07-14): deeper blacks, card
+   gradients, hot-amber second accent. */
 :root {
   color-scheme: dark;
 
   /* Surfaces */
-  --bg-0: #071018;      /* deepest: HUD cards, dialog backdrops */
-  --bg-1: #0e1319;      /* panels, cards */
-  --bg-2: #101418;      /* page background */
+  --bg-0: #070b10;      /* deepest: page bottom, dialog backdrops */
+  --bg-1: #101a24;      /* panels, cards */
+  --bg-2: #0a1016;      /* page background */
   --bg-raise: #16202b;  /* inputs, raised wells */
   --bg-well: #0a0e13;   /* inset wells: CLI output, readouts */
 
@@ -24,6 +26,11 @@
   --accent-bg: #142536;
   --accent-btn: #1d5275;
   --accent-btn-border: #377ba5;
+
+  /* Hot accent — records, PBs, live race energy */
+  --hot: #ffb02e;
+  --hot-border: #ffb02e55;
+  --hot-bg: #2a1d06;
 
   /* Status */
   --ok: #57ff7a;

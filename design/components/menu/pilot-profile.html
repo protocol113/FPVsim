@@ -1,0 +1,70 @@
+<!-- @dsCard group="Menu" -->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="../../fonts.css">
+<title>Pilot profile dialog</title>
+<style>
+  html, body { margin: 0; min-height: 720px; }
+  body { background: linear-gradient(180deg, var(--bg-2), var(--bg-0)); min-height: 720px;
+         display: grid; place-items: center; font: 13px/1.5 var(--font-ui); color: var(--text); }
+  .scrim { position: fixed; inset: 0; background: #02070db8; }
+  .dialog { position: relative; width: 440px; background: var(--bg-1); border: 1px solid var(--border);
+            border-radius: 12px; padding: 28px; box-shadow: var(--shadow-dialog); }
+  h2 { margin: 0 0 4px; font: 400 22px/1.2 var(--font-display); color: var(--text-bright); letter-spacing: .06em; }
+  .sub { color: var(--muted); font-size: 12px; margin: 0 0 22px; }
+  label { display: block; font: 400 10px/1 var(--font-display); letter-spacing: .18em; color: var(--accent);
+          margin: 18px 0 8px; }
+  input[type=text] { width: 100%; box-sizing: border-box; background: var(--bg-well); color: var(--text-bright);
+          border: 1px solid var(--border); border-radius: 5px; padding: 11px;
+          font: 400 15px/1.2 var(--font-display); letter-spacing: .1em; text-transform: uppercase; }
+  .hint { color: var(--muted-dim); font-size: 10px; margin-top: 6px; }
+  .swatches { display: flex; gap: 10px; }
+  .sw { width: 34px; height: 34px; border-radius: 6px; border: 1px solid var(--border-dim); cursor: pointer; }
+  .sw.sel { outline: 2px solid var(--text-bright); outline-offset: 2px; }
+  .avatars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .av { display: grid; place-items: center; aspect-ratio: 1; background: var(--bg-well);
+        border: 1px solid var(--border-dim); border-radius: 8px; color: var(--muted); cursor: pointer; }
+  .av.sel { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 14px #7fd0ff22; }
+  .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 26px; }
+  .btn { font: 400 13px/1.2 var(--font-display); letter-spacing: .08em; cursor: pointer;
+         border-radius: 5px; padding: 10px 18px; border: 1px solid var(--accent-btn-border);
+         background: var(--accent-btn); color: white; }
+  .btn.secondary { background: var(--bg-raise); border-color: var(--border-dim); color: var(--text); }
+</style>
+<div class="scrim"></div>
+<div class="dialog">
+  <h2>PILOT PROFILE</h2>
+  <p class="sub">Stored in this browser. Feeds multiplayer rooms and verified records — accounts can plug in later without losing anything.</p>
+
+  <label>CALLSIGN</label>
+  <input type="text" value="JUSTIN" maxlength="24">
+  <div class="hint">Max 24 characters — shown in rosters, standings and records.</div>
+
+  <label>ACCENT</label>
+  <div class="swatches">
+    <div class="sw sel" style="background:#7fd0ff"></div>
+    <div class="sw" style="background:#57ff7a"></div>
+    <div class="sw" style="background:#ffb02e"></div>
+    <div class="sw" style="background:#ff5757"></div>
+    <div class="sw" style="background:#c792ea"></div>
+    <div class="sw" style="background:#ff8fd0"></div>
+    <div class="sw" style="background:#eff9ff"></div>
+    <div class="sw" style="background:#91a9ba"></div>
+  </div>
+  <div class="hint">Your color in rosters, standings and your replay ghost.</div>
+
+  <label>AVATAR</label>
+  <div class="avatars">
+    <div class="av sel"><svg width="32" height="32" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/><rect x="1" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/><rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="5" y="9" width="2" height="2"/><rect x="9" y="9" width="2" height="2"/><rect x="6" y="6" width="4" height="4"/></svg></div>
+    <div class="av"><svg width="32" height="32" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="3" y="2" width="10" height="6"/><rect x="2" y="4" width="12" height="5"/><rect x="3" y="9" width="3" height="3"/><rect x="10" y="9" width="3" height="3"/><rect x="4" y="12" width="2" height="2"/><rect x="10" y="12" width="2" height="2"/></svg></div>
+    <div class="av"><svg width="32" height="32" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="8" y="1" width="4" height="2"/><rect x="6" y="3" width="4" height="2"/><rect x="4" y="5" width="4" height="2"/><rect x="2" y="7" width="8" height="2"/><rect x="7" y="9" width="4" height="2"/><rect x="6" y="11" width="4" height="2"/><rect x="5" y="13" width="3" height="2"/></svg></div>
+    <div class="av"><svg width="32" height="32" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="4" y="2" width="8" height="2"/><rect x="3" y="4" width="10" height="5"/><rect x="4" y="9" width="8" height="2"/><rect x="4" y="11" width="2" height="3"/><rect x="7" y="11" width="2" height="3"/><rect x="10" y="11" width="2" height="3"/><rect x="5" y="5" width="2" height="2" fill="var(--bg-well)"/><rect x="9" y="5" width="2" height="2" fill="var(--bg-well)"/></svg></div>
+    <div class="av"><svg width="32" height="32" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="2" y="3" width="1" height="10"/><rect x="3" y="3" width="10" height="2"/><rect x="3" y="11" width="10" height="2"/><rect x="12" y="3" width="1" height="10"/><rect x="6" y="7" width="4" height="2"/></svg></div>
+    <div class="av"><svg width="32" height="32" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="5" y="2" width="6" height="2"/><rect x="3" y="4" width="10" height="8"/><rect x="3" y="12" width="2" height="2"/><rect x="7" y="12" width="2" height="2"/><rect x="11" y="12" width="2" height="2"/><rect x="5" y="6" width="2" height="2" fill="var(--bg-well)"/><rect x="9" y="6" width="2" height="2" fill="var(--bg-well)"/></svg></div>
+  </div>
+
+  <div class="row">
+    <button class="btn secondary">CANCEL</button>
+    <button class="btn">SAVE PILOT</button>
+  </div>
+</div>

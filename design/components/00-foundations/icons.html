@@ -1,0 +1,91 @@
+<!-- @dsCard group="Foundations" -->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="../../fonts.css">
+<title>Pixel icons</title>
+<style>
+  body { margin: 0; padding: var(--sp-5); background: var(--bg-2); color: var(--text);
+         font: 13px/1.5 var(--font-ui); }
+  h1 { font: 400 18px/1.2 var(--font-display); color: var(--text-bright); margin: 0 0 4px;
+       letter-spacing: .04em; text-transform: uppercase; }
+  p.lede { color: var(--muted); margin: 0 0 var(--sp-5); max-width: 70ch; }
+  .set { display: flex; flex-wrap: wrap; gap: var(--sp-5); align-items: flex-end; }
+  .cell { text-align: center; }
+  .cell .label { font: 400 10px/2.4 var(--font-display); letter-spacing: .16em; color: var(--muted); }
+  svg { display: block; margin: 0 auto; }
+  .row2 { margin-top: var(--sp-6); display: flex; gap: var(--sp-4); align-items: center; }
+  .accent { color: var(--accent); }
+  .ok { color: var(--ok); }
+  .warn { color: var(--warn); }
+  .muted { color: var(--muted-dim); }
+</style>
+<h1>FPVsim — Pixel Icons</h1>
+<p class="lede">Purpose-drawn 16×16 pixel-grid icons in the OSD glyph language (crisp edges, single color via <code>currentColor</code>). Used on landing tiles, area headers, and buttons. Scale in whole multiples where possible.</p>
+
+<div class="set">
+  <div class="cell accent">
+    <svg width="64" height="64" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-label="fly">
+      <rect x="1" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/>
+      <rect x="1" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/>
+      <rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/>
+      <rect x="5" y="9" width="2" height="2"/><rect x="9" y="9" width="2" height="2"/>
+      <rect x="6" y="6" width="4" height="4"/><rect x="7" y="4" width="2" height="1"/>
+    </svg>
+    <div class="label">FLY</div>
+  </div>
+  <div class="cell accent">
+    <svg width="64" height="64" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-label="race">
+      <rect x="2" y="1" width="1" height="14"/>
+      <rect x="4" y="1" width="2" height="2"/><rect x="8" y="1" width="2" height="2"/><rect x="12" y="1" width="2" height="2"/>
+      <rect x="6" y="3" width="2" height="2"/><rect x="10" y="3" width="2" height="2"/>
+      <rect x="4" y="5" width="2" height="2"/><rect x="8" y="5" width="2" height="2"/><rect x="12" y="5" width="2" height="2"/>
+    </svg>
+    <div class="label">RACE</div>
+  </div>
+  <div class="cell accent">
+    <svg width="64" height="64" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-label="build">
+      <rect x="1" y="4" width="5" height="5"/>
+      <rect x="1" y="10" width="5" height="5"/><rect x="7" y="10" width="5" height="5"/>
+      <rect x="11" y="2" width="2" height="6"/><rect x="9" y="4" width="6" height="2"/>
+    </svg>
+    <div class="label">BUILD</div>
+  </div>
+  <div class="cell accent">
+    <svg width="64" height="64" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-label="multiplayer">
+      <rect x="1" y="2" width="2" height="2"/><rect x="6" y="2" width="2" height="2"/>
+      <rect x="1" y="7" width="2" height="2"/><rect x="6" y="7" width="2" height="2"/>
+      <rect x="3" y="4" width="3" height="3"/>
+      <rect x="8" y="7" width="2" height="2"/><rect x="13" y="7" width="2" height="2"/>
+      <rect x="8" y="12" width="2" height="2"/><rect x="13" y="12" width="2" height="2"/>
+      <rect x="10" y="9" width="3" height="3"/>
+    </svg>
+    <div class="label">MULTI</div>
+  </div>
+  <div class="cell accent">
+    <svg width="64" height="64" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-label="results">
+      <rect x="3" y="1" width="10" height="2"/><rect x="4" y="3" width="8" height="3"/>
+      <rect x="1" y="2" width="2" height="3"/><rect x="13" y="2" width="2" height="3"/>
+      <rect x="7" y="6" width="2" height="3"/>
+      <rect x="5" y="9" width="6" height="2"/><rect x="4" y="11" width="8" height="1"/>
+    </svg>
+    <div class="label">RESULTS</div>
+  </div>
+  <div class="cell accent">
+    <svg width="64" height="64" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" aria-label="settings">
+      <rect x="7" y="1" width="2" height="3"/><rect x="7" y="12" width="2" height="3"/>
+      <rect x="1" y="7" width="3" height="2"/><rect x="12" y="7" width="3" height="2"/>
+      <rect x="3" y="3" width="2" height="2"/><rect x="11" y="3" width="2" height="2"/>
+      <rect x="3" y="11" width="2" height="2"/><rect x="11" y="11" width="2" height="2"/>
+      <rect x="5" y="5" width="6" height="6"/><rect x="7" y="7" width="2" height="2" fill="var(--bg-2)"/>
+    </svg>
+    <div class="label">SETTINGS</div>
+  </div>
+</div>
+
+<div class="row2">
+  <span class="label" style="font:400 10px/1 var(--font-display); letter-spacing:.16em; color:var(--muted);">STATES</span>
+  <svg width="32" height="32" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" class="ok"><rect x="1" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/><rect x="1" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/><rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="5" y="9" width="2" height="2"/><rect x="9" y="9" width="2" height="2"/><rect x="6" y="6" width="4" height="4"/><rect x="7" y="4" width="2" height="1"/></svg>
+  <svg width="32" height="32" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" class="warn"><rect x="2" y="1" width="1" height="14"/><rect x="4" y="1" width="2" height="2"/><rect x="8" y="1" width="2" height="2"/><rect x="12" y="1" width="2" height="2"/><rect x="6" y="3" width="2" height="2"/><rect x="10" y="3" width="2" height="2"/><rect x="4" y="5" width="2" height="2"/><rect x="8" y="5" width="2" height="2"/><rect x="12" y="5" width="2" height="2"/></svg>
+  <svg width="32" height="32" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor" class="muted"><rect x="1" y="4" width="5" height="5"/><rect x="1" y="10" width="5" height="5"/><rect x="7" y="10" width="5" height="5"/><rect x="11" y="2" width="2" height="6"/><rect x="9" y="4" width="6" height="2"/></svg>
+  <span style="color:var(--muted); font-size:12px;">any token color via <code>currentColor</code>; 32px = 2× grid, 64px = 4× grid</span>
+</div>

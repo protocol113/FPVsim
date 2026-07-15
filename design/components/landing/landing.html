@@ -1,0 +1,108 @@
+<!-- @dsCard group="Landing" -->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="../../fonts.css">
+<title>Landing — final (Race Day + pixel icons)</title>
+<style>
+  html, body { margin: 0; min-height: 800px; }
+  body {
+    background:
+      linear-gradient(115deg, transparent 0 58%, #7fd0ff0a 58% 66%, transparent 66% 72%, #7fd0ff14 72% 74%, transparent 74%),
+      radial-gradient(900px 500px at 18% 12%, #103048cc 0%, transparent 70%),
+      linear-gradient(180deg, var(--bg-2), var(--bg-0));
+    color: var(--text); font: 13px/1.5 var(--font-ui);
+    display: grid; grid-template-rows: auto 1fr auto; min-height: 800px; box-sizing: border-box;
+  }
+  header { display: flex; justify-content: space-between; align-items: flex-end; padding: 44px 56px 8px; }
+  .wordmark { font: 400 54px/0.95 var(--font-display); color: var(--text-bright); letter-spacing: .05em;
+              text-shadow: 0 0 34px #7fd0ff33; }
+  .wordmark em { font-style: normal; color: var(--accent); }
+  .strap { font: 400 11px/1.6 var(--font-display); letter-spacing: .3em; color: var(--muted); }
+  .id { display: flex; align-items: center; gap: 16px; }
+  .pilot { text-align: right; }
+  .pilot b { font: 400 15px/1.2 var(--font-display); color: var(--text-bright); letter-spacing: .1em; }
+  .pilot span { display: block; color: var(--muted-dim); font-size: 10px; letter-spacing: .12em; }
+  .gear { color: var(--muted); padding: 8px; border: 1px solid var(--border-dim); border-radius: 6px;
+          background: #0a121b99; cursor: pointer; }
+
+  main { padding: 26px 56px; display: grid; align-content: center; gap: 18px; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .tile { position: relative; overflow: hidden; min-height: 320px; border-radius: 10px; cursor: pointer;
+          border: 1px solid #2a3540aa; background: linear-gradient(165deg, var(--bg-1), var(--bg-2) 70%);
+          padding: 24px 22px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
+  .tile .icon { position: absolute; top: 20px; left: 20px; color: var(--accent); }
+  .tile .watermark { position: absolute; right: -26px; bottom: 44px; color: #7fd0ff10; }
+  .tile .name { font: 400 24px/1.05 var(--font-display); color: var(--text-bright); letter-spacing: .06em; }
+  .tile .desc { color: var(--muted); font-size: 12px; min-height: 3em; }
+  .tile .go { font: 400 10px/1 var(--font-display); letter-spacing: .22em; color: var(--muted-dim); }
+  .tile.hot { border-color: var(--accent); background: linear-gradient(165deg, #16324a, #0c141c 75%);
+              box-shadow: 0 14px 44px #7fd0ff22, inset 0 1px 0 #7fd0ff44; transform: translateY(-6px); }
+  .tile.hot .watermark { color: #7fd0ff24; }
+  .tile.hot .go { color: var(--accent); }
+  .tile .badge { position: absolute; top: 18px; right: 16px; font: 400 9px/1 var(--font-display);
+                 letter-spacing: .18em; color: var(--hot); border: 1px solid var(--hot-border); padding: 5px 8px;
+                 border-radius: 3px; background: var(--hot-bg); }
+
+  .ticker { display: flex; align-items: center; gap: 34px; overflow: hidden; white-space: nowrap; padding: 12px 18px;
+            border: 1px solid #2a354088; border-radius: 8px; background: #0a121bcc;
+            font: 400 11px/1 var(--font-display); letter-spacing: .1em; color: var(--muted); }
+  .ticker b { color: var(--accent-hi); font-weight: 400; }
+  .ticker .rec { display: flex; align-items: center; gap: 8px; color: var(--hot); }
+
+  footer { display: flex; justify-content: space-between; padding: 0 56px 30px;
+           font: 400 10px/1.4 var(--font-display); letter-spacing: .16em; color: var(--muted-dim); }
+</style>
+<header>
+  <div>
+    <div class="wordmark">FPV<em>SIM</em></div>
+    <div class="strap">REAL BETAFLIGHT · REAL RACING</div>
+  </div>
+  <div class="id">
+    <div class="pilot"><b>JUSTIN</b><span>PILOT · SWITCH</span></div>
+    <div class="gear"><svg width="20" height="20" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="7" y="1" width="2" height="3"/><rect x="7" y="12" width="2" height="3"/><rect x="1" y="7" width="3" height="2"/><rect x="12" y="7" width="3" height="2"/><rect x="3" y="3" width="2" height="2"/><rect x="11" y="3" width="2" height="2"/><rect x="3" y="11" width="2" height="2"/><rect x="11" y="11" width="2" height="2"/><rect x="5" y="5" width="6" height="6"/><rect x="7" y="7" width="2" height="2" fill="#0a121b"/></svg></div>
+  </div>
+</header>
+<main>
+  <div class="tiles">
+    <div class="tile hot">
+      <svg class="icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/><rect x="1" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/><rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="5" y="9" width="2" height="2"/><rect x="9" y="9" width="2" height="2"/><rect x="6" y="6" width="4" height="4"/><rect x="7" y="4" width="2" height="1"/></svg>
+      <svg class="watermark" width="176" height="176" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/><rect x="1" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/><rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="5" y="9" width="2" height="2"/><rect x="9" y="9" width="2" height="2"/><rect x="6" y="6" width="4" height="4"/><rect x="7" y="4" width="2" height="1"/></svg>
+      <span class="name">FLY</span>
+      <span class="desc">Free flight. Pick a scene, rip packs, tune by feel.</span>
+      <span class="go">ENTER &gt;&gt;</span>
+    </div>
+    <div class="tile">
+      <svg class="icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="2" y="1" width="1" height="14"/><rect x="4" y="1" width="2" height="2"/><rect x="8" y="1" width="2" height="2"/><rect x="12" y="1" width="2" height="2"/><rect x="6" y="3" width="2" height="2"/><rect x="10" y="3" width="2" height="2"/><rect x="4" y="5" width="2" height="2"/><rect x="8" y="5" width="2" height="2"/><rect x="12" y="5" width="2" height="2"/></svg>
+      <svg class="watermark" width="176" height="176" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="2" y="1" width="1" height="14"/><rect x="4" y="1" width="2" height="2"/><rect x="8" y="1" width="2" height="2"/><rect x="12" y="1" width="2" height="2"/><rect x="6" y="3" width="2" height="2"/><rect x="10" y="3" width="2" height="2"/><rect x="4" y="5" width="2" height="2"/><rect x="8" y="5" width="2" height="2"/><rect x="12" y="5" width="2" height="2"/></svg>
+      <span class="badge">PB 0:22.917</span>
+      <span class="name">RACE</span>
+      <span class="desc">Time trial, qualifying, race — lap timing, ghosts, replays.</span>
+      <span class="go">SELECT &gt;&gt;</span>
+    </div>
+    <div class="tile">
+      <svg class="icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="4" width="5" height="5"/><rect x="1" y="10" width="5" height="5"/><rect x="7" y="10" width="5" height="5"/><rect x="11" y="2" width="2" height="6"/><rect x="9" y="4" width="6" height="2"/></svg>
+      <svg class="watermark" width="176" height="176" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="4" width="5" height="5"/><rect x="1" y="10" width="5" height="5"/><rect x="7" y="10" width="5" height="5"/><rect x="11" y="2" width="2" height="6"/><rect x="9" y="4" width="6" height="2"/></svg>
+      <span class="name">BUILD</span>
+      <span class="desc">Track editor. VelociDrone import. Publish to the community.</span>
+      <span class="go">SELECT &gt;&gt;</span>
+    </div>
+    <div class="tile">
+      <svg class="icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="2" width="2" height="2"/><rect x="6" y="2" width="2" height="2"/><rect x="1" y="7" width="2" height="2"/><rect x="6" y="7" width="2" height="2"/><rect x="3" y="4" width="3" height="3"/><rect x="8" y="7" width="2" height="2"/><rect x="13" y="7" width="2" height="2"/><rect x="8" y="12" width="2" height="2"/><rect x="13" y="12" width="2" height="2"/><rect x="10" y="9" width="3" height="3"/></svg>
+      <svg class="watermark" width="176" height="176" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="2" width="2" height="2"/><rect x="6" y="2" width="2" height="2"/><rect x="1" y="7" width="2" height="2"/><rect x="6" y="7" width="2" height="2"/><rect x="3" y="4" width="3" height="3"/><rect x="8" y="7" width="2" height="2"/><rect x="13" y="7" width="2" height="2"/><rect x="8" y="12" width="2" height="2"/><rect x="13" y="12" width="2" height="2"/><rect x="10" y="9" width="3" height="3"/></svg>
+      <span class="name">MULTI</span>
+      <span class="desc">Private rooms with friends. Verified records on the relay.</span>
+      <span class="go">SELECT &gt;&gt;</span>
+    </div>
+  </div>
+  <div class="ticker">
+    <span class="rec"><svg width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="3" y="1" width="10" height="2"/><rect x="4" y="3" width="8" height="3"/><rect x="1" y="2" width="2" height="3"/><rect x="13" y="2" width="2" height="3"/><rect x="7" y="6" width="2" height="3"/><rect x="5" y="9" width="6" height="2"/><rect x="4" y="11" width="8" height="1"/></svg> TRACK RECORD</span>
+    <span>MUNICH GATES — <b>JUSTIN 0:22.917</b></span>
+    <span>SPLASH COURSE — <b>KWAD_MIKE 0:31.204</b></span>
+    <span>ROOFTOP SPRINT — <b>JUSTIN 0:18.532</b></span>
+    <span>RESULTS &amp; HISTORY &gt;&gt;</span>
+  </div>
+</main>
+<footer>
+  <span>SITL 8KHZ · PHYSICS 2KHZ · 60 FPS</span>
+  <span>BETAFLIGHT 2025.12.5 · V0.0.1</span>
+</footer>
