@@ -15,7 +15,8 @@ export interface Evidence {
 }
 
 type FrameParamKey =
-  | 'mass' | 'inertia' | 'armLength' | 'groundHalfExtents' | 'cameraOffsetBody'
+  | 'mass' | 'inertia' | 'armLength' | 'groundHalfExtents'
+  | 'collisionCenterOffsetBody' | 'cameraOffsetBody'
   | 'bodyDragCdA' | 'aeroMomentCoeff' | 'rateDamping'
   | 'armDelaminationThreshold' | 'armDelaminationGain' | 'lensCrackThreshold'
   | 'lensCrackChance' | 'cameraDefocusChance' | 'cameraDamageCooldown';

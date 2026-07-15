@@ -88,6 +88,8 @@ export const AIRCRAFT_COMPONENTS: ComponentLibrary = {
       id: 'justin-racer-5', label: 'Justin 5-inch racer frame', evidence: tuned,
       parameters: {
         mass: 0.31, inertia: [0.001104, 0.000927, 0.001899], armLength: 0.118,
+        // Underslung 6S pack lowers the CG ~16 mm below the frame/hull center.
+        collisionCenterOffsetBody: [0, 0, -0.016],
         rateDamping: [0.00015, 0.00015, 0.0001],
       },
     },
@@ -112,7 +114,11 @@ export const AIRCRAFT_COMPONENTS: ComponentLibrary = {
     },
     'velocidrone-frame-501': {
       id: 'velocidrone-frame-501', label: 'VelociDrone shared 5-inch frame physics', evidence: velocidrone,
-      parameters: { armLength: 0.118 },
+      parameters: {
+        armLength: 0.118,
+        // Provisional OZR test-bed layout uses its 1300 mAh pack underslung.
+        collisionCenterOffsetBody: [0, 0, -0.014],
+      },
     },
   },
   motors: {

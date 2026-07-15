@@ -68,6 +68,7 @@ in the debug panel (backtick key) — same syntax as a real FC, `save` persists.
 | `cV` | 1.5e-5 | N/(rad/s)/(m/s) | One-sided prop unloading: higher = thrust falls faster under forward/climb axial inflow. Descent inflow never adds thrust; VRS/propwash handles that regime. AER uses this to set top speed without fake disk braking. |
 | `inertia` | [0.0025, 0.0021, 0.0043] | kg·m² | Body inertia [roll, pitch, yaw]. Higher = lazier rotations for the same rates (FC compensates; shows up as PID strain/overshoot). |
 | `groundHalfExtents` | [0.083,0.083,0.025] | m | Oriented airframe/bumper contact footprint. Determines CG height at rest and when an arm hits first. |
+| `collisionCenterOffsetBody` | [0,0,0] | m | Collision-hull center from CG in body NED. Negative z means an underslung pack lowered the CG, making upright rest lower-energy without adding a self-righting force. Aircraft-profile owned. |
 | `cameraOffsetBody` | [0.03,0,-0.015] | m | FPV camera mount from CG in body NED [forward,right,down]. Negative z raises the camera. Profile-owned from aircraft geometry. |
 
 ### "Too floaty in dives / glides forever" — drag

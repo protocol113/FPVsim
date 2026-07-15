@@ -112,6 +112,16 @@ describe('collision gate: course objects are solid', () => {
     expect(phantom.query(at, QUAT_LEVEL)).toBe(0);
   }, 60_000);
 
+  it('translates the course collider from the CG by the aircraft hull offset', async () => {
+    const plate = await initCollision([{
+      type: 'wall', position: [0, 0, 0], yaw: 0, size: 3,
+      colliders: [{ kind: 'box', center: [0, 0, 0], size: [3, 0.02, 3] }],
+    }]);
+    const center: [number, number, number] = [0, 0, -0.06];
+    expect(plate.query(center, QUAT_LEVEL)).toBe(0);
+    expect(plate.query(center, QUAT_LEVEL, [0, 0, 0.04])).toBeGreaterThan(0);
+  });
+
   it('static geometry sanity: aperture free, frame solid, poles vertical', () => {
     // aperture center of gate(0,-30): free air
     expect(cw.query([30, 0, -2.2], QUAT_LEVEL)).toBe(0);

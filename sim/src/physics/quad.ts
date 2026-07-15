@@ -449,7 +449,8 @@ export class QuadDynamics {
 
   reset(heightAboveGround = 0.1): void {
     const groundHeight = this.terrain.heightAtWorld(0, 0);
-    vSet(this.s.position, 0, 0, -groundHeight - Math.max(heightAboveGround, this.p.groundHalfExtents[2]));
+    const restingSupport = this.p.groundHalfExtents[2] + this.p.collisionCenterOffsetBody[2];
+    vSet(this.s.position, 0, 0, -groundHeight - Math.max(heightAboveGround, restingSupport));
     vZero(this.s.velocity);
     qSet(this.s.quat, 1, 0, 0, 0);
     vZero(this.s.omega);
@@ -499,7 +500,8 @@ export class QuadDynamics {
     this.s.position[0] = north;
     this.s.position[1] = east;
     const groundHeight = this.terrain.heightAtWorld(east, -north);
-    this.s.position[2] = -groundHeight - Math.max(heightAboveGround, this.p.groundHalfExtents[2]);
+    const restingSupport = this.p.groundHalfExtents[2] + this.p.collisionCenterOffsetBody[2];
+    this.s.position[2] = -groundHeight - Math.max(heightAboveGround, restingSupport);
     qSet(this.s.quat, Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2));
   }
 
@@ -947,7 +949,9 @@ export class QuadDynamics {
     const r21 = 2 * (qy * qz + qw * qx);
     const r22 = 1 - 2 * (qx * qx + qy * qy);
     const gh = p.groundHalfExtents;
-    const groundSupport = Math.abs(r20) * gh[0] + Math.abs(r21) * gh[1] + Math.abs(r22) * gh[2];
+    const gc = p.collisionCenterOffsetBody;
+    const groundSupport = r20 * gc[0] + r21 * gc[1] + r22 * gc[2]
+      + Math.abs(r20) * gh[0] + Math.abs(r21) * gh[1] + Math.abs(r22) * gh[2];
     const terrainWorldX = s.position[1], terrainWorldZ = -s.position[0];
     const terrainHeight = this.terrain.heightAtWorld(terrainWorldX, terrainWorldZ);
     const surface = TERRAIN_SURFACE_RESPONSE[this.terrain.settings.theme];
@@ -984,8 +988,10 @@ export class QuadDynamics {
       // Ordinary landings/slopes retain the stable, proven skid contact model.
       if (Math.abs(this.contactNormalBody[0]) > 0.86) {
         this.groundContactBody[0] = -Math.sign(this.contactNormalBody[0]) * gh[0];
-        this.groundContactBody[1] = this.groundContactBody[0] > 0 ? p.cameraOffsetBody[1] : 0;
-        this.groundContactBody[2] = this.groundContactBody[0] > 0 ? p.cameraOffsetBody[2] : 0;
+        this.groundContactBody[1] = this.groundContactBody[0] > 0
+          ? p.cameraOffsetBody[1] - gc[1] : 0;
+        this.groundContactBody[2] = this.groundContactBody[0] > 0
+          ? p.cameraOffsetBody[2] - gc[2] : 0;
       } else if (Math.abs(this.contactNormalBody[1]) > 0.86) {
         this.groundContactBody[0] = 0;
         this.groundContactBody[1] = -Math.sign(this.contactNormalBody[1]) * gh[1];
@@ -997,6 +1003,9 @@ export class QuadDynamics {
           ? gh[1] * this.tmp[1] / horizontalBodySpeed : 0;
         this.groundContactBody[2] = -Math.sign(this.contactNormalBody[2] || -1) * gh[2];
       }
+      this.groundContactBody[0] += gc[0];
+      this.groundContactBody[1] += gc[1];
+      this.groundContactBody[2] += gc[2];
 
       const impulse = this.applyContactImpulse(
         this.groundContactBody,
@@ -1048,7 +1057,7 @@ export class QuadDynamics {
     // custom ground plane above stays authoritative for z=0.
     const cw = this.collisionWorld;
     if (cw) {
-      const nHits = cw.query(s.position, s.quat);
+      const nHits = cw.query(s.position, s.quat, p.collisionCenterOffsetBody);
       for (let k = 0; k < nHits; k++) {
         this.out.contact = true;
         const hit = cw.contacts[k];

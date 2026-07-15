@@ -72,14 +72,15 @@ This is the current feel baseline, not a generic 5-inch preset.
 | Propeller | 5-inch tri-blade model (0.0635 m radius) |
 | Motor | 1900 KV |
 | Battery | 6S 1400 mAh |
+| Collision hull center from CG | `[0, 0, -0.016]` m (underslung pack; body NED) |
 | Inertia | `[0.001004, 0.000843, 0.001726]` kg·m² |
 | Lateral rotor drag | 0.72 /s |
 | Prop-drag scale cap | 3.5× hover omega |
 | Rate damping | `[0.00015, 0.00015, 0.0001]` N·m/(rad/s) |
 | Propwash onset | 0.9 Vd/vh |
 
-Preserve this profile exactly when introducing the selector; it is the control
-case for comparisons.
+Preserve its flight profile exactly when introducing the selector; owner-directed
+ground/contact geometry corrections remain explicit fingerprinted changes.
 
 ## Profile 2 — MultiGP Pro Spec 7-inch
 
