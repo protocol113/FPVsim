@@ -121,6 +121,7 @@ export function validCourse(value: unknown): value is CourseItem[] {
       && (item.mesh === undefined || (typeof item.mesh === 'string' && MESH_NAME.test(item.mesh)))
       && (item.meshScale === undefined || (finite(item.meshScale, 200) && item.meshScale > 0.01))
       && (item.phantom === undefined || typeof item.phantom === 'boolean')
+      && (item.bidirectional === undefined || typeof item.bidirectional === 'boolean')
       && (item.aperture === undefined || validAperture(item.aperture))
       && Array.isArray(item.colliders) && item.colliders.length > 0 && item.colliders.length <= 32
       && item.colliders.every(validCollider);

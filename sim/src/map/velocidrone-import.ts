@@ -143,6 +143,18 @@ function checkpointPoseItem(item: CourseItem, entry: VelocidroneObject): CourseI
 }
 
 /**
+ * VelociDrone flag checkpoints share the same pose conversion as gates, but
+ * do not have one universal enforced entry side.
+ */
+function checkpointPoseForPrefab(
+  item: CourseItem, entry: VelocidroneObject, prefabName: string,
+): CourseItem {
+  const isFlag = /Flag/i.test(prefabName);
+  if (isFlag) item.bidirectional = true;
+  return checkpointPoseItem(item, entry);
+}
+
+/**
  * VelociDrone's stored scale is normalized per prefab (visible gates default
  * to 100, invisible trigger poles to 10000, ...), and the plaintext JSON does
  * not carry each prefab's base. For checkpoints we therefore size from the
@@ -213,7 +225,7 @@ function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: numbe
   // manifest carries one. Scaled instances fall back to the primitive path —
   // the GLB and its measured colliders are only exact at 1x.
   if (meshSpec?.aperture && Math.abs(relativeScale(entry, modal) - 1) < 0.05) {
-    return checkpointPoseItem({
+    return checkpointPoseForPrefab({
       type: isStart ? 'arch' : 'gate',
       position: [0, 0, 0],
       yaw: 0,
@@ -223,16 +235,20 @@ function checkpointItem(entry: VelocidroneObject, isStart: boolean, modal: numbe
       colliders: meshSpec.colliders.map((c) => c.kind === 'box'
         ? { ...c, center: [...c.center], size: [...c.size] }
         : { ...c, center: [...c.center] }),
-    }, entry);
+    }, entry, prefab!.name);
   }
   const aperture = apertureFor(prefab?.name ?? '', entry, modal);
   if (isStart) {
     // AuthoredRace requires an 'arch' at checkpointIds[0]. Keep the towers
     // low so a converted 5 ft gate does not become a monument.
-    return checkpointPoseItem(arch(0, 0, 0, aperture, Math.max(2.5, aperture * 1.1)), entry);
+    return checkpointPoseForPrefab(
+      arch(0, 0, 0, aperture, Math.max(2.5, aperture * 1.1)),
+      entry,
+      prefab?.name ?? '',
+    );
   }
   const hCenter = Math.max(aperture / 2 + 0.6, 1.31);
-  return checkpointPoseItem(gate(0, 0, 0, aperture, hCenter), entry);
+  return checkpointPoseForPrefab(gate(0, 0, 0, aperture, hCenter), entry, prefab?.name ?? '');
 }
 
 /** Scale a manifest's measured colliders by a uniform instance factor. */

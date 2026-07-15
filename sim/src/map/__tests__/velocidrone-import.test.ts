@@ -118,11 +118,11 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     const checkpoints = track.race!.checkpointIds.map((id) => byId.get(id)!);
     const authored = [...fixture.gates].sort((a, b) => a.gate! - b.gate!);
     checkpoints.forEach((item, index) => {
-      const expected = rotateVector(convertRotation(authored[index].trans.rot), [0, 0, 1]);
+      const sourceForward = rotateVector(convertRotation(authored[index].trans.rot), [0, 0, 1]);
       const actual = itemAxes(item).forward;
-      expect(actual[0]).toBeCloseTo(expected[0], 6);
-      expect(actual[1]).toBeCloseTo(expected[1], 6);
-      expect(actual[2]).toBeCloseTo(expected[2], 6);
+      expect(actual[0]).toBeCloseTo(sourceForward[0], 6);
+      expect(actual[1]).toBeCloseTo(sourceForward[1], 6);
+      expect(actual[2]).toBeCloseTo(sourceForward[2], 6);
     });
   });
 
@@ -137,8 +137,9 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     };
     for (const checkpoint of [...definition.checkpoints, definition.checkpoints[0]]) {
       const forward = checkpoint.forward!;
-      updateWorld(checkpoint.position.map((value, axis) => value - forward[axis]) as number[]);
-      updateWorld(checkpoint.position.map((value, axis) => value + forward[axis]) as number[]);
+      const entrySign = checkpoint.bidirectional ? 1 : -1;
+      updateWorld(checkpoint.position.map((value, axis) => value + forward[axis] * entrySign) as number[]);
+      updateWorld(checkpoint.position.map((value, axis) => value - forward[axis] * entrySign) as number[]);
     }
     expect(events[0]?.type).toBe('start');
     expect(events.filter((event) => event.type === 'checkpoint')).toHaveLength(25);
@@ -169,6 +170,9 @@ describe('velocidrone track import (fixture: 26-gate MultiGP track 2865)', () =>
     const flags = checkpoints.filter((item) => item.mesh === 'DefaultMGP4MFlag');
     expect(squares).toHaveLength(13);
     expect(flags).toHaveLength(5);
+    expect(flags.every((item) => item.bidirectional)).toBe(true);
+    expect(checkpoints.filter((item) => item.mesh !== 'DefaultMGP4MFlag')
+      .every((item) => item.bidirectional === undefined)).toBe(true);
     expect(checkpoints.filter((item) => !item.mesh)).toHaveLength(8);
     // measured 5 ft aperture: 1.524 m opening centred on VelociDrone's own
     // trigger height (0.7 m), floor-to-1.52 m tall.
