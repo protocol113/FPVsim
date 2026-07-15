@@ -4,24 +4,64 @@
 @import '../../../../design/tokens.css';
 @import '../../../../design/fonts.css';
 
-/* Analog color fringing: on hover, interactive text splits into red/cyan
-   ghosts that jitter in whole steps — chroma bleed on an analog FPV feed.
-   Applied app-wide so every surface speaks the same language. */
+/* Analog fringe hover: three planes, exactly like a dirty CVBS feed.
+   TOP    — the glyph, pixel-crisp, sealed with a 1px black border (the same
+            trick the MAX7456 uses in the goggles). It never moves.
+   MIDDLE — a tight glow that flickers in luminosity, with 2px red/cyan
+            fringe slivers escaping past the black border in a different
+            direction each frame, plus single white noise glints.
+   BACK   — a torn scanline that jumps rows and flashes (::after overlay).
+   All steps(1): hard analog glitches, no smooth tweens.
+   Shadow order matters: the outline entries come first so they render above
+   the fringe entries — the border stays clean, the color leaks from behind. */
+:root {
+  --px-outline: -1px 0 #000, 1px 0 #000, 0 -1px #000, 0 1px #000,
+    -1px -1px #000, 1px 1px #000, -1px 1px #000, 1px -1px #000;
+}
 @keyframes fx-fringe {
-  0%, 100% { text-shadow: -1px 0 var(--fringe-r), 1px 0 var(--fringe-b); }
-  50% { text-shadow: -2px 0 var(--fringe-r-soft), 2px 0 var(--fringe-b-soft); }
+  0%   { text-shadow: var(--px-outline), 0 0 3px #7fd0ff26, -2px 0 var(--fringe-r-soft), 2px 0 var(--fringe-b-soft); }
+  16%  { text-shadow: var(--px-outline), 0 0 5px #7fd0ff40, -2px 2px var(--fringe-r), 2px -1px var(--fringe-b-soft), 3px 2px #ffffff4d; }
+  33%  { text-shadow: var(--px-outline), 0 0 2px #7fd0ff1c, 2px 2px var(--fringe-r-soft), -2px -2px var(--fringe-b); }
+  51%  { text-shadow: var(--px-outline), 0 0 6px #7fd0ff4d, -3px 0 var(--fringe-r-soft), 3px 0 var(--fringe-b), -2px -2px #ffffff38; }
+  67%  { text-shadow: var(--px-outline), 0 0 4px #7fd0ff2e, 2px -2px var(--fringe-r), -2px 2px var(--fringe-b-soft); }
+  84%  { text-shadow: var(--px-outline), 0 0 5px #7fd0ff3d, 0 2px var(--fringe-r-soft), -2px -1px var(--fringe-b-soft), 2px -1px #ffffff30; }
+  100% { text-shadow: var(--px-outline), 0 0 3px #7fd0ff26, -2px 0 var(--fringe-r-soft), 2px 0 var(--fringe-b-soft); }
+}
+@keyframes fx-tear {
+  0%   { top: 24%; opacity: 0; }
+  12%  { top: 24%; opacity: .75; }
+  21%  { top: 66%; opacity: 0; }
+  38%  { top: 66%; opacity: .6; }
+  52%  { top: 41%; opacity: 0; }
+  66%  { top: 79%; opacity: .7; }
+  81%  { top: 12%; opacity: 0; }
+  92%  { top: 12%; opacity: .55; }
+  100% { top: 24%; opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :is(button:not(:disabled), .ticker, .area-back, .pilot-chip):hover,
   button:not(:disabled):focus-visible {
-    animation: fx-fringe .5s steps(2, end) infinite;
+    animation: fx-fringe .9s steps(1, end) infinite;
   }
   :is(.tile, .track-card):is(:hover, :focus-visible) :is(.name, .track-name) {
-    animation: fx-fringe .5s steps(2, end) infinite;
+    animation: fx-fringe .9s steps(1, end) infinite;
+  }
+  /* torn scanline + noise behind the content plane */
+  :is(button:not(:disabled), .tile, .track-card):hover {
+    position: relative; isolation: isolate;
+  }
+  :is(button:not(:disabled), .tile, .track-card):hover::after {
+    content: ''; position: absolute; left: 2px; right: 2px; height: 2px; z-index: -1;
+    pointer-events: none;
+    background: repeating-linear-gradient(90deg,
+      var(--fringe-r) 0 7px, transparent 7px 11px,
+      var(--fringe-b) 11px 17px, transparent 17px 26px,
+      #ffffff40 26px 27px, transparent 27px 41px);
+    animation: fx-tear 1.3s steps(1, end) infinite;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   :is(button:not(:disabled), .ticker, .area-back, .pilot-chip):hover {
-    text-shadow: -1px 0 var(--fringe-r), 1px 0 var(--fringe-b);
+    text-shadow: var(--px-outline), 0 0 5px #7fd0ff33, -2px 0 var(--fringe-r-soft), 2px 0 var(--fringe-b-soft);
   }
 }
