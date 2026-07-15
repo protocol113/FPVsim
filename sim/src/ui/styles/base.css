@@ -3,3 +3,25 @@
    claude.ai/design mockup cards. Do not duplicate values here. */
 @import '../../../../design/tokens.css';
 @import '../../../../design/fonts.css';
+
+/* Analog color fringing: on hover, interactive text splits into red/cyan
+   ghosts that jitter in whole steps — chroma bleed on an analog FPV feed.
+   Applied app-wide so every surface speaks the same language. */
+@keyframes fx-fringe {
+  0%, 100% { text-shadow: -1px 0 var(--fringe-r), 1px 0 var(--fringe-b); }
+  50% { text-shadow: -2px 0 var(--fringe-r-soft), 2px 0 var(--fringe-b-soft); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(button:not(:disabled), .ticker, .area-back, .pilot-chip):hover,
+  button:not(:disabled):focus-visible {
+    animation: fx-fringe .5s steps(2, end) infinite;
+  }
+  :is(.tile, .track-card):is(:hover, :focus-visible) :is(.name, .track-name) {
+    animation: fx-fringe .5s steps(2, end) infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(button:not(:disabled), .ticker, .area-back, .pilot-chip):hover {
+    text-shadow: -1px 0 var(--fringe-r), 1px 0 var(--fringe-b);
+  }
+}

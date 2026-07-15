@@ -82,4 +82,10 @@
 
   /* Effects */
   --shadow-dialog: 0 18px 60px #000a;
+
+  /* Analog color fringing (CVBS chroma bleed) — hover state of interactive text */
+  --fringe-r: #ff3355cc;
+  --fringe-b: #35e0ffcc;
+  --fringe-r-soft: #ff335577;
+  --fringe-b-soft: #35e0ff77;
 }

@@ -59,34 +59,34 @@ export class TrackEditor {
     this.terrain = sanitizeTerrainSettings(initialTerrain);
     this.root = document.createElement('div');
     this.root.id = 'te-root';
-    this.root.style.cssText = 'display:none;position:fixed;inset:0;z-index:30;background:var(--bg-0);color:var(--text);font:13px/1.4 var(--font-mono);';
+    this.root.style.cssText = 'display:none;position:fixed;inset:0;z-index:30;background:var(--bg-0);color:var(--text);font:14px/1.5 var(--font-mono);';
     this.root.innerHTML = `<style>
       #te-root .te-head { display:flex; align-items:center; gap:16px; padding:12px 16px 2px; }
-      #te-root .te-crumb { font:10px/1.4 var(--font-display); letter-spacing:.2em; color:var(--muted-dim); }
-      #te-root .te-title { font:18px/1 var(--font-display); letter-spacing:.06em; color:var(--text-bright); }
-      #te-root #te-close { background:none; border:0; color:var(--muted); font:11px/1 var(--font-display);
+      #te-root .te-crumb { font:11px/1.4 var(--font-display); letter-spacing:.2em; color:var(--muted-dim); }
+      #te-root .te-title { font:21px/1 var(--font-display); letter-spacing:.06em; color:var(--text-bright); }
+      #te-root #te-close { background:none; border:0; color:var(--muted); font:13px/1 var(--font-display);
         letter-spacing:.18em; cursor:pointer; padding:8px 4px; }
       #te-root #te-close:hover { color:var(--accent); }
-      #te-root #te-status { margin:0 0 0 auto; color:var(--ok-dim); font-size:11px; text-align:right;
+      #te-root #te-status { margin:0 0 0 auto; color:var(--ok-dim); font-size:13px; text-align:right;
         min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       #te-root #te-fly { background:var(--ok-bg); border:1px solid #357c4c; color:var(--ok-dim);
-        font:12px/1 var(--font-display); letter-spacing:.12em; padding:11px 18px; flex:none; }
+        font:14px/1 var(--font-display); letter-spacing:.12em; padding:12px 20px; flex:none; }
       #te-root #te-fly:hover { box-shadow:0 0 18px #57ff7a22; }
       #te-root button { background:var(--bg-raise); color:var(--text); border:1px solid var(--border);
-        border-radius:4px; padding:5px 9px; cursor:pointer; font:11px/1.3 var(--font-mono); }
+        border-radius:4px; padding:6px 10px; cursor:pointer; font:13px/1.3 var(--font-mono); }
       #te-root button:hover { border-color:var(--accent); color:var(--text-bright); }
       #te-root select, #te-root input:not([type=range]):not([type=file]) { background:var(--bg-well);
         color:var(--text-bright); border:1px solid var(--border); border-radius:4px; padding:4px 6px;
-        font:12px/1.3 var(--font-mono); }
+        font:13px/1.3 var(--font-mono); }
       #te-root input[type=range] { accent-color: var(--accent); }
       #te-root aside label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0; }
       #te-root details { border-top:1px solid var(--hairline); margin-top:6px; }
-      #te-root summary { cursor:pointer; list-style:none; font:11px/1 var(--font-display); letter-spacing:.16em;
+      #te-root summary { cursor:pointer; list-style:none; font:13px/1 var(--font-display); letter-spacing:.16em;
         color:var(--accent); padding:10px 0 8px; user-select:none; }
       #te-root summary::-webkit-details-marker { display:none; }
       #te-root summary::before { content:'+ '; color:var(--muted-dim); }
       #te-root details[open] > summary::before { content:'\\2212 '; }
-      #te-root .te-sub { color:var(--muted); font-size:10px; }
+      #te-root .te-sub { color:var(--muted); font-size:12px; }
       #te-root .te-row { display:flex; flex-wrap:wrap; gap:4px; margin:5px 0; }
     </style>
     <div style="height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);box-sizing:border-box">
@@ -97,14 +97,14 @@ export class TrackEditor {
         <button id="te-fly" type="button">FLY THIS TRACK &gt;&gt;</button>
       </header>
       <div style="display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:10px;padding:10px 16px 16px;box-sizing:border-box;min-height:0">
-      <div style="position:relative;min-width:0;min-height:0;overflow:hidden"><canvas id="te-canvas" style="position:absolute;inset:0;display:block;width:100%;height:100%;background:#10251b;border:1px solid var(--border);border-radius:8px;touch-action:none;box-sizing:border-box"></canvas><div id="te-hint" style="position:absolute;left:12px;top:10px;background:var(--bg-0);padding:6px 9px;border-radius:4px;font-size:11px;color:var(--muted)">orbit · pan · zoom · select objects</div></div>
+      <div style="position:relative;min-width:0;min-height:0;overflow:hidden"><canvas id="te-canvas" style="position:absolute;inset:0;display:block;width:100%;height:100%;background:#10251b;border:1px solid var(--border);border-radius:8px;touch-action:none;box-sizing:border-box"></canvas><div id="te-hint" style="position:absolute;left:12px;top:10px;background:var(--bg-0);padding:6px 9px;border-radius:4px;font-size:12px;color:var(--muted)">orbit · pan · zoom · select objects</div></div>
       <aside style="overflow:auto;background:var(--bg-1);padding:12px;border:1px solid var(--border);border-radius:8px">
         <label>name <input id="te-name" value="Custom Track" style="flex:1"></label>
         <div class="te-row"><button id="te-move" title="keyboard W">move W</button><button id="te-rotate" title="keyboard E">rotate E</button><button id="te-scale" title="keyboard S">scale S</button><button id="te-undo" title="ctrl/cmd Z">undo</button><button id="te-redo" title="ctrl/cmd shift Z">redo</button><button id="te-fit">fit view</button></div>
         <label>snap <select id="te-snap"><option value="0">off</option><option value="0.1" selected>0.1 m</option><option value="0.25">0.25 m</option><option value="0.5">0.5 m</option><option value="1">1 m</option></select></label>
         <details open><summary>ASSETS</summary>
-          <div class="te-sub" style="color:var(--accent);font-size:11px;margin-bottom:5px">drag into the world · or click then click terrain</div>
-          <div id="te-palette" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">${COURSE_ASSET_CATALOG.map((a) => `<button type="button" draggable="true" data-asset="${a.id}" title="Drag ${a.label} into the world" style="min-height:42px;padding:5px;cursor:grab;background:var(--bg-raise);color:var(--text);border:1px solid var(--border);border-radius:4px;font:11px/1.2 var(--font-mono)">${a.label}</button>`).join('')}</div>
+          <div class="te-sub" style="color:var(--accent);font-size:12px;margin-bottom:5px">drag into the world · or click then click terrain</div>
+          <div id="te-palette" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">${COURSE_ASSET_CATALOG.map((a) => `<button type="button" draggable="true" data-asset="${a.id}" title="Drag ${a.label} into the world" style="min-height:42px;padding:5px;cursor:grab;background:var(--bg-raise);color:var(--text);border:1px solid var(--border);border-radius:4px;font:12px/1.2 var(--font-mono)">${a.label}</button>`).join('')}</div>
         </details>
         <details open><summary>SELECTED OBJECTS</summary>
           <div id="te-none" class="te-sub">select an object · shift-click adds</div><div id="te-fields" style="display:none">
@@ -114,7 +114,7 @@ export class TrackEditor {
           </div>
         </details>
         <details open><summary>RACE SETUP</summary>
-          <div id="te-route-summary" style="color:var(--accent);font-size:11px">automatic route</div>
+          <div id="te-route-summary" style="color:var(--accent);font-size:12px">automatic route</div>
           <div class="te-row"><button id="te-route-detect">detect route</button><button id="te-route-start">author route</button><button id="te-route-undo">undo gate</button><button id="te-route-finish">finish route</button><button id="te-route-auto">automatic timing</button></div>
           <label>laps <input id="te-race-laps" type="number" min="1" max="99" value="3" style="width:58px"></label>
           <label>start slots <input id="te-grid-slots" type="number" min="1" max="16" value="8" style="width:58px"></label>
