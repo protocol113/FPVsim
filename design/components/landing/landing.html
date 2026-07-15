@@ -19,26 +19,29 @@
   .wordmark em { font-style: normal; color: var(--accent); }
   .strap { font: 400 11px/1.6 var(--font-display); letter-spacing: .3em; color: var(--muted); }
   .id { display: flex; align-items: center; gap: 16px; }
-  .pilot { text-align: right; }
+  .pilot { text-align: right; cursor: pointer; }
   .pilot b { font: 400 15px/1.2 var(--font-display); color: var(--text-bright); letter-spacing: .1em; }
   .pilot span { display: block; color: var(--muted-dim); font-size: 10px; letter-spacing: .12em; }
   .gear { color: var(--muted); padding: 8px; border: 1px solid var(--border-dim); border-radius: 6px;
-          background: #0a121b99; cursor: pointer; }
+          background: #0a121b99; cursor: pointer; transition: color .15s, border-color .15s; }
+  .gear:hover { color: var(--accent); border-color: var(--border); }
 
   main { padding: 26px 56px; display: grid; align-content: center; gap: 18px; }
   .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
   .tile { position: relative; overflow: hidden; min-height: 320px; border-radius: 10px; cursor: pointer;
           border: 1px solid #2a3540aa; background: linear-gradient(165deg, var(--bg-1), var(--bg-2) 70%);
-          padding: 24px 22px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
+          padding: 24px 22px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px;
+          transition: transform .18s ease-out, box-shadow .18s ease-out, border-color .18s ease-out; }
   .tile .icon { position: absolute; top: 20px; left: 20px; color: var(--accent); }
-  .tile .watermark { position: absolute; right: -26px; bottom: 44px; color: #7fd0ff10; }
+  .tile .watermark { position: absolute; right: -26px; bottom: 44px; color: #7fd0ff10; transition: color .18s; }
   .tile .name { font: 400 24px/1.05 var(--font-display); color: var(--text-bright); letter-spacing: .06em; }
   .tile .desc { color: var(--muted); font-size: 12px; min-height: 3em; }
-  .tile .go { font: 400 10px/1 var(--font-display); letter-spacing: .22em; color: var(--muted-dim); }
-  .tile.hot { border-color: var(--accent); background: linear-gradient(165deg, #16324a, #0c141c 75%);
-              box-shadow: 0 14px 44px #7fd0ff22, inset 0 1px 0 #7fd0ff44; transform: translateY(-6px); }
-  .tile.hot .watermark { color: #7fd0ff24; }
-  .tile.hot .go { color: var(--accent); }
+  .tile .go { font: 400 10px/1 var(--font-display); letter-spacing: .22em; color: var(--muted-dim); transition: color .18s; }
+  .tile:hover, .tile:focus-visible { border-color: var(--accent); outline: none;
+          background: linear-gradient(165deg, #16324a, #0c141c 75%);
+          box-shadow: 0 14px 44px #7fd0ff22, inset 0 1px 0 #7fd0ff44; transform: translateY(-6px); }
+  .tile:hover .watermark, .tile:focus-visible .watermark { color: #7fd0ff24; }
+  .tile:hover .go, .tile:focus-visible .go { color: var(--accent); }
   .tile .badge { position: absolute; top: 18px; right: 16px; font: 400 9px/1 var(--font-display);
                  letter-spacing: .18em; color: var(--hot); border: 1px solid var(--hot-border); padding: 5px 8px;
                  border-radius: 3px; background: var(--hot-bg); }
@@ -51,6 +54,47 @@
 
   footer { display: flex; justify-content: space-between; padding: 0 56px 30px;
            font: 400 10px/1.4 var(--font-display); letter-spacing: .16em; color: var(--muted-dim); }
+
+  /* ------ pixel sprite animations (whole-pixel steps, retro frame style) ------ */
+  @media (prefers-reduced-motion: no-preference) {
+    /* FLY: quad bobs in whole pixels while props flicker between diagonal frames */
+    .prop-a, .prop-b { opacity: 0; }
+    .tile:hover .fly-icon .prop-solid { opacity: 0; }
+    .tile:hover .fly-icon .prop-a { animation: propA .16s steps(1, end) infinite; }
+    .tile:hover .fly-icon .prop-b { animation: propB .16s steps(1, end) infinite; }
+    .tile:hover .fly-icon { animation: bob 0.9s steps(1, end) infinite; }
+    @keyframes propA { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+    @keyframes propB { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+    @keyframes bob { 0%, 100% { transform: translateY(0); } 30% { transform: translateY(-2px); }
+                     60% { transform: translateY(0); } 80% { transform: translateY(2px); } }
+
+    /* RACE: flag columns ripple in a traveling wave */
+    .tile:hover .flag-icon .fc1 { animation: fwave .55s steps(1, end) infinite; }
+    .tile:hover .flag-icon .fc2 { animation: fwave .55s steps(1, end) -.14s infinite; }
+    .tile:hover .flag-icon .fc3 { animation: fwave .55s steps(1, end) -.28s infinite; }
+    .tile:hover .flag-icon .fc4 { animation: fwave .55s steps(1, end) -.42s infinite; }
+    @keyframes fwave { 0%, 100% { transform: translateY(0); } 25% { transform: translateY(-1px); }
+                       75% { transform: translateY(1px); } }
+
+    /* BUILD: next block snaps into place, plus blinks */
+    .tile:hover .build-icon .placing { animation: place .9s steps(1, end) infinite; }
+    .tile:hover .build-icon .plus { animation: blink .9s steps(1, end) infinite; }
+    @keyframes place { 0% { transform: translate(3px, -3px); opacity: .35; }
+                       45%, 100% { transform: translate(0, 0); opacity: 1; } }
+    @keyframes blink { 0%, 40%, 100% { opacity: 1; } 55%, 85% { opacity: .25; } }
+
+    /* MULTI: the two quads chase in opposite pixel orbits */
+    .tile:hover .multi-icon .q1 { animation: orbitA .7s steps(1, end) infinite; }
+    .tile:hover .multi-icon .q2 { animation: orbitB .7s steps(1, end) infinite; }
+    @keyframes orbitA { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(1px, -1px); }
+                        50% { transform: translate(2px, 0); } 75% { transform: translate(1px, 1px); } }
+    @keyframes orbitB { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-1px, 1px); }
+                        50% { transform: translate(-2px, 0); } 75% { transform: translate(-1px, -1px); } }
+
+    /* SETTINGS: gear clicks between tooth frames */
+    .gear:hover .teeth-a { animation: propA .3s steps(1, end) infinite; }
+    .gear:hover .teeth-b { animation: propB .3s steps(1, end) infinite; }
+  }
 </style>
 <header>
   <div>
@@ -59,35 +103,59 @@
   </div>
   <div class="id">
     <div class="pilot"><b>JUSTIN</b><span>PILOT · SWITCH</span></div>
-    <div class="gear"><svg width="20" height="20" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="7" y="1" width="2" height="3"/><rect x="7" y="12" width="2" height="3"/><rect x="1" y="7" width="3" height="2"/><rect x="12" y="7" width="3" height="2"/><rect x="3" y="3" width="2" height="2"/><rect x="11" y="3" width="2" height="2"/><rect x="3" y="11" width="2" height="2"/><rect x="11" y="11" width="2" height="2"/><rect x="5" y="5" width="6" height="6"/><rect x="7" y="7" width="2" height="2" fill="#0a121b"/></svg></div>
+    <div class="gear"><svg width="20" height="20" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor">
+      <g class="teeth-a"><rect x="7" y="1" width="2" height="3"/><rect x="7" y="12" width="2" height="3"/><rect x="1" y="7" width="3" height="2"/><rect x="12" y="7" width="3" height="2"/></g>
+      <g class="teeth-b"><rect x="3" y="3" width="2" height="2"/><rect x="11" y="3" width="2" height="2"/><rect x="3" y="11" width="2" height="2"/><rect x="11" y="11" width="2" height="2"/></g>
+      <rect x="5" y="5" width="6" height="6"/><rect x="7" y="7" width="2" height="2" fill="#0a121b"/>
+    </svg></div>
   </div>
 </header>
 <main>
   <div class="tiles">
-    <div class="tile hot">
-      <svg class="icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/><rect x="1" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/><rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="5" y="9" width="2" height="2"/><rect x="9" y="9" width="2" height="2"/><rect x="6" y="6" width="4" height="4"/><rect x="7" y="4" width="2" height="1"/></svg>
+    <div class="tile" tabindex="0">
+      <svg class="icon fly-icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor">
+        <g class="prop-solid"><rect x="1" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/><rect x="1" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/></g>
+        <g class="prop-a"><rect x="1" y="1" width="2" height="2"/><rect x="3" y="3" width="2" height="2"/><rect x="11" y="1" width="2" height="2"/><rect x="13" y="3" width="2" height="2"/><rect x="1" y="11" width="2" height="2"/><rect x="3" y="13" width="2" height="2"/><rect x="11" y="11" width="2" height="2"/><rect x="13" y="13" width="2" height="2"/></g>
+        <g class="prop-b"><rect x="3" y="1" width="2" height="2"/><rect x="1" y="3" width="2" height="2"/><rect x="13" y="1" width="2" height="2"/><rect x="11" y="3" width="2" height="2"/><rect x="3" y="11" width="2" height="2"/><rect x="1" y="13" width="2" height="2"/><rect x="13" y="11" width="2" height="2"/><rect x="11" y="13" width="2" height="2"/></g>
+        <rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="5" y="9" width="2" height="2"/><rect x="9" y="9" width="2" height="2"/>
+        <rect x="6" y="6" width="4" height="4"/><rect x="7" y="4" width="2" height="1"/>
+      </svg>
       <svg class="watermark" width="176" height="176" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/><rect x="1" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/><rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="5" y="9" width="2" height="2"/><rect x="9" y="9" width="2" height="2"/><rect x="6" y="6" width="4" height="4"/><rect x="7" y="4" width="2" height="1"/></svg>
       <span class="name">FLY</span>
       <span class="desc">Free flight. Pick a scene, rip packs, tune by feel.</span>
       <span class="go">ENTER &gt;&gt;</span>
     </div>
-    <div class="tile">
-      <svg class="icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="2" y="1" width="1" height="14"/><rect x="4" y="1" width="2" height="2"/><rect x="8" y="1" width="2" height="2"/><rect x="12" y="1" width="2" height="2"/><rect x="6" y="3" width="2" height="2"/><rect x="10" y="3" width="2" height="2"/><rect x="4" y="5" width="2" height="2"/><rect x="8" y="5" width="2" height="2"/><rect x="12" y="5" width="2" height="2"/></svg>
+    <div class="tile" tabindex="0">
+      <svg class="icon flag-icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor">
+        <rect x="2" y="1" width="1" height="14"/>
+        <g class="fc1"><rect x="4" y="1" width="2" height="2"/><rect x="4" y="5" width="2" height="2"/></g>
+        <g class="fc2"><rect x="6" y="3" width="2" height="2"/></g>
+        <g class="fc3"><rect x="8" y="1" width="2" height="2"/><rect x="8" y="5" width="2" height="2"/></g>
+        <g class="fc4"><rect x="10" y="3" width="2" height="2"/></g>
+        <g class="fc1"><rect x="12" y="1" width="2" height="2"/><rect x="12" y="5" width="2" height="2"/></g>
+      </svg>
       <svg class="watermark" width="176" height="176" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="2" y="1" width="1" height="14"/><rect x="4" y="1" width="2" height="2"/><rect x="8" y="1" width="2" height="2"/><rect x="12" y="1" width="2" height="2"/><rect x="6" y="3" width="2" height="2"/><rect x="10" y="3" width="2" height="2"/><rect x="4" y="5" width="2" height="2"/><rect x="8" y="5" width="2" height="2"/><rect x="12" y="5" width="2" height="2"/></svg>
       <span class="badge">PB 0:22.917</span>
       <span class="name">RACE</span>
       <span class="desc">Time trial, qualifying, race — lap timing, ghosts, replays.</span>
       <span class="go">SELECT &gt;&gt;</span>
     </div>
-    <div class="tile">
-      <svg class="icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="4" width="5" height="5"/><rect x="1" y="10" width="5" height="5"/><rect x="7" y="10" width="5" height="5"/><rect x="11" y="2" width="2" height="6"/><rect x="9" y="4" width="6" height="2"/></svg>
+    <div class="tile" tabindex="0">
+      <svg class="icon build-icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor">
+        <g class="placing"><rect x="1" y="4" width="5" height="5"/></g>
+        <rect x="1" y="10" width="5" height="5"/><rect x="7" y="10" width="5" height="5"/>
+        <g class="plus"><rect x="11" y="2" width="2" height="6"/><rect x="9" y="4" width="6" height="2"/></g>
+      </svg>
       <svg class="watermark" width="176" height="176" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="4" width="5" height="5"/><rect x="1" y="10" width="5" height="5"/><rect x="7" y="10" width="5" height="5"/><rect x="11" y="2" width="2" height="6"/><rect x="9" y="4" width="6" height="2"/></svg>
       <span class="name">BUILD</span>
       <span class="desc">Track editor. VelociDrone import. Publish to the community.</span>
       <span class="go">SELECT &gt;&gt;</span>
     </div>
-    <div class="tile">
-      <svg class="icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="2" width="2" height="2"/><rect x="6" y="2" width="2" height="2"/><rect x="1" y="7" width="2" height="2"/><rect x="6" y="7" width="2" height="2"/><rect x="3" y="4" width="3" height="3"/><rect x="8" y="7" width="2" height="2"/><rect x="13" y="7" width="2" height="2"/><rect x="8" y="12" width="2" height="2"/><rect x="13" y="12" width="2" height="2"/><rect x="10" y="9" width="3" height="3"/></svg>
+    <div class="tile" tabindex="0">
+      <svg class="icon multi-icon" width="48" height="48" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor">
+        <g class="q1"><rect x="1" y="2" width="2" height="2"/><rect x="6" y="2" width="2" height="2"/><rect x="1" y="7" width="2" height="2"/><rect x="6" y="7" width="2" height="2"/><rect x="3" y="4" width="3" height="3"/></g>
+        <g class="q2"><rect x="8" y="7" width="2" height="2"/><rect x="13" y="7" width="2" height="2"/><rect x="8" y="12" width="2" height="2"/><rect x="13" y="12" width="2" height="2"/><rect x="10" y="9" width="3" height="3"/></g>
+      </svg>
       <svg class="watermark" width="176" height="176" viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="2" width="2" height="2"/><rect x="6" y="2" width="2" height="2"/><rect x="1" y="7" width="2" height="2"/><rect x="6" y="7" width="2" height="2"/><rect x="3" y="4" width="3" height="3"/><rect x="8" y="7" width="2" height="2"/><rect x="13" y="7" width="2" height="2"/><rect x="8" y="12" width="2" height="2"/><rect x="13" y="12" width="2" height="2"/><rect x="10" y="9" width="3" height="3"/></svg>
       <span class="name">MULTI</span>
       <span class="desc">Private rooms with friends. Verified records on the relay.</span>
