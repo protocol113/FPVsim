@@ -88,6 +88,9 @@ export class PhysicsLab {
   private noteDraft = '';
   private sessionTelemetry: Partial<Record<LabSide, unknown>> = {};
   private raceSectors: Partial<Record<LabSide, unknown[]>> = {};
+  /** Wall-clock spans of when each blind side was live — lets the server
+   * attribute streamed blackbox log windows to A or B. */
+  private sideSpans: Partial<Record<LabSide, Array<{ from: string; to: string | null }>>> = {};
   private hudPromptTimer: ReturnType<typeof setTimeout> | null = null;
   private hudPromptVisible = false;
 
@@ -233,6 +236,7 @@ export class PhysicsLab {
     this.pendingModelId = null;
     this.sessionTelemetry = {};
     this.raceSectors = {};
+    this.sideSpans = {};
     this.stopListening();
     this.options.restoreControlledEnvironment();
     this.applyAcceptedForModel(this.options.getActiveModelId());
@@ -331,6 +335,7 @@ export class PhysicsLab {
     const view = this.engine.view();
     this.sessionTelemetry = {};
     this.raceSectors = {};
+    this.sideSpans = {};
     if (view.modelId !== this.options.getActiveModelId()) {
       this.pendingModelId = view.modelId;
       this.activeSide = null;
@@ -357,6 +362,8 @@ export class PhysicsLab {
     if (!this.engine) return;
     const view = this.engine.view();
     const params = this.engine.paramsFor(side, view.modelId);
+    this.closeOpenSpans();
+    (this.sideSpans[side] ??= []).push({ from: new Date().toISOString(), to: null });
     this.activeSide = side;
     this.engine.markFlown(side);
     this.pushTelemetry();
@@ -393,6 +400,7 @@ export class PhysicsLab {
     this.activeSide = null;
     this.sessionTelemetry = {};
     this.raceSectors = {};
+    this.sideSpans = {};
     const label = this.options.getModels().find((model) => model.id === next)?.label ?? next;
     this.options.selectModel(next);
     this.options.toast(`switching to ${label} · reset to start · disarmed`, 4500);
@@ -406,6 +414,7 @@ export class PhysicsLab {
     }
     const previous = this.engine.view();
     this.flushOpenNote();
+    this.closeOpenSpans();
     this.pushTelemetry();
     this.flushNoteDraft();
     this.engine.verdict(verdict);
@@ -488,11 +497,24 @@ export class PhysicsLab {
   }
 
   private pushTelemetry(): void {
-    if (!this.engine || !this.activeSide) return;
-    const session = this.sessionTelemetry[this.activeSide];
-    const raceSectors = this.raceSectors[this.activeSide];
-    if (session !== undefined || raceSectors?.length) {
-      this.engine.recordTelemetry(this.activeSide, { session, raceSectors: raceSectors ?? [] });
+    if (!this.engine) return;
+    const now = new Date().toISOString();
+    for (const side of ['A', 'B'] as LabSide[]) {
+      const spans = this.sideSpans[side];
+      if (!spans?.length) continue;
+      this.engine.recordTelemetry(side, {
+        session: this.sessionTelemetry[side],
+        raceSectors: this.raceSectors[side] ?? [],
+        flightSpans: spans.map((span) => ({ from: span.from, to: span.to ?? now })),
+      });
+    }
+  }
+
+  private closeOpenSpans(): void {
+    const now = new Date().toISOString();
+    for (const spans of Object.values(this.sideSpans)) {
+      const open = spans?.find((span) => span.to === null);
+      if (open) open.to = now;
     }
   }
 

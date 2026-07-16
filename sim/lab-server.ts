@@ -10,6 +10,7 @@ import {
   MAX_TRIALS_PER_ROUND, type LabStrategistOutput,
 } from './src/lab/plan-validate';
 import type { LabRoundJournal, LabRoundPlan } from './src/lab/engine';
+import { enrichJournalWithBlackbox } from './lab-blackbox';
 
 /**
  * Physics Lab dev-server bridge. Everything runs locally: MacWhisper
@@ -230,6 +231,16 @@ ${JSON.stringify(journals)}
 
 PILOT ANSWERS to earlier strategist questions (newest last; direct quotes from the pilot — treat as primary evidence):
 ${JSON.stringify(answers)}
+
+BLACKBOX SIGNATURES: where a verdict's telemetry carries a "blackbox" object, it was computed from the flight-controller
+log recorded while that blind side was being flown. Units: angular signals deg/s, volts, amps, throttle/motors 0..1.
+Fields: axes.{roll,pitch,yaw}.errRms{Low,High}Thr = gyro-minus-setpoint tracking error RMS by throttle regime;
+lurch2to10Hz / mid10to30Hz / buzz30to90Hz = strongest sustained oscillation of the error signal in that band ({hz,
+ampDegS, atThrottle}, null = below 3 deg/s); motorSaturationPct = share of high-throttle samples with a motor pinned;
+battery = rest/min/sag/end volts and mean/peak amps; punches = detected throttle steps with motor 63% rise time and sag.
+Use these to separate real dynamics from pilot impression — e.g. an oscillation's band tells you lurch vs buzz, and
+matching signatures across A/B isolates what the sealed tweak physically changed. Cite signature numbers in evidence
+when they support or contradict a hypothesis.
 ${problems.length ? `\nYOUR PREVIOUS OUTPUT WAS REJECTED. Fix these problems and return corrected JSON:\n- ${problems.join('\n- ')}` : ''}`;
 }
 
@@ -266,6 +277,7 @@ export function physicsLabBridge(): Plugin {
   const journalsDir = path.join(labDir, 'journals');
   const plansDir = path.join(labDir, 'plans');
   const audioDir = path.join(labDir, 'audio');
+  const blackboxDir = path.join(root, 'tuning', 'telemetry', 'blackbox');
   const statePath = path.join(labDir, 'state.json');
 
   function loadState(): LabState {
@@ -383,6 +395,12 @@ export function physicsLabBridge(): Plugin {
             if (journal?.kind !== 'lab-round' || journal.version !== 1 || !journal.completedAt) {
               throw new Error('expected a completed lab-round journal');
             }
+            let enrichedSides = 0;
+            try {
+              enrichedSides = enrichJournalWithBlackbox(journal, blackboxDir);
+            } catch (error) {
+              server.config.logger.warn(`[physics-lab] blackbox enrichment skipped: ${String(error)}`);
+            }
             fs.mkdirSync(journalsDir, { recursive: true });
             const file = path.join(journalsDir, `${safeId(journal.id, 'lab-round')}.json`);
             const temporary = `${file}.tmp`;
@@ -402,7 +420,7 @@ export function physicsLabBridge(): Plugin {
             state.nextPlan = null; // consumed by the round that just completed
             state.nextPlanMeta = null;
             saveState(state);
-            json(res, { ok: true, file: path.relative(root, file) });
+            json(res, { ok: true, file: path.relative(root, file), enrichedSides });
             return;
           }
 
