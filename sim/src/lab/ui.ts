@@ -196,6 +196,13 @@ export class PhysicsLab {
     this.endAnswerFlow(false);
     this.unsavedJournal = null;
     this.activity = [];
+    if (this.planPending) {
+      this.options.toast(
+        `strategist is still thinking — flying the ${plan.source === 'strategist' ? 'previous strategist plan' : 'built-in trials'}; a fresh plan comes at round end`,
+        7000,
+      );
+      this.addActivity('round started while strategist was thinking · late plan will be superseded');
+    }
     this.addActivity(`round ${round} started · ${plan.trials.length} trials · ${plan.source} plan`);
     await this.startListening();
     this.applyEnvironmentForStep();
@@ -301,8 +308,12 @@ export class PhysicsLab {
         this.serverState.nextPlanMeta = result.meta;
       }
       this.devSuggestions = result.devSuggestions;
-      this.addActivity(`strategist plan ready · ${result.plan.trials.length} trials for round ${round}`);
-      this.options.toast(`strategist plan ready · round ${round} has ${result.plan.trials.length} trials`, 7000);
+      if (this.engine) {
+        this.addActivity('strategist plan arrived mid-round · it will be refreshed with this round\'s results');
+      } else {
+        this.addActivity(`strategist plan ready · ${result.plan.trials.length} trials for round ${round}`);
+        this.options.toast(`strategist plan ready · round ${round} has ${result.plan.trials.length} trials`, 7000);
+      }
     } catch (error) {
       this.addActivity('strategist unavailable · next round will use safe defaults');
       this.options.toast(
@@ -930,11 +941,12 @@ export class PhysicsLab {
   private renderHud(): void {
     if (!this.engine) {
       const accepted = this.serverState?.accepted[this.options.getActiveModelId()];
-      if (accepted) {
-        this.hud.replaceChildren(
-          el('span', 'lab-hud-heading', `LAB PHYSICS · ROUND ${accepted.round}`),
-          el('span', 'lab-hud-controls', 'accepted physics active · click to open the lab'),
-        );
+      if (accepted || this.planPending) {
+        const rows: HTMLElement[] = [];
+        if (accepted) rows.push(el('span', 'lab-hud-heading', `LAB PHYSICS · ROUND ${accepted.round}`));
+        if (this.planPending) rows.push(el('span', 'lab-hud-controls lab-thinking', 'STRATEGIST THINKING'));
+        else rows.push(el('span', 'lab-hud-controls', 'accepted physics active · click to open the lab'));
+        this.hud.replaceChildren(...rows);
         this.hud.classList.add('open');
       } else {
         this.hud.classList.remove('open');
@@ -1045,7 +1057,10 @@ export class PhysicsLab {
       actions.append(button('ASK STRATEGIST FOR A PLAN', () => { void this.requestNextPlan(nextRound); }));
       root.append(actions);
     }
-    if (this.planPending) root.append(el('div', 'lab-question', 'strategist is thinking…'));
+    if (this.planPending) {
+      root.append(el('div', 'lab-question lab-thinking',
+        `strategist (${this.status?.strategistModel ?? 'AI'}) is designing the next round`));
+    }
 
     if (this.devSuggestions.length) {
       const card = el('div', 'lab-interpretation');

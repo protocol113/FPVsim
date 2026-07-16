@@ -77,3 +77,21 @@ body:not([data-screen='flight']) :is(#physics-lab-toggle, #physics-lab-hud, #phy
 #physics-lab-panel * {
   font-family: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace !important;
 }
+
+/* Strategist thinking indicator: pulsing row + marching dots. */
+.lab-thinking {
+  display: flex; align-items: center; gap: 8px;
+  animation: lab-thinking-pulse 1.6s ease-in-out infinite;
+}
+.lab-thinking::before {
+  content: ''; width: 8px; height: 8px; border-radius: 50%;
+  background: currentColor; flex: none;
+  animation: lab-thinking-dot 1.6s ease-in-out infinite;
+}
+.lab-thinking::after {
+  content: ''; display: inline-block; width: 2ch; text-align: left;
+  animation: lab-thinking-dots 1.6s steps(1, end) infinite;
+}
+@keyframes lab-thinking-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes lab-thinking-dot { 0%, 100% { transform: scale(0.6); } 50% { transform: scale(1.15); } }
+@keyframes lab-thinking-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
