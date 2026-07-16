@@ -2,11 +2,11 @@ import type { LabVerdict } from './engine';
 
 /**
  * Fuzzy voice-command parsing with one hard safety rule: only SHORT utterances
- * can be commands. Flight notes are naturally long ("the second one felt like
- * it kept swinging after I stopped the roll"), so anything longer than
- * MAX_COMMAND_WORDS is a note even if it happens to contain a command word.
- * That keeps "switch" in a sentence from yanking the physics mid-thought while
- * still letting the pilot speak commands loosely instead of by exact phrase.
+ * can be commands — anything longer than MAX_COMMAND_WORDS parses as null.
+ * The mic is a command channel by default; free speech is captured only after
+ * an explicit "take note" and until "end note", so a command word spoken
+ * mid-sentence never yanks the physics, and cockpit chatter never lands in
+ * the journal.
  */
 
 export type LabVoiceCommand =
@@ -17,7 +17,9 @@ export type LabVoiceCommand =
   | { kind: 'undo' }
   | { kind: 'pause' }
   | { kind: 'resume' }
-  | { kind: 'maneuver' };
+  | { kind: 'maneuver' }
+  | { kind: 'note-start' }
+  | { kind: 'note-end' };
 
 const MAX_COMMAND_WORDS = 6;
 
@@ -53,6 +55,14 @@ export function parseLabUtterance(transcript: string): LabVoiceCommand | null {
   }
   if (has('resume', 'start', 'unmute') && has('listening', 'listen', 'mic', 'microphone', 'voice')) {
     return { kind: 'resume' };
+  }
+
+  // Note mode. "take note", "take a note", "start note", "note this"…
+  if (has('note', 'notes') && has('take', 'start', 'begin', 'record', 'open', 'new')) {
+    return { kind: 'note-start' };
+  }
+  if (has('note', 'notes') && has('end', 'stop', 'done', 'finish', 'close', 'save')) {
+    return { kind: 'note-end' };
   }
 
   if (has('undo') || text === 'take that back' || text === 'go back') return { kind: 'undo' };
@@ -96,4 +106,4 @@ export function parseLabUtterance(transcript: string): LabVoiceCommand | null {
 }
 
 export const LAB_VOICE_HELP =
-  '“switch” A↔B · “next drone” · “verdict A/B” · “same” · “neither” · “next test” · “undo” · “maneuver” · “pause listening”';
+  '“switch” A↔B · “next drone” · “verdict A/B” · “same” · “neither” · “take note” · “next test” · “undo” · “maneuver” · “pause listening”';

@@ -20,11 +20,13 @@ Controls while a round is live:
 - **Space / calibrated radio switch** — live A/B toggle, flight state preserved.
 - **M** — next drone model: reset to start position, disarmed, same blind pair
   re-projected onto that model's own baseline (tweaks are relative changes).
-- **Voice** (always-on, MacWhisper-local): short utterances are commands —
-  "switch", "next drone", "verdict A/B", "same", "neither", "next test",
-  "undo", "maneuver", "pause listening". Anything longer than six words is a
-  pilot note, tagged with the side and model being flown. Every command has a
-  panel-button equivalent; voice is never required to advance.
+- **Voice** (always-on, MacWhisper-local) is a **command channel**: "switch",
+  "next drone", "verdict A/B", "same", "neither", "take note", "next test",
+  "undo", "maneuver", "pause listening". Speech that isn't a command is
+  discarded. Say **"take note"** to dictate — everything after it is captured
+  verbatim (command words included) until **"end note"** saves it, tagged with
+  the side and model being flown; a long silence auto-saves the note. Every
+  command has a panel-button equivalent; voice is never required to advance.
 - Verdicts: **A/B better** (that side felt more real), **same** (tweak
   imperceptible), **neither** (both feel wrong — the baseline itself is off in
   this regime; high-value signal for the strategist).

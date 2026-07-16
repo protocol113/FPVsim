@@ -70,6 +70,9 @@ export class PhysicsLab {
   private mic: UtteranceRecorder | null = null;
   private micState: MicState = 'off';
   private transcribing = 0;
+  private noteMode = false;
+  private noteBuffer: string[] = [];
+  private noteTimeout: ReturnType<typeof setTimeout> | null = null;
   private activity: ActivityEvent[] = [];
   private devSuggestions: LabDevSuggestion[] = [];
   private unsavedJournal: LabRoundJournal | null = null;
@@ -375,6 +378,7 @@ export class PhysicsLab {
       this.options.toast('this trial runs on a single model', 3500);
       return;
     }
+    if (this.noteMode) this.endNoteMode(true);
     this.engine.switchModel(next);
     this.pendingModelId = next;
     this.activeSide = null;
@@ -392,6 +396,7 @@ export class PhysicsLab {
       return;
     }
     const previous = this.engine.view();
+    if (this.noteMode) this.endNoteMode(true);
     this.pushTelemetry();
     this.flushNoteDraft();
     this.engine.verdict(verdict);
@@ -403,6 +408,7 @@ export class PhysicsLab {
   private nextTest(): void {
     if (!this.engine || this.pendingModelId) return;
     const previous = this.engine.view();
+    if (this.noteMode) this.endNoteMode(true);
     this.flushNoteDraft();
     this.engine.skipRemainingModels();
     this.addActivity(`${previous.phase === 'composite' ? 'combined' : `trial ${previous.stepNumber}`}: remaining models skipped`);
@@ -502,6 +508,7 @@ export class PhysicsLab {
   }
 
   private stopListening(): void {
+    if (this.noteMode) this.endNoteMode(true);
     this.mic?.dispose();
     this.mic = null;
     this.micState = 'off';
@@ -512,22 +519,78 @@ export class PhysicsLab {
     this.renderHud();
     try {
       const transcript = await labApi.transcribe(blob);
+      if (this.noteMode) {
+        // Only "end note" is a command inside a note; everything else is
+        // dictation, so command words can be spoken freely mid-note.
+        if (parseLabUtterance(transcript)?.kind === 'note-end') {
+          this.endNoteMode(true);
+        } else {
+          this.noteBuffer.push(transcript);
+          this.armNoteTimeout();
+          this.addActivity(`note +“${transcript.slice(0, 70)}”`);
+          this.options.toast('added to note · say “end note” to save', 2500);
+        }
+        return;
+      }
       const command = parseLabUtterance(transcript);
       if (command) {
         this.addActivity(`voice: “${transcript}” → ${command.kind}`);
         this.runVoiceCommand(command);
-      } else if (this.engine) {
-        this.engine.addNote(this.activeSide ?? 'comparison', transcript);
-        this.addActivity(`note (${this.activeSide ?? 'general'}): ${transcript.slice(0, 80)}`);
+      } else {
+        // Command channel only — free speech outside a note is discarded.
+        this.addActivity(`ignored (not a command): “${transcript.slice(0, 70)}”`);
+        this.options.toast('not a command · say “take note” to dictate a note', 3000);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!/empty/i.test(message)) this.options.toast(`voice note failed: ${message}`, 6000);
+      if (!/empty/i.test(message)) this.options.toast(`voice transcription failed: ${message}`, 6000);
     } finally {
       this.transcribing = Math.max(0, this.transcribing - 1);
       this.renderHud();
       if (this.panel.classList.contains('open')) this.render();
     }
+  }
+
+  private beginNoteMode(): void {
+    if (!this.engine) {
+      this.options.toast('start a round before taking a note', 4000);
+      return;
+    }
+    this.noteMode = true;
+    this.noteBuffer = [];
+    this.armNoteTimeout();
+    this.addActivity('note mode opened');
+    this.options.toast('taking a note · speak freely · say “end note” to save', 6000);
+    this.renderHud();
+  }
+
+  /** Close note mode; save the buffer as one tagged note when asked to. */
+  private endNoteMode(save: boolean): void {
+    if (this.noteTimeout) clearTimeout(this.noteTimeout);
+    this.noteTimeout = null;
+    const text = this.noteBuffer.join(' ').trim();
+    this.noteMode = false;
+    this.noteBuffer = [];
+    if (save && text && this.engine) {
+      this.engine.addNote(this.activeSide ?? 'comparison', text);
+      this.addActivity(`note saved (${this.activeSide ?? 'general'}): ${text.slice(0, 70)}`);
+      this.options.toast('note saved', 3000);
+    } else if (!save && text) {
+      this.options.toast('note discarded (timed out) — say “take note” to retry', 5000);
+      this.addActivity(`note discarded on timeout: ${text.slice(0, 70)}`);
+    }
+    this.renderHud();
+  }
+
+  private armNoteTimeout(): void {
+    if (this.noteTimeout) clearTimeout(this.noteTimeout);
+    // A stuck note mode would silently eat commands; save what we have and
+    // fall back to the command channel after prolonged silence.
+    this.noteTimeout = setTimeout(() => {
+      this.noteTimeout = null;
+      if (this.noteBuffer.length) this.endNoteMode(true);
+      else this.endNoteMode(false);
+    }, 45_000);
   }
 
   private runVoiceCommand(command: LabVoiceCommand): void {
@@ -540,6 +603,8 @@ export class PhysicsLab {
       case 'pause': this.mic?.pause(); this.options.toast('listening paused · say nothing until you resume from the panel', 5000); break;
       case 'resume': this.mic?.resume(); break;
       case 'maneuver': this.showManeuver(); break;
+      case 'note-start': this.beginNoteMode(); break;
+      case 'note-end': this.endNoteMode(true); break;
     }
   }
 
@@ -586,11 +651,13 @@ export class PhysicsLab {
     const phase = view.phase === 'composite'
       ? `COMBINED ${view.stepNumber}/${view.stepCount}`
       : `TRIAL ${view.stepNumber}/${view.stepCount}`;
-    const mic = this.transcribing
-      ? 'MIC ◌ transcribing'
-      : this.micState === 'hearing' ? 'MIC ● hearing'
-        : this.micState === 'idle' ? 'MIC ○ listening'
-          : this.micState === 'paused' ? 'MIC ∅ paused' : 'MIC OFF';
+    const mic = this.noteMode
+      ? `MIC ✎ NOTE MODE (${this.noteBuffer.length} part${this.noteBuffer.length === 1 ? '' : 's'}) · say “end note” to save`
+      : this.transcribing
+        ? 'MIC ◌ transcribing'
+        : this.micState === 'hearing' ? 'MIC ● hearing'
+          : this.micState === 'idle' ? 'MIC ○ commands'
+            : this.micState === 'paused' ? 'MIC ∅ paused' : 'MIC OFF';
     const heading = el('span', 'lab-hud-heading',
       `R${view.round} · ${phase} · ${this.modelLabel(view.modelId).toUpperCase()} (${view.modelNumber}/${view.modelCount})`);
     const focus = el('span', 'lab-hud-focus',
@@ -740,7 +807,7 @@ export class PhysicsLab {
     );
     root.append(nav);
 
-    const noteField = el('label', 'lab-field', 'PILOT NOTE (voice notes are captured automatically)');
+    const noteField = el('label', 'lab-field', 'PILOT NOTE (say “take note” … “end note” to dictate)');
     const textarea = el('textarea');
     textarea.value = this.noteDraft;
     textarea.placeholder = 'Optional typed note — tagged to the side you are flying…';

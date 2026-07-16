@@ -265,6 +265,7 @@ export function physicsLabBridge(): Plugin {
   }
 
   function saveState(state: LabState): void {
+    fs.mkdirSync(labDir, { recursive: true });
     const temporary = `${statePath}.tmp`;
     fs.writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`);
     fs.renameSync(temporary, statePath);
@@ -342,6 +343,7 @@ export function physicsLabBridge(): Plugin {
             const rawExt = (url.searchParams.get('ext') ?? 'webm').toLowerCase();
             const ext = ['webm', 'wav', 'm4a', 'mp3', 'ogg', 'opus', 'mp4'].includes(rawExt) ? rawExt : 'webm';
             const stem = `note-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(3).toString('hex')}`;
+            fs.mkdirSync(audioDir, { recursive: true });
             const audioPath = path.join(audioDir, `${stem}.${ext}`);
             fs.writeFileSync(audioPath, audio);
             let wavPath = audioPath;
@@ -367,6 +369,7 @@ export function physicsLabBridge(): Plugin {
             if (journal?.kind !== 'lab-round' || journal.version !== 1 || !journal.completedAt) {
               throw new Error('expected a completed lab-round journal');
             }
+            fs.mkdirSync(journalsDir, { recursive: true });
             const file = path.join(journalsDir, `${safeId(journal.id, 'lab-round')}.json`);
             const temporary = `${file}.tmp`;
             fs.writeFileSync(temporary, `${JSON.stringify(journal, null, 2)}\n`);
@@ -399,6 +402,7 @@ export function physicsLabBridge(): Plugin {
               ? body.modelIds.filter((id): id is string => typeof id === 'string') : [];
             if (!modelIds.length) throw new Error('modelIds is required');
             const round = Math.max(1, Number(body.round) || 1);
+            fs.mkdirSync(journalsDir, { recursive: true });
             const journals = fs.readdirSync(journalsDir)
               .filter((name) => name.endsWith('.json'))
               .map((name) => {
@@ -432,6 +436,7 @@ export function physicsLabBridge(): Plugin {
               basedOnRounds: journals.map((entry) => entry.round),
               output,
             };
+            fs.mkdirSync(plansDir, { recursive: true });
             fs.writeFileSync(
               path.join(plansDir, `${artifact.id}.json`), `${JSON.stringify(artifact, null, 2)}\n`,
             );
