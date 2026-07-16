@@ -1,0 +1,770 @@
+import type { PhysicsParams } from '../physics/params';
+import { DEFAULT_ROUND_TWEAKS, tweakTouchesBattery } from './catalog';
+import {
+  LabEngine, type LabRoundJournal, type LabRoundPlan, type LabSide, type LabStepView, type LabVerdict,
+} from './engine';
+import { labApi, type LabServerState, type LabStatus } from './client';
+import { UtteranceRecorder, type MicState } from './mic';
+import { parseLabUtterance, LAB_VOICE_HELP, type LabVoiceCommand } from './voice';
+import type { LabDevSuggestion } from './plan-validate';
+
+/**
+ * Physics Lab: hands-free blind A/B discovery of realistic physics.
+ *
+ * Blinding rule: while a round is live, the pilot sees only the maneuver and
+ * the A/B labels — never the hypothesis, the adjusted knobs, or which side
+ * carries the tweak. Strategist reasoning is revealed in the idle panel
+ * between rounds, where it can no longer bias a verdict.
+ */
+
+export interface LabUiOptions {
+  getBaseline: (modelId: string) => PhysicsParams;
+  getActiveModelId: () => string;
+  getModels: () => ReadonlyArray<{ id: string; label: string }>;
+  /** Reset-based switch: disarm, reset to start, load the model. */
+  selectModel: (modelId: string) => void;
+  canStart: () => string | null;
+  applyParams: (params: PhysicsParams, changed: string[]) => void;
+  resetFlight: () => void;
+  /** Damage/crash off; battery realistic-and-fresh or infinite. Safe to re-call per trial. */
+  enterControlledEnvironment: (realisticBattery: boolean) => void;
+  restoreControlledEnvironment: () => void;
+  onOpen: () => void;
+  toast: (message: string, durationMs?: number) => void;
+}
+
+interface ActivityEvent {
+  at: string;
+  message: string;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K, className = '', text = '',
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function button(label: string, onClick: () => void, className = ''): HTMLButtonElement {
+  const node = el('button', className, label);
+  node.type = 'button';
+  node.addEventListener('click', onClick);
+  return node;
+}
+
+const verdictLabel = (verdict: LabVerdict): string =>
+  verdict === 'same' ? 'no difference' : verdict === 'neither' ? 'neither (both wrong)' : `${verdict} better`;
+
+export class PhysicsLab {
+  private readonly options: LabUiOptions;
+  private readonly toggle: HTMLButtonElement;
+  private readonly hud: HTMLButtonElement;
+  private readonly panel: HTMLDivElement;
+  private status: LabStatus | null = null;
+  private serverState: LabServerState | null = null;
+  private engine: LabEngine | null = null;
+  private activeSide: LabSide | null = null;
+  private pendingModelId: string | null = null;
+  private mic: UtteranceRecorder | null = null;
+  private micState: MicState = 'off';
+  private transcribing = 0;
+  private activity: ActivityEvent[] = [];
+  private devSuggestions: LabDevSuggestion[] = [];
+  private unsavedJournal: LabRoundJournal | null = null;
+  private planPending = false;
+  private noteDraft = '';
+  private sessionTelemetry: Partial<Record<LabSide, unknown>> = {};
+  private raceSectors: Partial<Record<LabSide, unknown[]>> = {};
+  private hudPromptTimer: ReturnType<typeof setTimeout> | null = null;
+  private hudPromptVisible = false;
+
+  constructor(options: LabUiOptions) {
+    this.options = options;
+    this.toggle = button('PHYSICS LAB', () => this.open());
+    this.toggle.id = 'physics-lab-toggle';
+    this.hud = button('', () => this.open());
+    this.hud.id = 'physics-lab-hud';
+    this.panel = el('div');
+    this.panel.id = 'physics-lab-panel';
+    this.panel.setAttribute('role', 'dialog');
+    this.panel.setAttribute('aria-label', 'Physics Lab');
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.panel.classList.contains('open')) this.close();
+    });
+    document.body.append(this.toggle, this.hud, this.panel);
+    this.render();
+    void this.boot();
+  }
+
+  // ---- lifecycle ----
+
+  private async boot(): Promise<void> {
+    try {
+      [this.status, this.serverState] = await Promise.all([labApi.status(), labApi.state()]);
+    } catch {
+      this.status = null;
+    }
+    this.applyAcceptedForModel(this.options.getActiveModelId());
+    this.render();
+  }
+
+  get active(): boolean {
+    return this.engine !== null;
+  }
+
+  private addActivity(message: string): void {
+    this.activity = [...this.activity, { at: new Date().toISOString(), message }].slice(-40);
+  }
+
+  // ---- accepted-baseline handling (free flight) ----
+
+  private applyAcceptedForModel(modelId: string): void {
+    if (this.engine) return;
+    const accepted = this.serverState?.accepted[modelId];
+    if (accepted) {
+      this.options.applyParams(structuredClone(accepted.params), [`lab round ${accepted.round} physics`]);
+    }
+    this.renderHud();
+  }
+
+  private async revertAccepted(modelId: string): Promise<void> {
+    try {
+      const result = await labApi.revertAccepted(modelId);
+      if (this.serverState) this.serverState.accepted = result.accepted;
+      if (modelId === this.options.getActiveModelId()) {
+        this.options.applyParams(this.options.getBaseline(modelId), ['stock physics restored']);
+      }
+      this.addActivity(`${modelId}: reverted to stock physics`);
+      this.options.toast(`${modelId} reverted to stock physics`, 4000);
+      this.render();
+    } catch (error) {
+      this.options.toast(`revert failed: ${error instanceof Error ? error.message : String(error)}`, 6000);
+    }
+  }
+
+  // ---- round control ----
+
+  private buildDefaultPlan(round: number): LabRoundPlan {
+    return {
+      round,
+      source: 'default',
+      summary: 'Built-in first-round probes across the most feel-defining knobs.',
+      trials: DEFAULT_ROUND_TWEAKS.map((tweak, index) => ({ id: `t${index + 1}`, tweak })),
+    };
+  }
+
+  private startSideFor(view: LabStepView): LabSide {
+    return (view.stepNumber + view.modelNumber) % 2 === 0 ? 'B' : 'A';
+  }
+
+  private async startRound(): Promise<void> {
+    if (this.engine) { this.open(); return; }
+    const block = this.options.canStart();
+    if (block) { this.options.toast(block, 5000); return; }
+    const round = (this.serverState?.lastCompletedRound ?? 0) + 1;
+    const plan = this.serverState?.nextPlan ?? this.buildDefaultPlan(round);
+    const modelIds = this.options.getModels().map((model) => model.id);
+    try {
+      this.engine = new LabEngine(
+        { ...plan, round },
+        modelIds,
+        (modelId) => structuredClone(
+          this.serverState?.accepted[modelId]?.params ?? this.options.getBaseline(modelId),
+        ) as PhysicsParams,
+        Date.now(),
+      );
+    } catch (error) {
+      this.options.toast(`round could not start: ${error instanceof Error ? error.message : String(error)}`, 8000);
+      return;
+    }
+    this.unsavedJournal = null;
+    this.activity = [];
+    this.addActivity(`round ${round} started · ${plan.trials.length} trials · ${plan.source} plan`);
+    await this.startListening();
+    this.applyEnvironmentForStep();
+    this.syncToCurrentStep(true);
+    void this.persistCheckpoint();
+    this.close();
+    this.options.toast(
+      `round ${round} · ${plan.trials.length} blind trials × ${modelIds.length} models · say "${'switch'}" or press Space`,
+      7000,
+    );
+    this.render();
+  }
+
+  private async resumeRound(): Promise<void> {
+    const checkpoint = this.serverState?.checkpoint;
+    if (!checkpoint || this.engine) return;
+    const block = this.options.canStart();
+    if (block) { this.options.toast(block, 5000); return; }
+    try {
+      this.engine = LabEngine.resume(structuredClone(checkpoint));
+    } catch (error) {
+      this.options.toast(`resume failed: ${error instanceof Error ? error.message : String(error)}`, 7000);
+      return;
+    }
+    this.addActivity(`round ${this.engine.journal.round} resumed`);
+    await this.startListening();
+    this.applyEnvironmentForStep();
+    this.syncToCurrentStep(true);
+    this.close();
+    this.render();
+  }
+
+  private endRound(discard: boolean): void {
+    if (!this.engine) return;
+    if (discard) this.addActivity('round abandoned · verdicts discarded');
+    this.engine = null;
+    this.activeSide = null;
+    this.pendingModelId = null;
+    this.sessionTelemetry = {};
+    this.raceSectors = {};
+    this.stopListening();
+    this.options.restoreControlledEnvironment();
+    this.applyAcceptedForModel(this.options.getActiveModelId());
+    if (!this.serverState?.accepted[this.options.getActiveModelId()]) {
+      this.options.applyParams(this.options.getBaseline(this.options.getActiveModelId()), ['baseline restored']);
+    }
+    this.options.resetFlight();
+    void labApi.saveCheckpoint(null);
+    this.render();
+  }
+
+  private async finishRound(): Promise<void> {
+    if (!this.engine?.done) return;
+    const journal = this.engine.journal;
+    const likedByModel = journal.modelIds
+      .map((id) => `${id}: ${journal.accepted[id]?.source === 'composite' ? 'new physics accepted' : 'baseline kept'}`)
+      .join(' · ');
+    this.addActivity(`round ${journal.round} complete · ${likedByModel}`);
+    try {
+      await labApi.saveJournal(structuredClone(journal));
+      this.unsavedJournal = null;
+      this.serverState = await labApi.state();
+    } catch (error) {
+      this.unsavedJournal = structuredClone(journal);
+      this.options.toast(`journal not saved yet: ${error instanceof Error ? error.message : String(error)}`, 8000);
+    }
+    this.engine = null;
+    this.activeSide = null;
+    this.stopListening();
+    this.options.restoreControlledEnvironment();
+    this.applyAcceptedForModel(this.options.getActiveModelId());
+    this.options.resetFlight();
+    this.options.toast(`round ${journal.round} complete · ${likedByModel}`, 9000);
+    this.render();
+    if (!this.unsavedJournal) void this.requestNextPlan(journal.round + 1);
+  }
+
+  private async retrySaveJournal(): Promise<void> {
+    if (!this.unsavedJournal) return;
+    try {
+      await labApi.saveJournal(this.unsavedJournal);
+      const round = this.unsavedJournal.round;
+      this.unsavedJournal = null;
+      this.serverState = await labApi.state();
+      this.applyAcceptedForModel(this.options.getActiveModelId());
+      this.render();
+      void this.requestNextPlan(round + 1);
+    } catch (error) {
+      this.options.toast(`journal save failed again: ${error instanceof Error ? error.message : String(error)}`, 8000);
+    }
+  }
+
+  private async requestNextPlan(round: number): Promise<void> {
+    if (!this.status?.strategist || this.planPending) return;
+    this.planPending = true;
+    this.render();
+    this.options.toast(`strategist (${this.status.strategistModel}) is designing round ${round}…`, 6000);
+    try {
+      const result = await labApi.requestPlan(this.options.getModels().map((model) => model.id), round);
+      if (this.serverState) {
+        this.serverState.nextPlan = result.plan;
+        this.serverState.nextPlanMeta = result.meta;
+      }
+      this.devSuggestions = result.devSuggestions;
+      this.addActivity(`strategist plan ready · ${result.plan.trials.length} trials for round ${round}`);
+      this.options.toast(`strategist plan ready · round ${round} has ${result.plan.trials.length} trials`, 7000);
+    } catch (error) {
+      this.addActivity('strategist unavailable · next round will use safe defaults');
+      this.options.toast(
+        `strategist unavailable: ${error instanceof Error ? error.message : String(error)}`, 8000,
+      );
+    }
+    this.planPending = false;
+    this.render();
+  }
+
+  private async persistCheckpoint(): Promise<void> {
+    if (!this.engine || this.engine.done) return;
+    try {
+      await labApi.saveCheckpoint(this.engine.checkpoint());
+    } catch { /* resumable state is best-effort */ }
+  }
+
+  // ---- step navigation ----
+
+  private applyEnvironmentForStep(): void {
+    if (!this.engine) return;
+    const view = this.engine.view();
+    const trial = view.phase === 'trial' ? this.engine.journal.trials[view.stepNumber - 1] : null;
+    this.options.enterControlledEnvironment(trial ? tweakTouchesBattery(trial.trial.tweak) : false);
+  }
+
+  /** Align aircraft + physics with the engine's current step. */
+  private syncToCurrentStep(announceManeuver: boolean): void {
+    if (!this.engine) return;
+    const view = this.engine.view();
+    this.sessionTelemetry = {};
+    this.raceSectors = {};
+    if (view.modelId !== this.options.getActiveModelId()) {
+      this.pendingModelId = view.modelId;
+      this.activeSide = null;
+      this.options.selectModel(view.modelId);
+      return;
+    }
+    this.loadSide(this.startSideFor(view), false);
+    if (announceManeuver) this.showManeuver();
+  }
+
+  aircraftApplied(modelId: string): void {
+    if (!this.engine) {
+      this.applyAcceptedForModel(modelId);
+      return;
+    }
+    if (this.pendingModelId !== modelId) return;
+    this.pendingModelId = null;
+    const view = this.engine.view();
+    this.loadSide(this.startSideFor(view), false);
+    this.showManeuver();
+  }
+
+  private loadSide(side: LabSide, preserveFlight: boolean): void {
+    if (!this.engine) return;
+    const view = this.engine.view();
+    const params = this.engine.paramsFor(side, view.modelId);
+    this.activeSide = side;
+    this.engine.markFlown(side);
+    this.pushTelemetry();
+    this.options.applyParams(params, [`blind ${side}`]);
+    if (!preserveFlight) this.options.resetFlight();
+    this.renderHud();
+  }
+
+  toggleSide(): void {
+    if (!this.engine) {
+      this.options.toast('start a Physics Lab round before A/B switching', 4000);
+      return;
+    }
+    if (this.pendingModelId) return;
+    const next: LabSide = this.activeSide === 'A' ? 'B' : 'A';
+    this.loadSide(next, true);
+    this.options.toast(`flying ${next} · live switch`, 2200);
+  }
+
+  nextModel(): void {
+    if (!this.engine) {
+      this.options.toast('start a Physics Lab round before cycling models', 4000);
+      return;
+    }
+    if (this.pendingModelId) return;
+    const next = this.engine.nextModelId();
+    if (!next) {
+      this.options.toast('this trial runs on a single model', 3500);
+      return;
+    }
+    this.engine.switchModel(next);
+    this.pendingModelId = next;
+    this.activeSide = null;
+    this.sessionTelemetry = {};
+    this.raceSectors = {};
+    const label = this.options.getModels().find((model) => model.id === next)?.label ?? next;
+    this.options.selectModel(next);
+    this.options.toast(`switching to ${label} · reset to start · disarmed`, 4500);
+  }
+
+  private verdict(verdict: LabVerdict): void {
+    if (!this.engine || this.pendingModelId) return;
+    if (!this.engine.bothFlown) {
+      this.options.toast('fly both A and B on this model before a verdict', 4500);
+      return;
+    }
+    const previous = this.engine.view();
+    this.pushTelemetry();
+    this.flushNoteDraft();
+    this.engine.verdict(verdict);
+    this.addActivity(`${previous.modelId} · ${previous.phase === 'composite' ? 'combined' : `trial ${previous.stepNumber}`}: ${verdictLabel(verdict)}`);
+    this.options.toast(`recorded: ${verdictLabel(verdict)} on ${previous.modelId}`, 3500);
+    this.afterAdvance(previous);
+  }
+
+  private nextTest(): void {
+    if (!this.engine || this.pendingModelId) return;
+    const previous = this.engine.view();
+    this.flushNoteDraft();
+    this.engine.skipRemainingModels();
+    this.addActivity(`${previous.phase === 'composite' ? 'combined' : `trial ${previous.stepNumber}`}: remaining models skipped`);
+    this.afterAdvance(previous);
+  }
+
+  private afterAdvance(previous: LabStepView): void {
+    if (!this.engine) return;
+    if (this.engine.done) {
+      void this.finishRound();
+      return;
+    }
+    const view = this.engine.view();
+    void this.persistCheckpoint();
+    const newStep = view.phase !== previous.phase || view.stepNumber !== previous.stepNumber;
+    if (newStep) {
+      this.applyEnvironmentForStep();
+      if (view.phase === 'composite') {
+        this.options.toast(`all trials done · combined validation ${view.stepNumber}/${view.stepCount}`, 6000);
+      }
+    }
+    this.syncToCurrentStep(newStep);
+    this.render();
+  }
+
+  private undo(): void {
+    if (!this.engine || this.engine.done) {
+      this.options.toast('nothing to undo', 3000);
+      return;
+    }
+    if (!this.engine.undo()) {
+      this.options.toast('nothing to undo', 3000);
+      return;
+    }
+    this.addActivity('last action undone');
+    this.applyEnvironmentForStep();
+    this.syncToCurrentStep(false);
+    void this.persistCheckpoint();
+    this.options.toast('undone · comparison restored', 4000);
+    this.render();
+  }
+
+  private showManeuver(): void {
+    if (!this.engine) return;
+    this.hudPromptVisible = true;
+    if (this.hudPromptTimer) clearTimeout(this.hudPromptTimer);
+    this.hudPromptTimer = setTimeout(() => {
+      this.hudPromptVisible = false;
+      this.hudPromptTimer = null;
+      this.renderHud();
+    }, 7000);
+    this.renderHud();
+  }
+
+  // ---- telemetry ----
+
+  recordTelemetry(summary: unknown): void {
+    if (!this.engine || !this.activeSide) return;
+    this.sessionTelemetry[this.activeSide] = structuredClone(summary);
+    this.pushTelemetry();
+  }
+
+  recordRaceMetric(metric: unknown): void {
+    if (!this.engine || !this.activeSide) return;
+    const sectors = this.raceSectors[this.activeSide] ?? [];
+    this.raceSectors[this.activeSide] = [...sectors, structuredClone(metric)].slice(-100);
+    this.pushTelemetry();
+  }
+
+  private pushTelemetry(): void {
+    if (!this.engine || !this.activeSide) return;
+    const session = this.sessionTelemetry[this.activeSide];
+    const raceSectors = this.raceSectors[this.activeSide];
+    if (session !== undefined || raceSectors?.length) {
+      this.engine.recordTelemetry(this.activeSide, { session, raceSectors: raceSectors ?? [] });
+    }
+  }
+
+  // ---- voice ----
+
+  private async startListening(): Promise<void> {
+    if (!this.status?.transcriber) {
+      this.options.toast('MacWhisper not detected · voice off, buttons still work', 6000);
+      return;
+    }
+    this.mic ??= new UtteranceRecorder({
+      onUtterance: (blob) => { void this.handleUtterance(blob); },
+      onState: (state) => { this.micState = state; this.renderHud(); },
+    });
+    try {
+      await this.mic.start();
+    } catch (error) {
+      this.options.toast(
+        `microphone unavailable: ${error instanceof Error ? error.message : String(error)} · voice off`, 7000,
+      );
+    }
+  }
+
+  private stopListening(): void {
+    this.mic?.dispose();
+    this.mic = null;
+    this.micState = 'off';
+  }
+
+  private async handleUtterance(blob: Blob): Promise<void> {
+    this.transcribing += 1;
+    this.renderHud();
+    try {
+      const transcript = await labApi.transcribe(blob);
+      const command = parseLabUtterance(transcript);
+      if (command) {
+        this.addActivity(`voice: “${transcript}” → ${command.kind}`);
+        this.runVoiceCommand(command);
+      } else if (this.engine) {
+        this.engine.addNote(this.activeSide ?? 'comparison', transcript);
+        this.addActivity(`note (${this.activeSide ?? 'general'}): ${transcript.slice(0, 80)}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/empty/i.test(message)) this.options.toast(`voice note failed: ${message}`, 6000);
+    } finally {
+      this.transcribing = Math.max(0, this.transcribing - 1);
+      this.renderHud();
+      if (this.panel.classList.contains('open')) this.render();
+    }
+  }
+
+  private runVoiceCommand(command: LabVoiceCommand): void {
+    switch (command.kind) {
+      case 'toggle': this.toggleSide(); break;
+      case 'next-model': this.nextModel(); break;
+      case 'next-test': this.nextTest(); break;
+      case 'verdict': this.verdict(command.verdict); break;
+      case 'undo': this.undo(); break;
+      case 'pause': this.mic?.pause(); this.options.toast('listening paused · say nothing until you resume from the panel', 5000); break;
+      case 'resume': this.mic?.resume(); break;
+      case 'maneuver': this.showManeuver(); break;
+    }
+  }
+
+  private flushNoteDraft(): void {
+    const draft = this.noteDraft.trim();
+    if (draft && this.engine) {
+      this.engine.addNote(this.activeSide ?? 'comparison', draft);
+      this.addActivity(`typed note: ${draft.slice(0, 80)}`);
+    }
+    this.noteDraft = '';
+  }
+
+  // ---- rendering ----
+
+  open(): void {
+    this.options.onOpen();
+    this.panel.classList.add('open');
+    this.render();
+  }
+
+  close(): void {
+    this.panel.classList.remove('open');
+  }
+
+  private modelLabel(id: string): string {
+    return this.options.getModels().find((model) => model.id === id)?.label ?? id;
+  }
+
+  private renderHud(): void {
+    if (!this.engine) {
+      const accepted = this.serverState?.accepted[this.options.getActiveModelId()];
+      if (accepted) {
+        this.hud.replaceChildren(
+          el('span', 'lab-hud-heading', `LAB PHYSICS · ROUND ${accepted.round}`),
+          el('span', 'lab-hud-controls', 'accepted physics active · click to open the lab'),
+        );
+        this.hud.classList.add('open');
+      } else {
+        this.hud.classList.remove('open');
+      }
+      return;
+    }
+    const view = this.engine.view();
+    const phase = view.phase === 'composite'
+      ? `COMBINED ${view.stepNumber}/${view.stepCount}`
+      : `TRIAL ${view.stepNumber}/${view.stepCount}`;
+    const mic = this.transcribing
+      ? 'MIC ◌ transcribing'
+      : this.micState === 'hearing' ? 'MIC ● hearing'
+        : this.micState === 'idle' ? 'MIC ○ listening'
+          : this.micState === 'paused' ? 'MIC ∅ paused' : 'MIC OFF';
+    const heading = el('span', 'lab-hud-heading',
+      `R${view.round} · ${phase} · ${this.modelLabel(view.modelId).toUpperCase()} (${view.modelNumber}/${view.modelCount})`);
+    const focus = el('span', 'lab-hud-focus',
+      this.pendingModelId ? `SWITCHING MODEL…` : `FLYING ${this.activeSide ?? '—'} · flown: ${view.flown.join(' ') || 'none'}`);
+    const prompt = el('span', `lab-hud-prompt${this.hudPromptVisible ? ' visible' : ''}`, `TRY · ${view.maneuver}`);
+    const controls = el('span', 'lab-hud-controls',
+      `${mic} · SPACE/RADIO switch A/B · M next drone · ${LAB_VOICE_HELP}`);
+    this.hud.replaceChildren(heading, focus, prompt, controls);
+    this.hud.classList.add('open');
+  }
+
+  private render(): void {
+    this.renderHud();
+    this.panel.replaceChildren(this.engine ? this.renderActivePanel() : this.renderIdlePanel());
+  }
+
+  private renderHead(title: string, subtitle: string): HTMLElement {
+    const head = el('div', 'lab-head');
+    const left = el('div');
+    left.append(el('b', '', title), el('span', '', subtitle));
+    const close = button('×', () => this.close());
+    close.id = 'lab-close';
+    close.setAttribute('aria-label', 'Close Physics Lab');
+    head.append(left, close);
+    return head;
+  }
+
+  private renderActivity(): HTMLElement {
+    const list = el('div', 'lab-activity');
+    for (const event of [...this.activity].reverse().slice(0, 12)) {
+      list.append(el('div', '', `${event.at.slice(11, 19)} · ${event.message}`));
+    }
+    return list;
+  }
+
+  private renderIdlePanel(): HTMLElement {
+    const root = el('div');
+    root.append(this.renderHead('PHYSICS LAB', 'blind A/B physics discovery'));
+
+    const status = el('div', `lab-status${this.status?.transcriber && this.status.strategist ? ' ready' : ''}`);
+    status.append(
+      el('b', '', this.status
+        ? `voice ${this.status.transcriber ? 'ready' : 'missing (MacWhisper)'} · strategist ${this.status.strategist ? `${this.status.strategist} · ${this.status.strategistModel}` : 'missing'}`
+        : 'lab bridge unavailable (dev server only)'),
+      el('span', '', 'Each trial: baseline vs one sealed tweak, flown on every model. Space/radio switches A/B live. M jumps to the next model (reset, disarmed). Verdicts by voice or buttons.'),
+    );
+    root.append(status);
+
+    if (this.unsavedJournal) {
+      root.append(button(`RETRY SAVING ROUND ${this.unsavedJournal.round} JOURNAL`, () => { void this.retrySaveJournal(); }, 'lab-primary'));
+    }
+
+    const nextRound = (this.serverState?.lastCompletedRound ?? 0) + 1;
+    const plan = this.serverState?.nextPlan;
+    if (this.serverState?.checkpoint) {
+      root.append(button(
+        `RESUME ROUND ${(this.serverState.checkpoint.journal as LabRoundJournal | undefined)?.round ?? ''}`.trim(),
+        () => { void this.resumeRound(); }, 'lab-primary',
+      ));
+    }
+    root.append(button(
+      plan
+        ? `START ROUND ${nextRound} · ${plan.trials.length} STRATEGIST TRIALS`
+        : `START ROUND ${nextRound} · DEFAULT TRIALS`,
+      () => { void this.startRound(); }, 'lab-primary',
+    ));
+
+    if (plan) {
+      const card = el('div', 'lab-interpretation');
+      card.append(el('b', '', `strategist plan · ${this.serverState?.nextPlanMeta?.model ?? ''}`));
+      card.append(el('div', '', plan.summary ?? ''));
+      for (const question of plan.questionsForPilot ?? []) card.append(el('div', '', `❓ ${question}`));
+      root.append(card);
+    } else if (this.status?.strategist && !this.planPending) {
+      const actions = el('div', 'lab-note-actions');
+      actions.append(button('ASK STRATEGIST FOR A PLAN', () => { void this.requestNextPlan(nextRound); }));
+      root.append(actions);
+    }
+    if (this.planPending) root.append(el('div', 'lab-question', 'strategist is thinking…'));
+
+    if (this.devSuggestions.length) {
+      const card = el('div', 'lab-interpretation');
+      card.append(el('b', '', 'strategist suggestions for the developer'));
+      for (const suggestion of this.devSuggestions.slice(0, 4)) {
+        card.append(el('div', '', `• ${suggestion.proposal}`));
+      }
+      root.append(card);
+    }
+
+    const accepted = Object.entries(this.serverState?.accepted ?? {});
+    if (accepted.length) {
+      const card = el('div', 'lab-maneuver');
+      card.append(el('b', '', 'ACCEPTED PHYSICS (applied in free flight)'));
+      for (const [modelId, entry] of accepted) {
+        const row = el('div', 'lab-note-actions');
+        row.append(
+          el('span', '', `${this.modelLabel(modelId)} · round ${entry.round}`),
+          button('revert to stock', () => { void this.revertAccepted(modelId); }),
+        );
+        card.append(row);
+      }
+      root.append(card);
+    }
+
+    root.append(this.renderActivity());
+    return root;
+  }
+
+  private renderActivePanel(): HTMLElement {
+    const engine = this.engine!;
+    const view = engine.view();
+    const root = el('div');
+    root.append(this.renderHead(
+      view.phase === 'composite' ? 'COMBINED VALIDATION' : `TRIAL ${view.stepNumber} OF ${view.stepCount}`,
+      `round ${view.round} · ${this.modelLabel(view.modelId)} (${view.modelNumber}/${view.modelCount})`,
+    ));
+    root.append(el('div', 'lab-question', view.phase === 'composite'
+      ? 'A/B = everything this model liked vs the physics it started the round with.'
+      : 'One side is baseline, one carries a sealed tweak. Which feels more like a real quad?'));
+    const maneuver = el('div', 'lab-maneuver');
+    maneuver.append(el('b', '', 'FLY THE SAME TEST ON BOTH'), document.createTextNode(view.maneuver));
+    root.append(maneuver);
+
+    const candidates = el('div', 'lab-candidates');
+    for (const side of ['A', 'B'] as const) {
+      const flown = view.flown.includes(side);
+      const node = button('', () => this.loadSide(side, true), flown ? 'flown' : '');
+      node.append(el('b', '', side), el('span', '', this.activeSide === side ? 'FLYING' : flown ? 'FLOWN' : 'LOAD'));
+      candidates.append(node);
+    }
+    root.append(candidates);
+
+    const votes = el('div', 'lab-votes');
+    votes.append(
+      button('A BETTER', () => this.verdict('A')),
+      button('B BETTER', () => this.verdict('B')),
+      button('SAME', () => this.verdict('same')),
+      button('NEITHER', () => this.verdict('neither')),
+    );
+    root.append(votes);
+
+    const nav = el('div', 'lab-note-actions');
+    nav.append(
+      button(`M · NEXT DRONE (${view.pendingModels.length - 1 > 0 ? `${view.pendingModels.length - 1} waiting` : 'wraps'})`, () => this.nextModel()),
+      button('NEXT TEST · SKIP REMAINING MODELS', () => this.nextTest()),
+      button('UNDO', () => this.undo()),
+    );
+    root.append(nav);
+
+    const noteField = el('label', 'lab-field', 'PILOT NOTE (voice notes are captured automatically)');
+    const textarea = el('textarea');
+    textarea.value = this.noteDraft;
+    textarea.placeholder = 'Optional typed note — tagged to the side you are flying…';
+    textarea.addEventListener('input', () => { this.noteDraft = textarea.value; });
+    noteField.append(textarea);
+    root.append(noteField);
+
+    const micRow = el('div', 'lab-note-actions');
+    if (this.mic) {
+      micRow.append(
+        el('span', '', this.micState === 'paused' ? 'listening paused' : `listening (${this.micState})`),
+        this.micState === 'paused'
+          ? button('RESUME LISTENING', () => { this.mic?.resume(); this.render(); })
+          : button('PAUSE LISTENING', () => { this.mic?.pause(); this.render(); }),
+      );
+    } else {
+      micRow.append(el('span', '', 'voice off · MacWhisper not available'));
+    }
+    root.append(micRow);
+
+    const foot = el('div', 'lab-foot');
+    foot.append(button('END ROUND · DISCARD REMAINING', () => this.endRound(true)));
+    root.append(foot);
+    root.append(this.renderActivity());
+    return root;
+  }
+}

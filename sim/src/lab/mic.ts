@@ -139,7 +139,7 @@ export class UtteranceRecorder {
     recorder.start(250);
   }
 
-  private pollVad(samples: Uint8Array): void {
+  private pollVad(samples: Uint8Array<ArrayBuffer>): void {
     if (!this.analyser || this.state === 'paused' || this.state === 'off') return;
     if (!this.recorder || this.recorder.state !== 'recording') return;
     this.analyser.getByteTimeDomainData(samples);
