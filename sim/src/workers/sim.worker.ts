@@ -36,6 +36,7 @@ import {
   DEFAULT_BATTERY_MODE, sanitizeBatteryMode, type BatteryMode,
 } from '../physics/battery-mode';
 import { PhysicsEvidenceTraceRecorder } from '../experiments/physics-evidence-trace';
+import { LiveBlackboxStream } from '../fc/blackbox-stream';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
@@ -87,6 +88,9 @@ let evidenceRecorder: PhysicsEvidenceTraceRecorder | null = null;
 let evidenceStartUs = 0;
 let evidenceStepCounter = 0;
 let evidenceArmedStepCounter = 0;
+const liveBlackbox = new LiveBlackboxStream(`${Date.now().toString(36)}`);
+let blackboxNextPollMs = 0;
+let blackboxStreamError = false;
 let sourceCourse: CourseItem[] = cloneCourse(COURSE);
 let sourceAuthoredRace: AuthoredRace | null = null;
 let sourceTrackName = 'Default GP';
@@ -553,6 +557,22 @@ function sessionSummary(): object {
   };
 }
 
+function emitBlackboxChunk(final = false): void {
+  if (!loop || blackboxStreamError) return;
+  try {
+    const packet = liveBlackbox.poll(activeProfileId, loop.bf, final);
+    if (!packet) return;
+    post({
+      type: 'blackbox-stream',
+      ...packet,
+      data: packet.data.buffer,
+    });
+  } catch (error) {
+    blackboxStreamError = true;
+    post({ type: 'status', text: `Blackbox stream paused: ${String(error)}` });
+  }
+}
+
 function tick(): void {
   if (!loop || !ctrl) return;
   const now = performance.now();
@@ -794,7 +814,17 @@ function tick(): void {
 
   // disarm edge → emit tuning session summary
   const armedNow = loop.fcPowered && loop.bf.armed;
+  if (!armedPrev && armedNow) {
+    liveBlackbox.begin(activeProfileId);
+    blackboxNextPollMs = 0;
+    blackboxStreamError = false;
+  }
+  if (armedNow && now >= blackboxNextPollMs) {
+    emitBlackboxChunk();
+    blackboxNextPollMs = now + 250;
+  }
   if (armedPrev && !armedNow) {
+    emitBlackboxChunk(true);
     post({ type: 'telemetry-session', summary: sessionSummary() });
     void idbSet(EEPROM_KEY, loop.bf.readEeprom());
     resetSessionStats();

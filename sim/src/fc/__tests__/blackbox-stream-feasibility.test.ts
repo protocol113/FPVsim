@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Betaflight, StateIndex } from '../betaflight';
+import { LiveBlackboxStream } from '../blackbox-stream';
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore - generated Emscripten module has no declarations
@@ -53,14 +54,10 @@ describe('live virtual Blackbox stream feasibility', () => {
     expect(bf.armed).toBe(true);
     setRc(bf, 1450, true);
     fly(bf, 500);
-    const fs = (bf as unknown as { mod: { FS: {
-      readdir(path: string): string[];
-      readFile(path: string): Uint8Array;
-    } } }).mod.FS;
-    const rootFiles = fs.readdir('/');
-    const name = rootFiles.find((entry) => /^LOG\d{5}\.BF$/.test(entry));
-    expect(name).toMatch(/^LOG\d{5}\.BF$/);
-    const first = fs.readFile(`/${name}`);
+    const firstLog = bf.readLatestBlackbox();
+    expect(firstLog?.name).toMatch(/^LOG\d{5}\.BF$/);
+    const name = firstLog!.name;
+    const first = firstLog!.data;
     expect(first.length).toBeGreaterThan(1_000);
     const readable = new TextDecoder('utf-8', { fatal: false }).decode(first);
     expect(readable).toContain('H Product:Blackbox flight data recorder');
@@ -68,6 +65,11 @@ describe('live virtual Blackbox stream feasibility', () => {
     expect(readable).toContain('axisP[0]');
     expect(readable).toContain('gyroADC[0]');
     expect(readable).toContain('motor[0]');
+    const live = new LiveBlackboxStream('test-boot');
+    live.begin('justin-5');
+    const initialPacket = live.poll('justin-5', bf);
+    expect(initialPacket).toMatchObject({ offset: 0, sourceId: 'justin-5', final: false });
+    expect(initialPacket!.summary.frames).toBeGreaterThan(100);
 
     bf.state[StateIndex.GYRO_ROLL] = 2.4;
     bf.state[StateIndex.GYRO_PITCH] = -1.1;
@@ -75,10 +77,19 @@ describe('live virtual Blackbox stream feasibility', () => {
     bf.state[StateIndex.GYRO_ROLL] = -1.8;
     bf.state[StateIndex.GYRO_PITCH] = 0.7;
     fly(bf, 375);
-    const second = fs.readFile(`/${name}`);
+    const second = bf.readLatestBlackbox()!.data;
     expect(second.length).toBeGreaterThan(first.length);
     expect(second.subarray(0, first.length)).toEqual(first);
-    const appended = second.subarray(first.length);
+    const delta = bf.readLatestBlackboxChunk(name, first.length);
+    expect(delta).toMatchObject({ name, offset: first.length, size: second.length });
+    const appended = delta!.data;
+    expect(appended).toEqual(second.subarray(first.length));
+    const streamed = live.poll('justin-5', bf, true);
+    expect(streamed).toMatchObject({ offset: first.length, size: second.length, final: true });
+    expect(streamed!.data).toEqual(appended);
+    expect(streamed!.summary.frames).toBeGreaterThan(100);
+    expect(streamed!.summary.ranges['gyroADC[0]'].max)
+      .toBeGreaterThan(streamed!.summary.ranges['gyroADC[0]'].min);
     const uniquePayloadBytes = new Set(appended).size;
     const nonZeroPayloadBytes = appended.reduce((count, byte) => count + Number(byte !== 0), 0);
     expect(uniquePayloadBytes).toBeGreaterThan(32);

@@ -1500,7 +1500,7 @@ function buildPanel(): void {
     <label>drill <select id="p-training-mode"><option value="off">Off</option><option value="precision">Gate precision · 20</option><option value="consistency">Lap consistency · 5</option></select></label>
     <div id="p-training-status" style="color:#8fbf8f"></div>
     <h3>blackbox</h3>
-    <button id="p-bbl">Download latest .BFL</button>
+    <button id="p-bbl">Download latest .BF</button>
     <h3>impact playback</h3>
     <div>
       <button id="p-test-arm">arm/disarm test</button>
@@ -2013,6 +2013,49 @@ let evidenceTracePending: {
   timer: ReturnType<typeof setTimeout>;
 } | null = null;
 
+async function persistLiveBlackbox(msg: {
+  streamId: string;
+  sourceId: string;
+  name: string;
+  offset: number;
+  size: number;
+  final: boolean;
+  data: ArrayBuffer;
+  summary: unknown;
+}): Promise<void> {
+  const query = new URLSearchParams({
+    stream: msg.streamId,
+    source: msg.sourceId,
+    name: msg.name,
+    offset: String(msg.offset),
+    size: String(msg.size),
+    final: msg.final ? '1' : '0',
+  });
+  try {
+    const response = await fetch(`/__tuning/blackbox?${query}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-FPVsim-Blackbox-Summary': JSON.stringify(msg.summary),
+      },
+      body: msg.data,
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    if (msg.final && result.file) toast(`Blackbox saved: ${result.file}`, 4500);
+  } catch {
+    // Static builds have no local tuning bridge. The complete log remains in
+    // Betaflight MEMFS and is still available through the download control.
+  }
+}
+
+let liveBlackboxPersistQueue: Promise<void> = Promise.resolve();
+function queueLiveBlackbox(msg: Parameters<typeof persistLiveBlackbox>[0]): void {
+  // Preserve byte-offset order even if one local POST takes longer than the
+  // next 250 ms worker poll.
+  liveBlackboxPersistQueue = liveBlackboxPersistQueue.then(() => persistLiveBlackbox(msg));
+}
+
 function beginEvidenceTrace(durationMs: number): Promise<import('./experiments/physics-evidence-trace').PhysicsEvidenceTrace> {
   if (evidenceTracePending) {
     clearTimeout(evidenceTracePending.timer);
@@ -2296,6 +2339,8 @@ worker.onmessage = (e) => {
     a.click();
     URL.revokeObjectURL(a.href);
     toast(`blackbox: ${msg.name}`);
+  } else if (msg?.type === 'blackbox-stream' && msg.data instanceof ArrayBuffer) {
+    queueLiveBlackbox(msg);
   } else if (msg?.type === 'telemetry-session') {
     physicsLab.recordTelemetry(msg.summary);
     void fetch('/__tuning/telemetry', {

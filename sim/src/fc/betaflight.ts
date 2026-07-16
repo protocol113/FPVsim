@@ -69,6 +69,10 @@ interface BfModule {
     writeFile(path: string, data: Uint8Array): void;
     analyzePath(path: string): { exists: boolean };
     readdir(path: string): string[];
+    stat(path: string): { size: number };
+    open(path: string, flags: string): unknown;
+    read(stream: unknown, buffer: Uint8Array, offset: number, length: number, position: number): number;
+    close(stream: unknown): void;
   };
 }
 
@@ -237,14 +241,47 @@ export class Betaflight {
     return this.mod.FS.readFile('/eeprom.bin');
   }
 
-  /** Newest virtual blackbox log (LOGnnnnn.BFL on MEMFS), if any. */
+  /** Newest virtual Blackbox log on MEMFS, if any. */
   readLatestBlackbox(): { name: string; data: Uint8Array } | null {
     const logs = this.mod.FS.readdir('/')
-      .filter((f) => /^LOG\d{5}\.BFL$/.test(f))
+      .filter((f) => /^LOG\d{5}\.BF(?:L)?$/.test(f))
       .sort();
     if (!logs.length) return null;
     const name = logs[logs.length - 1];
     return { name, data: this.mod.FS.readFile('/' + name) };
+  }
+
+  /** Read only bytes appended since the caller's last cursor. A new log name
+   * resets the offset to zero, allowing an arm/model switch to begin a clean
+   * stream without losing its header. */
+  readLatestBlackboxChunk(
+    previousName: string | null,
+    previousOffset: number,
+  ): { name: string; offset: number; size: number; data: Uint8Array } | null {
+    const logs = this.mod.FS.readdir('/')
+      .filter((file) => /^LOG\d{5}\.BF(?:L)?$/.test(file))
+      .sort();
+    if (!logs.length) return null;
+    const name = logs[logs.length - 1];
+    const path = `/${name}`;
+    const size = this.mod.FS.stat(path).size;
+    const offset = name === previousName && previousOffset <= size ? previousOffset : 0;
+    const data = new Uint8Array(Math.max(0, size - offset));
+    if (data.length) {
+      const stream = this.mod.FS.open(path, 'r');
+      try {
+        let read = 0;
+        while (read < data.length) {
+          const count = this.mod.FS.read(stream, data, read, data.length - read, offset + read);
+          if (count <= 0) break;
+          read += count;
+        }
+        if (read !== data.length) throw new Error(`short Blackbox read: ${read}/${data.length}`);
+      } finally {
+        this.mod.FS.close(stream);
+      }
+    }
+    return { name, offset, size, data };
   }
 
   // ---- serial / CLI ----

@@ -38,6 +38,7 @@ function tuningBridge(): Plugin {
   const tuningDir = path.resolve(__dirname, '../tuning');
   const paramsPath = path.join(tuningDir, 'params.json');
   const telemetryDir = path.join(tuningDir, 'telemetry');
+  const blackboxDir = path.join(telemetryDir, 'blackbox');
 
   function readParams(): object | null {
     try {
@@ -51,6 +52,7 @@ function tuningBridge(): Plugin {
     name: 'fpvsim-tuning-bridge',
     configureServer(server: ViteDevServer) {
       fs.mkdirSync(telemetryDir, { recursive: true });
+      fs.mkdirSync(blackboxDir, { recursive: true });
       if (!fs.existsSync(paramsPath)) {
         fs.writeFileSync(
           paramsPath,
@@ -106,6 +108,71 @@ function tuningBridge(): Plugin {
           } catch (err) {
             res.statusCode = 400;
             res.end(JSON.stringify({ ok: false, error: String(err) }));
+          }
+        });
+      });
+
+      server.middlewares.use('/__tuning/blackbox', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end();
+          return;
+        }
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        const streamId = url.searchParams.get('stream') ?? '';
+        const sourceId = url.searchParams.get('source') ?? '';
+        const sourceName = url.searchParams.get('name') ?? '';
+        const offset = Number(url.searchParams.get('offset'));
+        const reportedSize = Number(url.searchParams.get('size'));
+        const final = url.searchParams.get('final') === '1';
+        if (!/^[a-zA-Z0-9_-]{1,120}$/.test(streamId)
+          || !/^[a-zA-Z0-9_-]{1,80}$/.test(sourceId)
+          || !/^LOG\d{5}\.BF(?:L)?$/.test(sourceName)
+          || !Number.isSafeInteger(offset) || offset < 0
+          || !Number.isSafeInteger(reportedSize) || reportedSize < offset) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ ok: false, error: 'invalid Blackbox stream metadata' }));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let byteLength = 0;
+        req.on('data', (chunk: Buffer) => {
+          byteLength += chunk.length;
+          if (byteLength <= 4 * 1024 * 1024) chunks.push(chunk);
+        });
+        req.on('end', () => {
+          try {
+            if (byteLength > 4 * 1024 * 1024) throw new Error('Blackbox chunk exceeds 4 MiB');
+            const data = Buffer.concat(chunks);
+            if (offset + data.length !== reportedSize) throw new Error('Blackbox chunk size mismatch');
+            const file = path.join(blackboxDir, `blackbox-${streamId}.BF`);
+            const existingSize = fs.existsSync(file) ? fs.statSync(file).size : 0;
+            if (offset === 0) fs.writeFileSync(file, data);
+            else {
+              if (existingSize !== offset) throw new Error(`Blackbox stream offset mismatch: ${existingSize} != ${offset}`);
+              fs.appendFileSync(file, data);
+            }
+            let summary: unknown = null;
+            const summaryHeader = req.headers['x-fpvsim-blackbox-summary'];
+            if (typeof summaryHeader === 'string' && summaryHeader.length <= 16_384) {
+              try { summary = JSON.parse(summaryHeader); } catch { /* preserve raw log even if summary is malformed */ }
+            }
+            const metadataFile = path.join(blackboxDir, `blackbox-${streamId}.jsonl`);
+            fs.appendFileSync(metadataFile, `${JSON.stringify({
+              at: new Date().toISOString(), sourceId, sourceName, offset,
+              bytes: data.length, size: reportedSize, final, summary,
+            })}\n`);
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({
+              ok: true,
+              file: `tuning/telemetry/blackbox/${path.basename(file)}`,
+              metadata: `tuning/telemetry/blackbox/${path.basename(metadataFile)}`,
+              bytes: reportedSize,
+              final,
+            }));
+          } catch (error) {
+            res.statusCode = 409;
+            res.end(JSON.stringify({ ok: false, error: String(error) }));
           }
         });
       });

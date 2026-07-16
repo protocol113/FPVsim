@@ -297,6 +297,19 @@ Each `session-<n>.json`: timestamp, flight duration, full param snapshot,
 `hoverThrottlePct` (mean throttle while altitude-stable — compare to the
 28–35% target band).
 
+## Live Betaflight Blackbox evidence
+
+While the development server is running, every armed flight automatically
+streams the active native Betaflight controller's newly appended log bytes to
+`tuning/telemetry/blackbox/blackbox-<session>.BF`. The matching `.jsonl` file
+contains 250 ms envelopes for decoded gyro, PID, RC, motor, voltage, and
+current fields, tagged with aircraft/controller and exact byte offsets. A
+mid-flight aircraft switch begins a separately tagged stream. Disarming flushes
+the final bytes; no panel action is required.
+
+Static builds keep the complete log in Betaflight's browser MEMFS. Use
+CONFIG → **Download latest .BF** when no local tuning bridge is available.
+
 ## Reference numbers (defaults)
 
 Hover ≈ 30% throttle · punch-out spool τ ≈ 15 ms · full-stick roll = 670°/s
