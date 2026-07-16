@@ -8,6 +8,21 @@
       "port": 5173
     },
     {
+      "name": "fpvsim-dev-lab-worktree",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--prefix",
+        "/Volumes/BERNIES DRIVE/Apps/FPVsim/.claude/worktrees/physics-lab-v2/sim",
+        "--",
+        "--port",
+        "5176",
+        "--strictPort"
+      ],
+      "port": 5176
+    },
+    {
       "name": "fpvsim-dev-ui-worktree",
       "runtimeExecutable": "npm",
       "runtimeArgs": [

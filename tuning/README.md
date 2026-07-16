@@ -6,79 +6,58 @@ changed, no reload, no re-arm) → fly again. Telemetry lands in
 `tuning/telemetry/session-<n>.json` on every disarm (flight stats + the exact
 params in force), so the agent can verify effects objectively.
 
-## Blind adaptive experiment mode
+## Physics Lab — blind trial rounds (v2)
 
-Open **FLY → PHYSICS LAB** for rapid A/B discovery without editing
-`params.json` between flights. Five bounded families are available:
+Open **FLY → PHYSICS LAB**. A **round** is a short list of blind trials (2–5)
+authored by the strategist. In each trial one side is the current baseline and
+the other is the baseline plus ONE minimal sealed tweak (1–3 knobs); the pilot
+never sees the hypothesis or which side carries the tweak. Every trial is flown
+on every drone model, with a per-model verdict, and the tweak side is
+re-randomized per model so nothing learned on one airframe unblinds the next.
 
-- Momentum & corner bite
-- Motor response & punch
-- Rotational weight & arrest
-- Battery sag & recovery
-- Propwash onset & character
+Controls while a round is live:
 
-Each family begins with one-factor symmetric brackets so early results remain
-identifiable. After every factor has been bracketed once, the engine uses
-simultaneous random ± directions (an episodic SPSA/extremum-seeking pattern) so
-one A/B comparison informs the whole small family. Strong/slight preferences
-move the center by different learning rates; SAME shrinks the bracket toward
-the pilot's just-noticeable difference; NEITHER records rejection without
-pretending either candidate is an improvement. Every sixth round silently
-repeats an earlier bracket with new A/B assignment and records consistency.
+- **Space / calibrated radio switch** — live A/B toggle, flight state preserved.
+- **M** — next drone model: reset to start position, disarmed, same blind pair
+  re-projected onto that model's own baseline (tweaks are relative changes).
+- **Voice** is a **command channel**: "switch", "next drone", "verdict A/B",
+  "same", "neither", "take note", "next test", "undo", "maneuver", "pause
+  listening". Speech that isn't a command is discarded. Commands run on the
+  browser's streaming recognizer (sub-second; command phrases may reach the
+  browser's speech service — set localStorage `fpvsim-lab-voice-engine` to
+  `whisper` to force the slower fully-local loop, or `fpvsim-lab-voice-local`
+  to `1` to try Chrome's experimental on-device recognition). Say **"take
+  note"** to dictate — dictation is recorded as one clip, attached instantly
+  from the streaming text, archived + transcribed locally by MacWhisper, and
+  closed by **"end note"** (fuzzy-matched; a trailing "end note" is stripped
+  from the note text) or auto-saved after a long silence. Every command has a
+  panel-button equivalent; voice is never required to advance.
+- Verdicts: **A/B better** (that side felt more real), **same** (tweak
+  imperceptible), **neither** (both feel wrong — the baseline itself is off in
+  this regime; high-value signal for the strategist).
 
-Use **Evidence** protocol for decisions that should update confidence: it
-counterbalances which anonymous label is flown first, runs one concealed A/A
-calibration comparison per five-family campaign, pauses metric collection for
-1.5 seconds after each switch, and pairs proving-ground sectors by maneuver.
-Use **Feel** protocol for rapid hypothesis generation where unmatched course
-position and switch transients are acceptable.
+After the trials, each model that liked at least one tweak flies a blind
+**combined validation**: its liked tweaks together vs its round-start baseline.
+Winners become that model's **accepted physics** — saved per model, applied
+automatically in free flight (HUD badge shows the round), revertible from the
+idle panel. Damage and crash physics are off during rounds; the pack is
+infinite except in trials that touch battery knobs, which run a fresh
+realistic pack.
 
-Candidate values and knob identities are sealed in the flying UI. Space or the
-calibrated radio control switches A/B in place without disarming or resetting.
-M switches among prewarmed native Betaflight/aircraft profiles while preserving
-the shared position, attitude, linear/angular velocity, and battery charge.
-Standalone **“switch physics”** and **“next drone”** flight utterances invoke the
-same actions after local MacWhisper transcription; longer utterances remain
-ordinary tagged notes. Disarm telemetry is attached to the
-active anonymous candidate. Journals under `tuning/experiments/` contain the
-baseline, every sealed pair, raw transcript, AI interpretation, explicit pilot
-decision, telemetry, adaptive center and hidden-repeat consistency result.
+Storage lives in `tuning/lab/`: `journals/` (full round record — plan,
+hypotheses, per-model verdicts, notes, telemetry), `plans/` (strategist
+artifacts), `state.json` (accepted physics per model + mid-round resume
+checkpoint), `audio/` (voice notes + transcripts). A round interrupted by a
+reload resumes from the checkpoint.
 
-After the five families and combined validation, the authenticated GPT-5.6 Sol
-strategist runs the versioned **Reality Convergence** prompt. It may either
-approve the next bounded five-family round or stop it with one blocking evidence
-request. Each saved strategy separates:
-
-- the provisional flight plan;
-- the smallest pilot/data/instrumentation request that changes a decision;
-- testable engine-development recommendations for the primary development model;
-- bounded prior-art research questions for optional Luna retrieval; and
-- a carried-forward hypothesis ledger with calibrated evidence status.
-
-`collect-evidence-first` strategies do not start a provisional mutation round.
-The idle Physics Lab panel can launch the exact requested capture, save its
-telemetry and note, and re-run the strategist against that additional evidence.
-The worker's instrumentation path waits until the aircraft is armed, excludes
-the first 1.5 seconds, and records a bounded 1 kHz synchronized trace for up to
-10 seconds. Its channel manifest covers gyro input and Betaflight pre/post
-filter output, analytic vibration, motor command/RPM, phase current/clamping,
-and propwash torque/thrust. The trace is losslessly Float32/base64 packed, and
-its `unavailableChannels` field discloses requested signals the current WASM
-bridge cannot provide (axis PID terms today).
-Old journals remain runnable: strategies without a mode retain their original
-next-round behavior. Strategy files record the source round, generation time,
-requested model, Codex version, prompt/schema hashes, platform, and
-`promptVersion` so prompt changes can
-be replayed against saved rounds and evaluated instead of judged by wording.
-
-**VOICE NOTE** records a short browser audio clip. The dev server invokes the
-local MacWhisper `mw transcribe` command; no cloud transcription is used. The
-transcript is then classified/extracted by Apple's on-device Foundation Model
-on macOS 26. The model never sees the sealed parameter values. Hands-free mode
-stages a sufficiently confident explicit verdict for three seconds, with Esc
-cancel and one-step journal-backed undo; low-confidence or one-candidate notes
-cannot advance. **Finish & restore baseline** reapplies the exact session baseline
-before resetting the aircraft.
+The **strategist** is the local `claude` CLI running `claude-fable-5`
+(fallback: Codex CLI; override with `FPVSIM_LAB_STRATEGIST=claude|codex|off`
+and `FPVSIM_LAB_STRATEGIST_MODEL`). At round end it reads the journals and
+returns the next round's trials plus `devSuggestions` (engine gaps for the
+developer) and up to two feel questions for the pilot. Output is validated
+against the knob catalog's hard bounds with one corrective retry; if no
+strategist is available the lab falls back to a built-in default round, so it
+works offline.
 
 `params.json` is a **partial override** of the built-in defaults in
 `sim/src/physics/params.ts`. Only put keys you want to change. Invalid JSON is

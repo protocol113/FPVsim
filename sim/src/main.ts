@@ -56,7 +56,7 @@ import {
   resolveAircraftParams,
 } from './physics/aircraft';
 import type { PhysicsParams } from './physics/params';
-import { PhysicsLab } from './experiments/physics-lab-ui';
+import { PhysicsLab } from './lab/ui';
 import {
   DAMAGE_PRESETS, damagePresetFor, sanitizeDamagePolicy, type DamagePolicy, type DamagePresetId,
 } from './physics/damage-policy';
@@ -2007,12 +2007,6 @@ const pidValues: Record<string, number> = {};
 let rateReadPending = false;
 let ratesAreActual = false;
 const rateValues: Record<string, number> = {};
-let evidenceTracePending: {
-  resolve: (trace: import('./experiments/physics-evidence-trace').PhysicsEvidenceTrace) => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
-} | null = null;
-
 async function persistLiveBlackbox(msg: {
   streamId: string;
   sourceId: string;
@@ -2054,22 +2048,6 @@ function queueLiveBlackbox(msg: Parameters<typeof persistLiveBlackbox>[0]): void
   // Preserve byte-offset order even if one local POST takes longer than the
   // next 250 ms worker poll.
   liveBlackboxPersistQueue = liveBlackboxPersistQueue.then(() => persistLiveBlackbox(msg));
-}
-
-function beginEvidenceTrace(durationMs: number): Promise<import('./experiments/physics-evidence-trace').PhysicsEvidenceTrace> {
-  if (evidenceTracePending) {
-    clearTimeout(evidenceTracePending.timer);
-    evidenceTracePending.reject(new Error('evidence trace was replaced by a newer capture'));
-  }
-  worker.postMessage({ type: 'physics-evidence-trace-start', durationMs });
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (!evidenceTracePending) return;
-      evidenceTracePending = null;
-      reject(new Error('evidence trace timed out'));
-    }, 5 * 60_000);
-    evidenceTracePending = { resolve, reject, timer };
-  });
 }
 
 // ---------------- worker messages ----------------
@@ -2351,11 +2329,6 @@ worker.onmessage = (e) => {
       .then((r) => r.json())
       .then((r) => r?.file && toast(`telemetry saved: ${r.file}`))
       .catch(() => {});
-  } else if (msg?.type === 'physics-evidence-trace' && evidenceTracePending) {
-    const pending = evidenceTracePending;
-    evidenceTracePending = null;
-    clearTimeout(pending.timer);
-    pending.resolve(msg.trace);
   }
 };
 
@@ -2394,34 +2367,32 @@ if (import.meta.hot) {
 
 let physicsLabEnvironment: { damage: DamagePolicy; battery: BatteryMode; crash: boolean } | null = null;
 const physicsLab = new PhysicsLab({
-  getBaseline: () => resolveAircraftParams(activeAircraftId, lastParams as Partial<PhysicsParams>),
-  getAircraftId: () => activeAircraftId,
-  getAircraftModels: () => AIRCRAFT_PROFILE_LIST.map(({ id, label }) => ({ id, label })),
-  getAircraftBaseline: (id) => resolveAircraftParams(
+  getBaseline: (id) => resolveAircraftParams(
     isAircraftProfileId(id) ? id : activeAircraftId, lastParams as Partial<PhysicsParams>,
   ),
-  requestAircraft: (id, preserveFlight) => {
-    if (isAircraftProfileId(id)) requestAircraftProfile(id, true, preserveFlight);
+  getActiveModelId: () => activeAircraftId,
+  getModels: () => AIRCRAFT_PROFILE_LIST.map(({ id, label }) => ({ id, label })),
+  selectModel: (id) => {
+    if (isAircraftProfileId(id)) requestAircraftProfile(id, true, false);
   },
   canStart: () => {
     if (confirmedAircraftId === null) return 'wait for the aircraft physics to finish loading';
-    if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) return 'disarm before starting a physics experiment';
-    if (multiplayer.state.status === 'lobby') return 'leave multiplayer before starting a physics experiment';
-    if (replayActive) return 'close the replay before starting a physics experiment';
+    if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) return 'disarm before starting a physics round';
+    if (multiplayer.state.status === 'lobby') return 'leave multiplayer before starting a physics round';
+    if (replayActive) return 'close the replay before starting a physics round';
     return null;
   },
-  isArmed: () => Atomics.load(ctrl, CTRL_I32.ARMED) === 1,
   applyParams: (params, changed) => worker.postMessage({ type: 'params', params, changed }),
   resetFlight: () => {
     input.armed = false;
     Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
   },
-  enterControlledEnvironment: (family) => {
+  enterControlledEnvironment: (realisticBattery) => {
     if (!physicsLabEnvironment) {
       physicsLabEnvironment = { damage: { ...damagePolicy }, battery: batteryMode, crash: crashModeEnabled };
     }
     damagePolicy = { ...DAMAGE_PRESETS.off };
-    batteryMode = family === 'battery' ? 'realistic' : 'ideal';
+    batteryMode = realisticBattery ? 'realistic' : 'ideal';
     crashModeEnabled = false;
     worker.postMessage({ type: 'damage-policy', policy: damagePolicy });
     worker.postMessage({ type: 'crash-mode', enabled: false });
@@ -2439,13 +2410,11 @@ const physicsLab = new PhysicsLab({
     worker.postMessage({ type: 'battery-mode', mode: batteryMode });
     refreshActiveGhost();
   },
-  beginEvidenceTrace,
-  stopEvidenceTrace: () => worker.postMessage({ type: 'physics-evidence-trace-stop' }),
   onOpen: () => setPanelOpen(false),
   toast,
 });
-input.onExperimentToggle = () => physicsLab.toggleCandidate();
-input.onExperimentAircraftToggle = () => physicsLab.cycleAircraft();
+input.onExperimentToggle = () => physicsLab.toggleSide();
+input.onExperimentAircraftToggle = () => physicsLab.nextModel();
 
 // ---------------- pose interpolation + render loop ----------------
 

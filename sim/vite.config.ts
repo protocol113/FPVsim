@@ -7,7 +7,7 @@ import { CommunityTrackCatalog, parseDifficultyFilter } from './community-catalo
 import { parseConfigurationHash, VerifiedLeaderboard } from './verified-leaderboard';
 import { findVelocidroneDatabases, getVelocidroneTrack, listVelocidroneTracks } from './velocidrone-library';
 import { gamepadStorePath, loadGamepadStore, saveGamepadStore } from './gamepad-store';
-import { physicsExperimentBridge } from './physics-experiment-server';
+import { physicsLabBridge } from './lab-server';
 
 const leaderboardPath = process.env.FPVSIM_LEADERBOARD_PATH
   ?? path.join(os.homedir(), '.fpvsim-work', 'verified-leaderboard.json');
@@ -379,7 +379,7 @@ function gamepadSync(): Plugin {
 
 export default defineConfig({
   plugins: [
-    tuningBridge(), physicsExperimentBridge(), multiplayerRelay(), communityCatalog(),
+    tuningBridge(), physicsLabBridge(), multiplayerRelay(), communityCatalog(),
     velocidroneLibrary(), gamepadSync(), veloAssets(),
   ],
   // fs.allow: the shared design system (tokens/fonts) lives in ../design at the
