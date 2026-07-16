@@ -6,6 +6,62 @@ changed, no reload, no re-arm) → fly again. Telemetry lands in
 `tuning/telemetry/session-<n>.json` on every disarm (flight stats + the exact
 params in force), so the agent can verify effects objectively.
 
+## Blind adaptive experiment mode
+
+Open **FLY → PHYSICS LAB** for rapid A/B discovery without editing
+`params.json` between flights. Five bounded families are available:
+
+- Momentum & corner bite
+- Motor response & punch
+- Rotational weight & arrest
+- Battery sag & recovery
+- Propwash onset & character
+
+Each family begins with one-factor symmetric brackets so early results remain
+identifiable. After every factor has been bracketed once, the engine uses
+simultaneous random ± directions (an episodic SPSA/extremum-seeking pattern) so
+one A/B comparison informs the whole small family. Strong/slight preferences
+move the center by different learning rates; SAME shrinks the bracket toward
+the pilot's just-noticeable difference; NEITHER records rejection without
+pretending either candidate is an improvement. Every sixth round silently
+repeats an earlier bracket with new A/B assignment and records consistency.
+
+Candidate values and knob identities are sealed in the flying UI. Space or the
+calibrated radio control switches A/B in place without disarming or resetting.
+M switches among prewarmed native Betaflight/aircraft profiles while preserving
+the shared position, attitude, linear/angular velocity, and battery charge.
+Standalone **“switch physics”** and **“next drone”** flight utterances invoke the
+same actions after local MacWhisper transcription; longer utterances remain
+ordinary tagged notes. Disarm telemetry is attached to the
+active anonymous candidate. Journals under `tuning/experiments/` contain the
+baseline, every sealed pair, raw transcript, AI interpretation, explicit pilot
+decision, telemetry, adaptive center and hidden-repeat consistency result.
+
+After the five families and combined validation, the authenticated GPT-5.6 Sol
+strategist runs the versioned **Reality Convergence** prompt. It may either
+approve the next bounded five-family round or stop it with one blocking evidence
+request. Each saved strategy separates:
+
+- the provisional flight plan;
+- the smallest pilot/data/instrumentation request that changes a decision;
+- testable engine-development recommendations for the primary development model;
+- bounded prior-art research questions for optional Luna retrieval; and
+- a carried-forward hypothesis ledger with calibrated evidence status.
+
+`collect-evidence-first` strategies do not start a provisional mutation round.
+The idle Physics Lab panel shows the first requested input and engine idea.
+Old journals remain runnable: strategies without a mode retain their original
+next-round behavior. Strategy files record `promptVersion` so prompt changes can
+be replayed against saved rounds and evaluated instead of judged by wording.
+
+**VOICE NOTE** records a short browser audio clip. The dev server invokes the
+local MacWhisper `mw transcribe` command; no cloud transcription is used. The
+transcript is then classified/extracted by Apple's on-device Foundation Model
+on macOS 26. The model never sees the sealed parameter values and cannot submit
+a vote: it highlights a suggested interpretation for the pilot to confirm or
+override. **Finish & restore baseline** reapplies the exact session baseline
+before resetting the aircraft.
+
 `params.json` is a **partial override** of the built-in defaults in
 `sim/src/physics/params.ts`. Only put keys you want to change. Invalid JSON is
 ignored (dev server logs a warning, sim keeps last good values).

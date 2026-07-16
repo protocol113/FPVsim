@@ -28,7 +28,8 @@ function mulberry32(seed: number): () => number {
 const DEG2RAD = Math.PI / 180;
 
 export class SimLoop {
-  readonly bf: Betaflight;
+  private readonly flightControllers = new Map<string, Betaflight>();
+  private activeFlightControllerId: string;
   readonly quad: QuadDynamics;
   private params: PhysicsParams;
 
@@ -79,14 +80,38 @@ export class SimLoop {
   private static readonly BROWNOUT_RECOVER_V = 6.5;
   private static readonly MOTORS_OFF = new Float32Array(8);
 
-  constructor(bf: Betaflight, params: PhysicsParams) {
-    this.bf = bf;
+  constructor(bf: Betaflight, params: PhysicsParams, flightControllerId = 'default') {
+    this.flightControllers.set(flightControllerId, bf);
+    this.activeFlightControllerId = flightControllerId;
     this.params = params;
     this.quad = new QuadDynamics(params);
     this.sitlDtUs = Math.round(1e6 / params.sitlRateHz);
     this.physicsDtS = 1 / params.physicsRateHz;
     this.sitlTicksPerPhysicsStep = Math.round(params.sitlRateHz / params.physicsRateHz);
     this.applyParams(params);
+  }
+
+  get bf(): Betaflight {
+    const active = this.flightControllers.get(this.activeFlightControllerId);
+    if (!active) throw new Error(`active flight controller missing: ${this.activeFlightControllerId}`);
+    return active;
+  }
+
+  get flightControllerCount(): number { return this.flightControllers.size; }
+
+  addFlightController(id: string, bf: Betaflight): void {
+    if (this.flightControllers.has(id)) throw new Error(`duplicate flight controller: ${id}`);
+    bf.rc.set(this.bf.rc);
+    bf.state.set(this.bf.state);
+    this.flightControllers.set(id, bf);
+  }
+
+  hasFlightController(id: string): boolean { return this.flightControllers.has(id); }
+
+  activateFlightController(id: string): boolean {
+    if (!this.flightControllers.has(id)) return false;
+    this.activeFlightControllerId = id;
+    return true;
   }
 
   applyParams(params: PhysicsParams): void {
@@ -104,9 +129,24 @@ export class SimLoop {
     this.omegaRef = hoverOmega * 2.2; // ≈ full-send prop speed
   }
 
+  /** Swap physical airframes without teleporting or resetting flight state. */
+  applyAircraftParams(params: PhysicsParams): void {
+    const previous = this.params;
+    const previousHoverOmega = Math.sqrt((previous.mass * previous.gravity) / 4 / previous.cT);
+    const nextHoverOmega = Math.sqrt((params.mass * params.gravity) / 4 / params.cT);
+    const motorScale = nextHoverOmega / Math.max(previousHoverOmega, 1e-6);
+    const voltageScale = (params.batteryCells * params.cellVoltageFull)
+      / Math.max(previous.batteryCells * previous.cellVoltageFull, 1e-6);
+    for (let motor = 0; motor < 4; motor++) this.quad.s.motorOmega[motor] *= motorScale;
+    this.quad.s.batteryVterm *= voltageScale;
+    this.quad.s.batteryVrc1 *= voltageScale;
+    this.quad.s.batteryVrc2 *= voltageScale;
+    this.applyParams(params);
+  }
+
   /** Write current quad state into the FC state buffer (held between physics steps). */
-  private pushStateToFC(): void {
-    const st = this.bf.state;
+  private pushStateToFC(bf: Betaflight): void {
+    const st = bf.state;
     const q = this.quad.s;
     st[StateIndex.GYRO_ROLL] = q.omega[0];
     st[StateIndex.GYRO_PITCH] = q.omega[1];
@@ -124,9 +164,8 @@ export class SimLoop {
 
   /** Advance the closed loop by one physics step (all SITL ticks included). */
   stepPhysics(): void {
-    this.pushStateToFC();
+    for (const controller of this.flightControllers.values()) this.pushStateToFC(controller);
     const p = this.params;
-    const st = this.bf.state;
     const q = this.quad.s;
     const tickDtS = this.sitlDtUs / 1e6;
     const amp1 = p.vibAmp1DegS * DEG2RAD;
@@ -213,9 +252,14 @@ export class SimLoop {
         // fold phase to keep precision over long sessions
         if (this.vibPhase[m] > 1e6) this.vibPhase[m] -= 1e6 - (1e6 % (2 * Math.PI));
       }
-      st[StateIndex.GYRO_ROLL] = q.omega[0] + vibRoll + (this.vibRand() * 2 - 1) * noiseAmp;
-      st[StateIndex.GYRO_PITCH] = q.omega[1] + vibPitch + (this.vibRand() * 2 - 1) * noiseAmp;
-      st[StateIndex.GYRO_YAW] = q.omega[2] + vibYaw + (this.vibRand() * 2 - 1) * noiseAmp;
+      const gyroRoll = q.omega[0] + vibRoll + (this.vibRand() * 2 - 1) * noiseAmp;
+      const gyroPitch = q.omega[1] + vibPitch + (this.vibRand() * 2 - 1) * noiseAmp;
+      const gyroYaw = q.omega[2] + vibYaw + (this.vibRand() * 2 - 1) * noiseAmp;
+      for (const controller of this.flightControllers.values()) {
+        controller.state[StateIndex.GYRO_ROLL] = gyroRoll;
+        controller.state[StateIndex.GYRO_PITCH] = gyroPitch;
+        controller.state[StateIndex.GYRO_YAW] = gyroYaw;
+      }
 
       // ---- FC power rail vs collapsing pack ----
       if (this.fcPowered) {
@@ -229,23 +273,26 @@ export class SimLoop {
           this.brownoutIntegralVs = Math.max(0, this.brownoutIntegralVs - 0.05 * tickDtS);
         }
       } else if (q.batteryVterm >= SimLoop.BROWNOUT_RECOVER_V) {
-        this.bf.powerCycle(); // rail restored: real firmware cold boot
+        for (const controller of this.flightControllers.values()) controller.powerCycle();
         this.fcPowered = true;
         this.brownoutIntegralVs = 0;
       }
 
       if (this.fcPowered) {
-        // synthetic eRPM at the gyro tick rate (matches bidir DShot cadence)
-        for (let m = 0; m < 4; m++) {
-          this.bf.setMotorRpm(m, (q.motorOmega[m] * 60) / (2 * Math.PI));
+        for (const controller of this.flightControllers.values()) {
+          // Every native controller sees the same aircraft state continuously,
+          // keeping filters, PID integrators, arming and RC smoothing warm.
+          for (let m = 0; m < 4; m++) {
+            controller.setMotorRpm(m, (q.motorOmega[m] * 60) / (2 * Math.PI));
+          }
+          controller.setBattery(q.batteryVterm, q.batteryCurrentLp);
         }
-        this.bf.setBattery(q.batteryVterm, q.batteryCurrentLp);
 
         if (this.virtualUs >= this.nextRcFrameUs) {
-          this.bf.rcFrame();
+          for (const controller of this.flightControllers.values()) controller.rcFrame();
           this.nextRcFrameUs += this.params.rcFrameIntervalUs;
         }
-        this.bf.step(this.sitlDtUs);
+        for (const controller of this.flightControllers.values()) controller.step(this.sitlDtUs);
       } else if (this.virtualUs >= this.nextRcFrameUs) {
         this.nextRcFrameUs += this.params.rcFrameIntervalUs; // keep cadence
       }
@@ -269,13 +316,24 @@ export class SimLoop {
 
   /** Set RC channels (raw 1000..2000, AETR + AUX order). */
   setRC(roll: number, pitch: number, throttle: number, yaw: number, aux1: number): void {
-    this.bf.rc[0] = roll;
-    this.bf.rc[1] = pitch;
-    this.bf.rc[2] = throttle;
-    this.bf.rc[3] = yaw;
-    this.bf.rc[4] = aux1;
-    for (let i = 5; i < 16; i++) this.bf.rc[i] = 1000;
+    for (const controller of this.flightControllers.values()) {
+      controller.rc[0] = roll;
+      controller.rc[1] = pitch;
+      controller.rc[2] = throttle;
+      controller.rc[3] = yaw;
+      controller.rc[4] = aux1;
+      for (let i = 5; i < 16; i++) controller.rc[i] = 1000;
+    }
     // NOTE: no rcFrame() here — frames are delivered on the periodic
     // virtual-time schedule inside stepPhysics() to keep rc_smoothing sane.
+  }
+
+  setRCChannels(channels: ArrayLike<number>): void {
+    for (const controller of this.flightControllers.values()) {
+      for (let i = 0; i < controller.rc.length; i++) {
+        const value = channels[i];
+        controller.rc[i] = value >= 900 && value <= 2100 ? value : 1000;
+      }
+    }
   }
 }

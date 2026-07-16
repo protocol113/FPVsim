@@ -7,6 +7,7 @@ import './ui/styles/screens.css';
 import './ui/styles/results.css';
 import './ui/styles/lobby.css';
 import './ui/styles/flight.css';
+import './ui/styles/physics-lab.css';
 import { ScreenManager } from './ui/screens';
 import { LandingScreen } from './ui/landing';
 import { PilotProfileDialog } from './ui/profile-dialog';
@@ -32,6 +33,10 @@ import {
 import { TrackEditor } from './map/editor';
 import { COURSE, cloneCourse, type CourseItem } from './map/course';
 import {
+  PHYSICS_TEST_COURSE, PHYSICS_TEST_RACE, PHYSICS_TEST_SECTORS,
+  PHYSICS_TEST_TRACK_ID, PHYSICS_TEST_TRACK_NAME, physicsTestSectorAt,
+} from './map/physics-test-track';
+import {
   createTrackPackage, inferRaceCheckpointIds, TRACK_PACKAGE_VERSION, type AuthoredRace, type TrackPackage,
 } from './map/track-package';
 import {
@@ -48,7 +53,10 @@ import {
   AIRCRAFT_PROFILES,
   AircraftProfileId,
   isAircraftProfileId,
+  resolveAircraftParams,
 } from './physics/aircraft';
+import type { PhysicsParams } from './physics/params';
+import { PhysicsLab } from './experiments/physics-lab-ui';
 import {
   DAMAGE_PRESETS, damagePresetFor, sanitizeDamagePolicy, type DamagePolicy, type DamagePresetId,
 } from './physics/damage-policy';
@@ -147,11 +155,15 @@ const savedAircraft = localStorage.getItem(AIRCRAFT_KEY);
 let activeAircraftId: AircraftProfileId = isAircraftProfileId(savedAircraft) ? savedAircraft : 'justin-5';
 let confirmedAircraftId: AircraftProfileId | null = null;
 
-function requestAircraftProfile(id: AircraftProfileId, applyFc: boolean): void {
+function requestAircraftProfile(id: AircraftProfileId, applyFc: boolean, preserveFlight = false): void {
   activeAircraftId = id;
   localStorage.setItem(AIRCRAFT_KEY, id);
+  if (preserveFlight) {
+    worker.postMessage({ type: 'aircraft-profile', id, applyFc, preserveFlight: true });
+    return;
+  }
   input.forceDisarmUntilSwitchOff();
-  setTimeout(() => worker.postMessage({ type: 'aircraft-profile', id, applyFc }), 100);
+  setTimeout(() => worker.postMessage({ type: 'aircraft-profile', id, applyFc, preserveFlight: false }), 100);
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -222,6 +234,7 @@ function loadRenderSettings(): Partial<typeof defaultRenderSettings> {
 const settings = { ...defaultRenderSettings, cameraTiltDeg: 55, ...loadRenderSettings() };
 settings.resolutionScale = sanitizeResolutionScale(settings.resolutionScale);
 settings.autoQuality = settings.autoQuality !== false;
+let crashModeEnabled = true;
 function saveRenderSettings(): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
@@ -358,6 +371,9 @@ let raceLap = 0;
 let raceNextCheckpoint = 0;
 let raceLastLapUs = 0;
 let raceBestLapUs = 0;
+let physicsSectorStartSplitUs = 0;
+let physicsSectorAccuracy: number[] = [];
+let physicsLastSectorText = '';
 let raceFinishedUs = 0;
 let raceQualifyingEndUs = 0;
 let raceReactionUs = 0;
@@ -1289,6 +1305,14 @@ function raceTrackList(): RaceTrackInfo[] {
       pbUs: pbOf(DEFAULT_TRACK_ID), raceable: checkpoints >= 2,
     });
   }
+  if (currentRaceTrackId !== PHYSICS_TEST_TRACK_ID) {
+    list.push({
+      id: PHYSICS_TEST_TRACK_ID, name: PHYSICS_TEST_TRACK_NAME,
+      gates: PHYSICS_TEST_RACE.checkpointIds.length - 1, laps: PHYSICS_TEST_RACE.laps,
+      difficultyLabel: 'Physics test', difficultyRating: 4, source: 'BUILT-IN',
+      pbUs: pbOf(PHYSICS_TEST_TRACK_ID), raceable: true,
+    });
+  }
   for (const track of library) {
     if (track.id === currentRaceTrackId) continue; // already shown as CURRENT
     const difficulty = estimateTrackDifficulty(track);
@@ -1318,6 +1342,12 @@ function goToGrid(trackId: string, mode: RaceMode): void {
   if (trackId === DEFAULT_TRACK_ID) {
     pendingRaceMode = mode;
     applyTrackToSim(cloneCourse(COURSE), 'Default GP', null, DEFAULT_TRACK_ID, { ...DEFAULT_TERRAIN });
+  } else if (trackId === PHYSICS_TEST_TRACK_ID) {
+    pendingRaceMode = mode;
+    applyTrackToSim(
+      cloneCourse(PHYSICS_TEST_COURSE), PHYSICS_TEST_TRACK_NAME,
+      PHYSICS_TEST_RACE, PHYSICS_TEST_TRACK_ID, { ...DEFAULT_TERRAIN },
+    );
   } else {
     const track = loadTrackLibrary().find((t) => t.id === trackId);
     if (!track) { toast('track not found in the library'); return; }
@@ -1400,7 +1430,7 @@ screens.show('landing');
 function buildPanel(): void {
   panel.innerHTML = `
     <h3>view</h3>
-    <label>crash on impact <input id="p-crash-enabled" type="checkbox"></label>
+    <label>crash on impact <input id="p-crash-enabled" type="checkbox" ${crashModeEnabled ? 'checked' : ''}></label>
     <label>FOV <input id="p-fov" type="range" min="60" max="140" value="${settings.fovDeg}"><span id="p-fov-v">${settings.fovDeg}</span></label>
     <label>camera tilt <input id="p-tilt" type="range" min="0" max="60" value="${settings.cameraTiltDeg}"><span id="p-tilt-v">${settings.cameraTiltDeg}°</span></label>
     <label>render sharpness <input id="p-res" type="range" min="50" max="200" step="5" value="${Math.round(settings.resolutionScale * 100)}"><span id="p-res-v">${renderer.resolutionDescription()}</span></label>
@@ -1742,7 +1772,8 @@ function buildPanel(): void {
 
   const crashEnabled = document.getElementById('p-crash-enabled') as HTMLInputElement;
   crashEnabled.addEventListener('change', () => {
-    worker.postMessage({ type: 'crash-mode', enabled: crashEnabled.checked });
+    crashModeEnabled = crashEnabled.checked;
+    worker.postMessage({ type: 'crash-mode', enabled: crashModeEnabled });
   });
 
   const aircraftSelect = document.getElementById('p-aircraft') as HTMLSelectElement;
@@ -2081,20 +2112,42 @@ worker.onmessage = (e) => {
         raceHud.dataset.goWallMs = String(Date.now());
       }
       raceLap = 1; raceNextCheckpoint = event.nextCheckpoint;
+      physicsSectorStartSplitUs = 0; physicsSectorAccuracy = []; physicsLastSectorText = '';
       beginGhostLap(event.atUs);
       toast('GO!');
     } else if (event.type === 'tone') {
       raceStartUs = event.atUs; raceLap = 1; raceNextCheckpoint = 0;
+      physicsSectorStartSplitUs = 0; physicsSectorAccuracy = []; physicsLastSectorText = '';
       raceHud.dataset.goWallMs = String(Date.now());
       ghostRecording = false; ghostLapStartMs = 0;
       raceStart.style.display = 'none';
       toast('GO!', 1200);
     } else if (event.type === 'holeshot') {
       raceReactionUs = event.reactionUs; raceNextCheckpoint = event.nextCheckpoint;
+      physicsSectorStartSplitUs = 0; physicsSectorAccuracy = []; physicsLastSectorText = '';
       beginGhostLap(event.atUs);
       toast(`holeshot ${formatRaceTime(event.reactionUs)}`, 2600);
     } else if (event.type === 'checkpoint') {
       raceLap = event.lap; raceNextCheckpoint = event.nextCheckpoint;
+      if (currentRaceTrackId === PHYSICS_TEST_TRACK_ID) {
+        physicsSectorAccuracy.push(event.accuracy.radial);
+        const sector = physicsTestSectorAt(event.checkpoint);
+        if (sector) {
+          const sectorUs = Math.max(0, event.splitUs - physicsSectorStartSplitUs);
+          const meanRadial = physicsSectorAccuracy.reduce((sum, value) => sum + value, 0)
+            / Math.max(1, physicsSectorAccuracy.length);
+          const maxRadial = Math.max(0, ...physicsSectorAccuracy);
+          const centerScore = Math.round(Math.max(0, 1 - meanRadial) * 100);
+          physicsLastSectorText = `${sector.label} ${formatRaceTime(sectorUs)} · CENTER ${centerScore}%`;
+          physicsLab.recordRaceMetric({
+            at: new Date().toISOString(), lap: event.lap, checkpoint: event.checkpoint,
+            sectorId: sector.id, sector: sector.label, focus: sector.focus,
+            sectorUs, splitUs: event.splitUs, meanRadial, maxRadial, centerScore,
+          });
+          physicsSectorStartSplitUs = event.splitUs;
+          physicsSectorAccuracy = [];
+        }
+      }
     } else if (event.type === 'lap') {
       const recordedGhost = ghostRecording
         ? ghostRecorder.finish(
@@ -2108,6 +2161,7 @@ worker.onmessage = (e) => {
       raceScorer?.addLap(event.lapUs);
       if (raceMode === 'practice' || raceMode === 'qualifying') persistRaceResult('timed', null);
       raceLap = Math.min(event.lap + 1, raceLaps); raceNextCheckpoint = event.nextCheckpoint;
+      physicsSectorStartSplitUs = 0; physicsSectorAccuracy = [];
       if (raceMode === 'practice' || raceMode === 'qualifying' || event.lap < raceLaps) beginGhostLap(event.atUs);
       else ghostRecording = false;
       toast(`lap ${event.lap}: ${formatRaceTime(event.lapUs)}${event.lapUs === event.bestLapUs ? ' · BEST' : ''}`, 4200);
@@ -2137,13 +2191,16 @@ worker.onmessage = (e) => {
     confirmedAircraftId = appliedId;
     aircraftArmReadyAtMs = msg.rebooting ? performance.now() + 6_500 : performance.now();
     activeAircraftId = appliedId;
+    physicsLab.aircraftApplied(appliedId);
     renderer.setCameraOffsetBody(AIRCRAFT_PROFILES[appliedId].params.cameraOffsetBody);
     const active = document.getElementById('p-aircraft-active');
     if (active) active.textContent = `active physics: ${msg.label} · ${Number(msg.mass).toFixed(2)} kg`;
     toast(
-      msg.rebooting
-        ? `${msg.label} loaded — ${msg.tuneSource} FC tune, rebooting (~6s)`
-        : `${msg.label} loaded`,
+      msg.seamless
+        ? `${msg.label} live · native FC · flight state preserved`
+        : msg.rebooting
+          ? `${msg.label} loaded — ${msg.tuneSource} FC tune, rebooting (~6s)`
+          : `${msg.label} loaded`,
       5000,
     );
     if (multiplayer.state.rules?.aircraft === confirmedAircraftId
@@ -2219,6 +2276,7 @@ worker.onmessage = (e) => {
     URL.revokeObjectURL(a.href);
     toast(`blackbox: ${msg.name}`);
   } else if (msg?.type === 'telemetry-session') {
+    physicsLab.recordTelemetry(msg.summary);
     void fetch('/__tuning/telemetry', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2262,6 +2320,59 @@ async function loadInitialParams(): Promise<void> {
 if (import.meta.hot) {
   import.meta.hot.on('fpvsim:params', (data: Record<string, unknown>) => pushParams(data));
 }
+
+let physicsLabEnvironment: { damage: DamagePolicy; battery: BatteryMode; crash: boolean } | null = null;
+const physicsLab = new PhysicsLab({
+  getBaseline: () => resolveAircraftParams(activeAircraftId, lastParams as Partial<PhysicsParams>),
+  getAircraftId: () => activeAircraftId,
+  getAircraftModels: () => AIRCRAFT_PROFILE_LIST.map(({ id, label }) => ({ id, label })),
+  getAircraftBaseline: (id) => resolveAircraftParams(
+    isAircraftProfileId(id) ? id : activeAircraftId, lastParams as Partial<PhysicsParams>,
+  ),
+  requestAircraft: (id, preserveFlight) => {
+    if (isAircraftProfileId(id)) requestAircraftProfile(id, true, preserveFlight);
+  },
+  canStart: () => {
+    if (confirmedAircraftId === null) return 'wait for the aircraft physics to finish loading';
+    if (Atomics.load(ctrl, CTRL_I32.ARMED) === 1) return 'disarm before starting a physics experiment';
+    if (multiplayer.state.status === 'lobby') return 'leave multiplayer before starting a physics experiment';
+    if (replayActive) return 'close the replay before starting a physics experiment';
+    return null;
+  },
+  isArmed: () => Atomics.load(ctrl, CTRL_I32.ARMED) === 1,
+  applyParams: (params, changed) => worker.postMessage({ type: 'params', params, changed }),
+  resetFlight: () => {
+    input.armed = false;
+    Atomics.store(ctrl, CTRL_I32.RESET_REQUEST, 1);
+  },
+  enterControlledEnvironment: (family) => {
+    if (!physicsLabEnvironment) {
+      physicsLabEnvironment = { damage: { ...damagePolicy }, battery: batteryMode, crash: crashModeEnabled };
+    }
+    damagePolicy = { ...DAMAGE_PRESETS.off };
+    batteryMode = family === 'battery' ? 'realistic' : 'ideal';
+    crashModeEnabled = false;
+    worker.postMessage({ type: 'damage-policy', policy: damagePolicy });
+    worker.postMessage({ type: 'crash-mode', enabled: false });
+    worker.postMessage({ type: 'battery-mode', mode: batteryMode });
+    refreshActiveGhost();
+  },
+  restoreControlledEnvironment: () => {
+    if (!physicsLabEnvironment) return;
+    damagePolicy = physicsLabEnvironment.damage;
+    batteryMode = physicsLabEnvironment.battery;
+    crashModeEnabled = physicsLabEnvironment.crash;
+    physicsLabEnvironment = null;
+    worker.postMessage({ type: 'damage-policy', policy: damagePolicy });
+    worker.postMessage({ type: 'crash-mode', enabled: crashModeEnabled });
+    worker.postMessage({ type: 'battery-mode', mode: batteryMode });
+    refreshActiveGhost();
+  },
+  onOpen: () => setPanelOpen(false),
+  toast,
+});
+input.onExperimentToggle = () => physicsLab.toggleCandidate();
+input.onExperimentAircraftToggle = () => physicsLab.cycleAircraft();
 
 // ---------------- pose interpolation + render loop ----------------
 
@@ -2472,7 +2583,12 @@ function frame(now = performance.now()): void {
 
   if (raceTimingEnabled && raceStartUs) {
     const elapsedUs = raceFinishedUs || Math.max(0, poseB[POSE_F64.T_VIRTUAL_US] - raceStartUs);
-    const target = raceNextCheckpoint === 0 ? 'START / FINISH' : `GATE ${raceNextCheckpoint}/${raceCheckpoints - 1}`;
+    const physicsSector = currentRaceTrackId === PHYSICS_TEST_TRACK_ID
+      ? PHYSICS_TEST_SECTORS.find((sector) => raceNextCheckpoint > 0 && raceNextCheckpoint <= sector.endCheckpoint)
+      : null;
+    const target = raceNextCheckpoint === 0 ? 'START / FINISH'
+      : physicsSector ? `${physicsSector.label} · GATE ${raceNextCheckpoint}/${raceCheckpoints - 1}`
+        : `GATE ${raceNextCheckpoint}/${raceCheckpoints - 1}`;
     const modeLap = raceMode === 'practice' ? `PRACTICE · LAP ${raceLap}`
       : raceMode === 'qualifying' ? `QUALIFY · LAP ${raceLap}` : `LAP ${raceLap}/${raceLaps}`;
     const qualifyingLeft = raceQualifyingEndUs
@@ -2481,7 +2597,7 @@ function frame(now = performance.now()): void {
       ? ` · ${raceLastLapUs <= racePersonalBestLapUs ? 'PB' : '+' + ((raceLastLapUs - racePersonalBestLapUs) / 1e6).toFixed(2)}` : '';
     const baseRaceHud = raceFinishedUs
       ? `FINISH  ${formatRaceTime(raceFinishedUs)}\nBEST  ${formatRaceTime(raceBestLapUs)}`
-      : `${modeLap} · ${target}${qualifyingLeft}\n${formatRaceTime(elapsedUs)}${raceReactionUs ? ` · HOLESHOT ${formatRaceTime(raceReactionUs)}` : ''}${raceLastLapUs ? ` · LAST ${formatRaceTime(raceLastLapUs)}${comparison}` : ''}`;
+      : `${modeLap} · ${target}${qualifyingLeft}\n${formatRaceTime(elapsedUs)}${raceReactionUs ? ` · HOLESHOT ${formatRaceTime(raceReactionUs)}` : ''}${raceLastLapUs ? ` · LAST ${formatRaceTime(raceLastLapUs)}${comparison}` : ''}${physicsLastSectorText ? `\n${physicsLastSectorText}` : ''}`;
     raceHud.textContent = trainingProgress
       ? `${baseRaceHud}\n${trainingProgress.headline} · ${trainingProgress.detail}`
       : baseRaceHud;

@@ -7,6 +7,8 @@ You are building this autonomously. The owner (Justin) is an expert FPV pilot an
 2. ROADMAP.md — phase order, gates, and time-boxes.
 3. DECISIONS.md — append-only log you maintain.
 
+For broad product goals, UX or experiment design, unfamiliar domains, milestone reviews, or work with likely prior art, also read `PRODUCT_DISCOVERY.md` and use the personal `discover-and-develop` skill.
+
 ## Ground rules
 - Real Betaflight SITL or nothing. Never substitute a hand-written PID controller and present it as the product. If SITL-in-WASM fails after exhausting the fallbacks in SPEC.md, stop and write up exactly where and why in DECISIONS.md.
 - Verify against source. The spec's SITL facts were checked against Betaflight source during review, but line-level details drift. When patching, read the current code (github.com/betaflight/betaflight, pin a recent stable release tag and record it). If reality contradicts SPEC.md, source wins — update SPEC.md with a dated note.
@@ -16,6 +18,14 @@ You are building this autonomously. The owner (Justin) is an expert FPV pilot an
 - Time-box research and debugging per ROADMAP.md. When a box expires, take the pre-authorized fallback from SPEC.md and log it. Do not burn days on a nice-to-have.
 - Keep two repos/directories: `betaflight-sitl-wasm/` (GPLv3, the fork + patches + build scripts) and `sim/` (physics, render, UI). Clean interface between them.
 - Commit at every working increment with messages that say what works now.
+
+## Product discovery
+
+- Do not treat Justin's first proposed implementation as the edge of the design space. Identify the underlying outcome, important unknowns, and potentially better methods.
+- Research automatically when meaningful uncertainty exists or relevant prior art is likely. Skip research ceremony for narrow bugs and clearly specified reversible edits.
+- The flagship model owns all ideation, research topics, synthesis, and product decisions. It may spawn independent `internet-evidence-scout` agents only for explicit bounded retrieval briefs; scouts never recommend or choose.
+- Normally return established, adapted, and experimental directions with a recommendation and a cheap visual or technical demo when practical.
+- After a major build or consequential new pilot feedback, run a focused opportunity scan and update `PRODUCT_DISCOVERY.md`. Pause current work only if new evidence could invalidate the chosen direction.
 
 ## Engineering conventions
 - TypeScript for sim code. Vite dev server with COOP/COEP headers configured from the first commit. Feature-detect crossOriginIsolated and fail loudly if false.
@@ -41,7 +51,7 @@ A URL-servable static app: loads in Chrome, gamepad or keyboard flyable acro qua
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **FPVsim** (2546 symbols, 8028 relationships, 224 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **FPVsim** (3485 symbols, 11400 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
 

@@ -7,7 +7,7 @@
  * same stick require the opposite side of the axis captured moments before.
  * The center step captures once everything has been still for a moment.
  *
- * Arm and reset get assigned to a switch (axis) or button the same way, and
+ * Arm, reset, and Physics Lab A/B get assigned to a switch (axis) or button the same way, and
  * are skippable. The resulting DeviceProfile (axis, raw plus/center/minus per
  * channel → inversion and gimbal asymmetry included) persists per device id.
  */
@@ -22,7 +22,7 @@ interface StepDef {
   kind: 'center' | 'plus' | 'minus' | 'sw-on' | 'sw-off';
   channel?: Channel;
   /** for sw-on/sw-off: which switch slot */
-  slot?: 'arm' | 'reset';
+  slot?: 'arm' | 'reset' | 'experiment';
   skippable?: boolean;
 }
 
@@ -70,6 +70,21 @@ const STEPS: StepDef[] = [
     detail: 'Return the reset switch to its resting position (or release).',
     kind: 'sw-off',
     slot: 'reset',
+  },
+  {
+    key: 'experiment-on',
+    title: 'PHYSICS A/B switch — OTHER POSITION',
+    detail: 'Flip the switch you want to use for swapping blinded Physics Lab candidates.',
+    kind: 'sw-on',
+    slot: 'experiment',
+    skippable: true,
+  },
+  {
+    key: 'experiment-off',
+    title: 'PHYSICS A/B switch — RESTING POSITION',
+    detail: 'Return the Physics Lab candidate switch to its resting position.',
+    kind: 'sw-off',
+    slot: 'experiment',
   },
 ];
 
@@ -123,8 +138,8 @@ export function startCalibration(
   let center: number[] = [];
   const plusCap: Partial<Record<Channel, { axis: number; raw: number }>> = {};
   const minusCap: Partial<Record<Channel, { axis: number; raw: number }>> = {};
-  const swOn: Partial<Record<'arm' | 'reset', SwitchCapture>> = {};
-  const swOff: Partial<Record<'arm' | 'reset', SwitchCapture>> = {};
+  const swOn: Partial<Record<'arm' | 'reset' | 'experiment', SwitchCapture>> = {};
+  const swOff: Partial<Record<'arm' | 'reset' | 'experiment', SwitchCapture>> = {};
   const assignedAxes = new Set<number>();
   const assignedButtons = new Set<number>();
 
@@ -334,7 +349,7 @@ export function startCalibration(
     onDone(saved);
   }
 
-  function mkSwitch(slot: 'arm' | 'reset'): ArmCal {
+  function mkSwitch(slot: 'arm' | 'reset' | 'experiment'): ArmCal {
     const on = swOn[slot];
     if (!on) return null;
     if (on.kind === 'button') return { type: 'button', button: on.button!, behavior: 'hold' };
@@ -366,6 +381,7 @@ export function startCalibration(
       yaw: mkChan('yaw'),
       arm: mkSwitch('arm'),
       reset: mkSwitch('reset'),
+      experiment: mkSwitch('experiment'),
       calibratedAt: new Date().toISOString(),
     };
     input.saveProfile(profile);

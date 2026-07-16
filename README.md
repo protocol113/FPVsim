@@ -114,6 +114,43 @@ Every disarm writes a flight summary to **`tuning/telemetry/`**.
 parameters. This is the intended tuning workflow: fly, describe, let the
 tuning agent edit, fly again.
 
+### Blind physics experiments
+
+With the development server running, enter **FLY** and open **PHYSICS LAB**.
+Choose one feel family, then fly anonymous A and B candidates using the same
+displayed micro-maneuver. Candidate order and values are sealed; switching a
+candidate hot-applies a physically bounded symmetric mutation without resetting
+position, attitude, or momentum. The first rounds isolate one factor, later rounds use
+simultaneous perturbations for faster convergence, and every sixth round is a
+hidden consistency repeat.
+
+During an experiment, **Space** (or the calibrated radio switch) changes only
+physics A/B, while **M** cycles aircraft. Both work in flight. Aircraft cycling gates
+motor output to a prewarmed native Betaflight controller, loads that model's
+frame, mass, motor, prop, pack, camera, and FC tune, then projects only
+the experiment-controlled physics deltas onto it. Flight notes are tagged with
+both candidate and aircraft. Damage stays off; non-battery families use the
+infinite/no-sag pack, while Battery sag & recovery resets a fresh realistic
+pack for every candidate so voltage dip, depletion, and recovery remain visible.
+
+While the automatic flight-note recorder is active, say **“switch physics”**
+or **“next drone”** as a standalone phrase to perform the same live switches.
+Longer speech remains a tagged note and cannot accidentally trigger a command.
+
+Use **VOICE NOTE** to record feedback. Audio is sent only to the local
+development server, transcribed by the installed MacWhisper CLI and saved under
+`tuning/experiments/audio/`. The transcript is interpreted by macOS's on-device
+Foundation Model; its suggested preference remains advisory until the pilot
+presses A, B, SAME, or NEITHER. Each confirmed decision advances the adaptive
+center and writes a sealed, parameter-complete journal to
+`tuning/experiments/`. **Finish & restore baseline** always reapplies the exact
+starting physics.
+
+Voice and AI integration are local-development features. The first browser
+voice note will request microphone permission. MacWhisper's supported CLI can
+be installed from MacWhisper → Settings → Advanced, although the bridge also
+detects the executable bundled inside `/Applications/MacWhisper.app`.
+
 ### Static build
 
 ```sh

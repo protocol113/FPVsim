@@ -3,5 +3,7 @@ node_modules/
 dist/
 .DS_Store
 tuning/telemetry/
+tuning/experiments/
+tuning/.bin/
 .vercel
 .env*
