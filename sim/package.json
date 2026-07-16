@@ -17,8 +17,10 @@
     "ws": "^8.21.0"
   },
   "devDependencies": {
+    "@types/jsdom": "^28.0.3",
     "@types/three": "^0.178.0",
     "@types/ws": "^8.18.1",
+    "jsdom": "^29.1.1",
     "opentype.js": "^2.0.0",
     "tsx": "^4.20.3",
     "typescript": "^5.5.0",

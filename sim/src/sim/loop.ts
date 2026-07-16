@@ -47,6 +47,9 @@ export class SimLoop {
   private omegaRef = 3000;
   /** Mechanical FPV-camera/frame flex sampled by the renderer, body radians. */
   readonly cameraShakeAngle = new Float64Array(3);
+  /** Latest synchronized gyro sensor input and analytic vibration contribution. */
+  readonly gyroInput = new Float64Array(3);
+  readonly analyticVibration = new Float64Array(3);
   /** Motor spin-plane phase offsets decorrelate the four sources. */
   private static readonly MOTOR_PHASE = [0, 1.1, 2.7, 4.2];
   /**
@@ -255,6 +258,12 @@ export class SimLoop {
       const gyroRoll = q.omega[0] + vibRoll + (this.vibRand() * 2 - 1) * noiseAmp;
       const gyroPitch = q.omega[1] + vibPitch + (this.vibRand() * 2 - 1) * noiseAmp;
       const gyroYaw = q.omega[2] + vibYaw + (this.vibRand() * 2 - 1) * noiseAmp;
+      this.gyroInput[0] = gyroRoll;
+      this.gyroInput[1] = gyroPitch;
+      this.gyroInput[2] = gyroYaw;
+      this.analyticVibration[0] = vibRoll;
+      this.analyticVibration[1] = vibPitch;
+      this.analyticVibration[2] = vibYaw;
       for (const controller of this.flightControllers.values()) {
         controller.state[StateIndex.GYRO_ROLL] = gyroRoll;
         controller.state[StateIndex.GYRO_PITCH] = gyroPitch;

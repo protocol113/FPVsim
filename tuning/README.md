@@ -26,6 +26,13 @@ the pilot's just-noticeable difference; NEITHER records rejection without
 pretending either candidate is an improvement. Every sixth round silently
 repeats an earlier bracket with new A/B assignment and records consistency.
 
+Use **Evidence** protocol for decisions that should update confidence: it
+counterbalances which anonymous label is flown first, runs one concealed A/A
+calibration comparison per five-family campaign, pauses metric collection for
+1.5 seconds after each switch, and pairs proving-ground sectors by maneuver.
+Use **Feel** protocol for rapid hypothesis generation where unmatched course
+position and switch transients are acceptable.
+
 Candidate values and knob identities are sealed in the flying UI. Space or the
 calibrated radio control switches A/B in place without disarming or resetting.
 M switches among prewarmed native Betaflight/aircraft profiles while preserving
@@ -49,17 +56,28 @@ request. Each saved strategy separates:
 - a carried-forward hypothesis ledger with calibrated evidence status.
 
 `collect-evidence-first` strategies do not start a provisional mutation round.
-The idle Physics Lab panel shows the first requested input and engine idea.
+The idle Physics Lab panel can launch the exact requested capture, save its
+telemetry and note, and re-run the strategist against that additional evidence.
+The worker's instrumentation path waits until the aircraft is armed, excludes
+the first 1.5 seconds, and records a bounded 1 kHz synchronized trace for up to
+10 seconds. Its channel manifest covers gyro input and Betaflight pre/post
+filter output, analytic vibration, motor command/RPM, phase current/clamping,
+and propwash torque/thrust. The trace is losslessly Float32/base64 packed, and
+its `unavailableChannels` field discloses requested signals the current WASM
+bridge cannot provide (axis PID terms today).
 Old journals remain runnable: strategies without a mode retain their original
-next-round behavior. Strategy files record `promptVersion` so prompt changes can
+next-round behavior. Strategy files record the source round, generation time,
+requested model, Codex version, prompt/schema hashes, platform, and
+`promptVersion` so prompt changes can
 be replayed against saved rounds and evaluated instead of judged by wording.
 
 **VOICE NOTE** records a short browser audio clip. The dev server invokes the
 local MacWhisper `mw transcribe` command; no cloud transcription is used. The
 transcript is then classified/extracted by Apple's on-device Foundation Model
-on macOS 26. The model never sees the sealed parameter values and cannot submit
-a vote: it highlights a suggested interpretation for the pilot to confirm or
-override. **Finish & restore baseline** reapplies the exact session baseline
+on macOS 26. The model never sees the sealed parameter values. Hands-free mode
+stages a sufficiently confident explicit verdict for three seconds, with Esc
+cancel and one-step journal-backed undo; low-confidence or one-candidate notes
+cannot advance. **Finish & restore baseline** reapplies the exact session baseline
 before resetting the aircraft.
 
 `params.json` is a **partial override** of the built-in defaults in

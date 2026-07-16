@@ -66,7 +66,7 @@ export class LandingScreen {
         </button>
       </main>
       <footer class="landing-foot">
-        <span data-role="stats">SITL 8KHZ · PHYSICS 2KHZ</span>
+        <span data-role="stats">SITL 8KHZ · PHYSICS 8KHZ</span>
         <span data-role="version">BETAFLIGHT 2025.12.5</span>
       </footer>`;
 

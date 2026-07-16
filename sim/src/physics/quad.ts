@@ -163,6 +163,11 @@ export class QuadDynamics {
   private pwThrust = new BandpassChannel();
   /** Last computed propwash intensity 0..1 (telemetry/tests). */
   propwashLevel = 0;
+  /** Electrical/propwash diagnostics sampled by Physics Lab evidence traces. */
+  readonly phaseCurrentA = new Float64Array(MOTOR_COUNT);
+  readonly phaseCurrentClamped = new Uint8Array(MOTOR_COUNT);
+  readonly propwashTorqueNm = new Float64Array(3);
+  propwashThrustN = 0;
 
   private fWorldPropwashZ = 0;
   private windField = new WindField(DEFAULT_WIND);
@@ -577,6 +582,10 @@ export class QuadDynamics {
   step(motorCmd: ArrayLike<number>, dt: number, crashFlipActive = false): void {
     const p = this.p;
     const s = this.s;
+    this.phaseCurrentA.fill(0);
+    this.phaseCurrentClamped.fill(0);
+    this.propwashTorqueNm.fill(0);
+    this.propwashThrustN = 0;
     this.groundCatchCooldownRemaining = Math.max(0, this.groundCatchCooldownRemaining - dt);
     this.cameraDamageCooldownRemaining = Math.max(0, this.cameraDamageCooldownRemaining - dt);
 
@@ -685,8 +694,11 @@ export class QuadDynamics {
 
       // electrical torque with phase-current clamp (accel AND braking)
       let current = (vTerm * u - omega / kv) / p.motorResistance;
+      const rawCurrent = current;
       if (current > p.maxPhaseCurrent) current = p.maxPhaseCurrent;
       if (current < -p.maxPhaseCurrent) current = -p.maxPhaseCurrent;
+      this.phaseCurrentA[i] = current;
+      this.phaseCurrentClamped[i] = Math.abs(rawCurrent) > p.maxPhaseCurrent ? 1 : 0;
       const tauElec = kt * current;
 
       // Aero load torque + one-sided inflow correction. Climb/forward axial
@@ -827,10 +839,13 @@ export class QuadDynamics {
       if (envelope > 0) {
         // bandpass output RMS ≈ 0.1 for unit white noise; normalize ~10x
         const tauAmp = p.propwashGain * mg * p.armLength * envelope * 10;
-        tauX += nRoll * tauAmp;
-        tauY += nPitch * tauAmp;
+        this.propwashTorqueNm[0] = nRoll * tauAmp;
+        this.propwashTorqueNm[1] = nPitch * tauAmp;
+        tauX += this.propwashTorqueNm[0];
+        tauY += this.propwashTorqueNm[1];
         const fAmp = p.propwashGain * mg * envelope * 10;
         this.fWorldPropwashZ = nThrust * fAmp;
+        this.propwashThrustN = this.fWorldPropwashZ;
       } else {
         this.fWorldPropwashZ = 0;
       }

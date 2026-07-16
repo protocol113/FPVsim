@@ -118,7 +118,10 @@ tuning agent edit, fly again.
 
 With the development server running, enter **FLY** and open **PHYSICS LAB**.
 Choose one feel family, then fly anonymous A and B candidates using the same
-displayed micro-maneuver. Candidate order and values are sealed; switching a
+displayed micro-maneuver. **Evidence** protocol counterbalances AB/BA starts,
+inserts one concealed A/A calibration comparison per campaign, and excludes
+the first 1.5 seconds of metrics after a live switch. **Feel** protocol omits
+those controls for the fastest free-form exploration. Candidate order and values are sealed; switching a
 candidate hot-applies a physically bounded symmetric mutation without resetting
 position, attitude, or momentum. The first rounds isolate one factor, later rounds use
 simultaneous perturbations for faster convergence, and every sixth round is a
@@ -140,11 +143,24 @@ Longer speech remains a tagged note and cannot accidentally trigger a command.
 Use **VOICE NOTE** to record feedback. Audio is sent only to the local
 development server, transcribed by the installed MacWhisper CLI and saved under
 `tuning/experiments/audio/`. The transcript is interpreted by macOS's on-device
-Foundation Model; its suggested preference remains advisory until the pilot
-presses A, B, SAME, or NEITHER. Each confirmed decision advances the adaptive
-center and writes a sealed, parameter-complete journal to
+Foundation Model. In a hands-free campaign, an explicit interpretation at 65%
+or greater confidence is displayed for three seconds before it advances; Esc
+cancels it, and **Undo last AI decision** or the standalone **“undo decision”**
+voice command restores the preceding comparison. Manual sessions retain the
+A, B, SAME, and NEITHER controls. Every applied decision writes a sealed,
+parameter-complete journal to
 `tuning/experiments/`. **Finish & restore baseline** always reapplies the exact
 starting physics.
+
+When the strategist blocks mutation for missing evidence, **Start requested
+evidence capture** applies the accepted baseline, records the requested bounded
+telemetry/note, saves it, and automatically asks the strategist to re-evaluate.
+Instrumentation captures wait for arming, discard a 1.5-second launch wash-in,
+then record up to 10 seconds at 1 kHz. Gyro input, Betaflight pre/post-filter
+gyro, analytic vibration, motor commands/RPM, phase-current clamp state, and
+propwash contributions are synchronized into a compact Float32 journal trace.
+Channels unavailable in the pinned WASM bridge—currently axis PID terms—are
+named explicitly in the artifact instead of being inferred.
 
 Voice and AI integration are local-development features. The first browser
 voice note will request microphone permission. MacWhisper's supported CLI can
@@ -161,7 +177,9 @@ npm run preview           # serves dist/ with the required COOP/COEP headers
 Any static host works **if** it sends `Cross-Origin-Opener-Policy:
 same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
 (SharedArrayBuffer requirement). The tuning bridge and telemetry are
-dev-server features and are inert in static builds.
+dev-server features and are inert in static builds. The current Physics Lab
+voice, journal, evidence, and strategist integrations are likewise local
+development features until a public service boundary is implemented.
 
 ### Multiplayer relay
 

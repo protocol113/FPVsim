@@ -2007,6 +2007,27 @@ const pidValues: Record<string, number> = {};
 let rateReadPending = false;
 let ratesAreActual = false;
 const rateValues: Record<string, number> = {};
+let evidenceTracePending: {
+  resolve: (trace: import('./experiments/physics-evidence-trace').PhysicsEvidenceTrace) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+} | null = null;
+
+function beginEvidenceTrace(durationMs: number): Promise<import('./experiments/physics-evidence-trace').PhysicsEvidenceTrace> {
+  if (evidenceTracePending) {
+    clearTimeout(evidenceTracePending.timer);
+    evidenceTracePending.reject(new Error('evidence trace was replaced by a newer capture'));
+  }
+  worker.postMessage({ type: 'physics-evidence-trace-start', durationMs });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (!evidenceTracePending) return;
+      evidenceTracePending = null;
+      reject(new Error('evidence trace timed out'));
+    }, 5 * 60_000);
+    evidenceTracePending = { resolve, reject, timer };
+  });
+}
 
 // ---------------- worker messages ----------------
 
@@ -2285,6 +2306,11 @@ worker.onmessage = (e) => {
       .then((r) => r.json())
       .then((r) => r?.file && toast(`telemetry saved: ${r.file}`))
       .catch(() => {});
+  } else if (msg?.type === 'physics-evidence-trace' && evidenceTracePending) {
+    const pending = evidenceTracePending;
+    evidenceTracePending = null;
+    clearTimeout(pending.timer);
+    pending.resolve(msg.trace);
   }
 };
 
@@ -2368,6 +2394,8 @@ const physicsLab = new PhysicsLab({
     worker.postMessage({ type: 'battery-mode', mode: batteryMode });
     refreshActiveGhost();
   },
+  beginEvidenceTrace,
+  stopEvidenceTrace: () => worker.postMessage({ type: 'physics-evidence-trace-stop' }),
   onOpen: () => setPanelOpen(false),
   toast,
 });

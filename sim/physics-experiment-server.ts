@@ -9,7 +9,8 @@ import {
 } from './physics-experiment-storage';
 
 const MAX_AUDIO_BYTES = 25_000_000;
-const MAX_JSON_BYTES = 2_000_000;
+// A 10-second, 1 kHz Float32 evidence trace is base64-packed inside the journal.
+const MAX_JSON_BYTES = 8_000_000;
 
 interface ProcessResult {
   stdout: string;
@@ -105,6 +106,20 @@ function safeJournalId(value: unknown): string {
   return safe || `physics-${Date.now()}`;
 }
 
+function assertLocalExperimentRequest(req: IncomingMessage): void {
+  const address = req.socket.remoteAddress ?? '';
+  const loopback = address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+  if (!loopback && process.env.FPVSIM_EXPERIMENT_ALLOW_LAN !== '1') {
+    throw new Error('Physics Lab local endpoints accept loopback requests only');
+  }
+  const origin = req.headers.origin;
+  const host = req.headers.host;
+  if (origin && host) {
+    const originHost = new URL(origin).host;
+    if (originHost !== host) throw new Error('cross-origin Physics Lab request rejected');
+  }
+}
+
 export function physicsExperimentBridge(): Plugin {
   const root = path.resolve(__dirname, '..');
   const experimentDir = path.join(root, 'tuning', 'experiments');
@@ -134,7 +149,10 @@ export function physicsExperimentBridge(): Plugin {
         const url = new URL(req.url ?? '/', 'http://localhost');
         if (!url.pathname.startsWith('/__experiment/')) { next(); return; }
         res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         try {
+          assertLocalExperimentRequest(req);
           if (url.pathname === '/__experiment/status' && req.method === 'GET') {
             const mw = findMacWhisper();
             res.end(JSON.stringify({

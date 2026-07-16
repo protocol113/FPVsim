@@ -2,8 +2,14 @@ import type { PhysicsParams } from '../physics/params';
 import {
   EXPERIMENT_FAMILIES, PhysicsExperimentEngine, parsePhysicsLabVoiceCommand, projectExperimentParams,
   type CandidateLabel, type ExperimentFamilyId, type ExperimentPreference,
-  type ExperimentRoundPlan, type NoteInterpretation, type PhysicsExperimentJournal, type PreferenceStrength,
+  type ExperimentProtocolMode, type ExperimentRoundPlan, type NoteInterpretation,
+  type PhysicsExperimentCheckpoint, type PhysicsExperimentJournal, type PreferenceStrength,
 } from './physics-lab';
+import { activityList, interpretationCard, strategyCard } from './physics-lab-dom';
+import { campaignProtocol, EvidenceWindowTracker } from './physics-lab-validity';
+import {
+  encodePhysicsEvidenceTrace, type PhysicsEvidenceTrace,
+} from './physics-evidence-trace';
 
 interface PhysicsLabOptions {
   getBaseline: () => PhysicsParams;
@@ -17,6 +23,8 @@ interface PhysicsLabOptions {
   resetFlight: () => void;
   enterControlledEnvironment: (family: ExperimentFamilyId) => void;
   restoreControlledEnvironment: () => void;
+  beginEvidenceTrace: (durationMs: number) => Promise<PhysicsEvidenceTrace>;
+  stopEvidenceTrace: () => void;
   onOpen: () => void;
   toast: (message: string, durationMs?: number) => void;
 }
@@ -73,6 +81,37 @@ interface PhysicsStrategy {
   confidence: number;
 }
 
+type EvidenceRequest = NonNullable<PhysicsStrategy['evidenceRequests']>[number];
+
+interface ExperimentActivityEvent {
+  at: string;
+  type: 'switch' | 'note' | 'ai-proposal' | 'decision' | 'undo' | 'persistence' | 'evidence';
+  message: string;
+}
+
+interface EvidenceCapture {
+  id: string;
+  sourceRoundId: string;
+  startedAt: string;
+  request: EvidenceRequest;
+  telemetry: Record<string, unknown>;
+}
+
+interface EvidenceCaptureJournal {
+  id: string;
+  version: 1;
+  kind: 'physics-evidence-capture';
+  sourceRoundId: string;
+  startedAt: string;
+  completedAt: string;
+  aircraftId: string;
+  physics: PhysicsParams;
+  request: EvidenceRequest;
+  transcript: string;
+  telemetry: Record<string, unknown>;
+  activity: ExperimentActivityEvent[];
+}
+
 interface CampaignRoundJournal {
   id: string;
   version: 1;
@@ -96,6 +135,8 @@ interface CampaignRoundJournal {
     telemetry: Partial<Record<CandidateLabel, unknown>>;
   };
   strategy: PhysicsStrategy | null;
+  protocolMode?: ExperimentProtocolMode;
+  activity?: ExperimentActivityEvent[];
 }
 
 interface CampaignRecovery {
@@ -113,6 +154,33 @@ interface CampaignRecovery {
   completedFamilyCount?: number;
   validationPending?: boolean;
   nextStep: 'family' | 'composite-validation';
+  protocolMode?: ExperimentProtocolMode;
+  activity?: ExperimentActivityEvent[];
+  activeFamily?: {
+    familyId: ExperimentFamilyId;
+    engine: PhysicsExperimentCheckpoint;
+  };
+}
+
+interface DecisionUndoState {
+  engine: PhysicsExperimentEngine;
+  checkpoint: PhysicsExperimentCheckpoint;
+  campaignFamilyIndex: number;
+  campaignComposite: PhysicsParams | null;
+  familyJournals: PhysicsExperimentJournal[];
+  validationActive: boolean;
+  activeCandidate: CandidateLabel | null;
+  flown: CandidateLabel[];
+  telemetry: Partial<Record<CandidateLabel, unknown>>;
+  transcript: string;
+  candidateNotes: Record<CandidateLabel, string>;
+  comparisonTranscript: string;
+  interpretation: NoteInterpretation | null;
+  latestRound: CampaignRoundJournal | null;
+  nextStrategy: PhysicsStrategy | null;
+  acceptedBaseline: PhysicsParams | null;
+  activity: ExperimentActivityEvent[];
+  completedRoundId?: string;
 }
 
 const labelPreference = (value: NoteInterpretation['preference']): string => {
@@ -141,6 +209,9 @@ function normalizeInterpretation(value: unknown, provider: string): NoteInterpre
 }
 
 export class PhysicsLab {
+  private static readonly AUTO_ACCEPT_CONFIDENCE = 0.65;
+  private static readonly AUTO_ACCEPT_DELAY_MS = 3_000;
+  private static readonly ROUND_UNDO_WINDOW_MS = 20_000;
   private readonly options: PhysicsLabOptions;
   private readonly toggle: HTMLButtonElement;
   private readonly hud: HTMLButtonElement;
@@ -178,6 +249,16 @@ export class PhysicsLab {
   private pendingAircraftId: string | null = null;
   private hudPromptVisible = false;
   private hudPromptTimer: ReturnType<typeof setTimeout> | null = null;
+  private protocolMode: ExperimentProtocolMode = 'evidence';
+  private evidenceTracker = new EvidenceWindowTracker(0);
+  private washInTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingDecision: { interpretation: NoteInterpretation; timer: ReturnType<typeof setTimeout>; commitsAt: number } | null = null;
+  private undoState: DecisionUndoState | null = null;
+  private recoveryConsumeTimer: ReturnType<typeof setTimeout> | null = null;
+  private activity: ExperimentActivityEvent[] = [];
+  private evidenceCapture: EvidenceCapture | null = null;
+  private evidenceTracePromise: Promise<PhysicsEvidenceTrace> | null = null;
+  private focusBeforeOpen: HTMLElement | null = null;
 
   constructor(options: PhysicsLabOptions) {
     this.options = options;
@@ -196,9 +277,40 @@ export class PhysicsLab {
     this.panel.id = 'physics-lab-panel';
     this.panel.setAttribute('role', 'dialog');
     this.panel.setAttribute('aria-label', 'Blind physics experiment');
+    this.panel.setAttribute('aria-modal', 'true');
+    this.panel.setAttribute('aria-hidden', 'true');
+    this.panel.tabIndex = -1;
+    document.addEventListener('keydown', (event) => this.handleDialogKeydown(event));
     document.body.append(this.toggle, this.hud, this.panel);
     this.render();
     void this.loadStatus();
+  }
+
+  private addActivity(type: ExperimentActivityEvent['type'], message: string): void {
+    this.activity = [...this.activity, { at: new Date().toISOString(), type, message }].slice(-40);
+    this.renderHud();
+  }
+
+  private handleDialogKeydown(event: KeyboardEvent): void {
+    if (!this.panel.classList.contains('open')) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (this.pendingDecision) this.cancelPendingDecision();
+      else this.close();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = [...this.panel.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )].filter((element) => element.offsetParent !== null || element === document.activeElement);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable.at(-1)!;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault(); last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault(); first.focus();
+    }
   }
 
   private async loadStatus(): Promise<void> {
@@ -211,6 +323,8 @@ export class PhysicsLab {
       if (recoveryResponse.ok) {
         const result = await recoveryResponse.json() as { recovery?: CampaignRecovery | null };
         this.recovery = result.recovery?.kind === 'physics-campaign-recovery' ? result.recovery : null;
+        if (this.recovery?.protocolMode) this.protocolMode = this.recovery.protocolMode;
+        if (this.recovery?.activity) this.activity = structuredClone(this.recovery.activity);
       }
       if (roundResponse.ok) {
         const result = await roundResponse.json() as { round?: CampaignRoundJournal | null };
@@ -255,13 +369,15 @@ export class PhysicsLab {
     );
     this.campaignComposite = structuredClone(recovery.combinedPreferences);
     this.familyJournals = structuredClone(recovery.familyJournals);
+    this.protocolMode = recovery.protocolMode ?? 'evidence';
+    this.activity = structuredClone(recovery.activity ?? []);
     this.campaignFamilyIndex = completed;
     this.validationActive = completed >= EXPERIMENT_FAMILIES.length || recovery.nextStep === 'composite-validation';
     const family = this.validationActive ? 'propwash' : EXPERIMENT_FAMILIES[completed].id;
-    this.beginFamily(family);
+    this.beginFamily(family, recovery.activeFamily?.familyId === family ? recovery.activeFamily.engine : undefined);
     this.validationActive = completed >= EXPERIMENT_FAMILIES.length || recovery.nextStep === 'composite-validation';
     this.render();
-    this.fly('A', true);
+    this.startCurrentPair(false);
     this.options.toast(
       this.validationActive
         ? 'progress restored · final validation 6/6 · A is all five selected physics combined'
@@ -272,20 +388,31 @@ export class PhysicsLab {
 
   open(): void {
     this.options.onOpen();
+    this.focusBeforeOpen = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.panel.classList.add('open');
+    this.panel.setAttribute('aria-hidden', 'false');
     if (this.captureMode === 'candidate' && this.recorder?.state === 'recording') {
       this.stopVad();
       this.recorder.stop();
     }
     this.render();
+    queueMicrotask(() => (this.panel.querySelector<HTMLElement>('#lab-close, button, select, textarea') ?? this.panel).focus());
   }
 
   close(): void {
     this.panel.classList.remove('open');
+    this.panel.setAttribute('aria-hidden', 'true');
     if (this.engine && this.activeCandidate) void this.beginCandidateCapture();
+    this.focusBeforeOpen?.focus();
+    this.focusBeforeOpen = null;
   }
 
   recordTelemetry(summary: unknown): void {
+    if (this.evidenceCapture) {
+      this.evidenceCapture.telemetry.session = structuredClone(summary);
+      this.addActivity('evidence', 'telemetry capture updated');
+      return;
+    }
     if (!this.engine || !this.activeCandidate) return;
     const existing = this.telemetry[this.activeCandidate];
     this.telemetry[this.activeCandidate] = existing && typeof existing === 'object'
@@ -295,24 +422,48 @@ export class PhysicsLab {
   }
 
   recordRaceMetric(metric: unknown): void {
+    if (this.evidenceCapture) {
+      const metrics = Array.isArray(this.evidenceCapture.telemetry.raceSectors)
+        ? this.evidenceCapture.telemetry.raceSectors as unknown[] : [];
+      this.evidenceCapture.telemetry.raceSectors = [...metrics, structuredClone(metric)].slice(-100);
+      return;
+    }
     if (!this.engine || !this.activeCandidate) return;
+    const accepted = this.evidenceTracker.record(metric, performance.now());
+    if (this.protocolMode === 'evidence' && !accepted) {
+      const existing = this.telemetry[this.activeCandidate];
+      const envelope = existing && typeof existing === 'object'
+        ? structuredClone(existing) as { excludedTransitionMetrics?: number }
+        : {};
+      envelope.excludedTransitionMetrics = (envelope.excludedTransitionMetrics ?? 0) + 1;
+      this.telemetry[this.activeCandidate] = envelope;
+      return;
+    }
     const existing = this.telemetry[this.activeCandidate];
-    const envelope = existing && typeof existing === 'object'
-      ? structuredClone(existing) as { raceSectors?: unknown[] }
+    const envelope: { raceSectors?: unknown[]; matchedEvidence?: unknown[]; session?: unknown } = existing && typeof existing === 'object'
+      ? structuredClone(existing) as { raceSectors?: unknown[]; matchedEvidence?: unknown[] }
       : { session: existing, raceSectors: [] };
-    envelope.raceSectors = [...(envelope.raceSectors ?? []), structuredClone(metric)].slice(-100);
+    envelope.raceSectors = [...(envelope.raceSectors ?? []), structuredClone(accepted?.metric ?? metric)].slice(-100);
+    envelope.matchedEvidence = this.evidenceTracker.matchedPairs();
     this.telemetry[this.activeCandidate] = envelope;
   }
 
-  private beginFamily(family: ExperimentFamilyId): void {
+  private beginFamily(family: ExperimentFamilyId, checkpoint?: PhysicsExperimentCheckpoint): void {
     const baseline = this.campaignActive
       ? (this.campaignComposite ?? this.campaignBaseline ?? this.options.getBaseline())
       : (this.acceptedBaseline ?? this.options.getBaseline());
     this.projectionReferencePhysics ??= structuredClone(baseline);
     const plan = this.nextStrategy?.nextRound.find((candidate) => candidate.familyId === family);
+    const protocol = this.protocolMode === 'evidence'
+      ? (this.campaignActive
+        ? campaignProtocol(this.campaignRound, this.campaignFamilyIndex)
+        : { mode: 'evidence' as const, washInMs: 1_500, shamFirst: false })
+      : { mode: 'feel' as const, washInMs: 0, shamFirst: false };
     this.engine = new PhysicsExperimentEngine(
-      family, this.options.getAircraftId(), baseline, Date.now(), plan,
+      family, this.options.getAircraftId(), checkpoint?.journal.baseline ?? baseline, Date.now(), plan, protocol,
     );
+    if (checkpoint) this.engine.restore(checkpoint);
+    this.evidenceTracker = new EvidenceWindowTracker(this.engine.journal.protocol.washInMs);
     this.options.enterControlledEnvironment(family);
     this.flown.clear();
     this.activeCandidate = null;
@@ -324,16 +475,26 @@ export class PhysicsLab {
     this.awaitingVerdict = false;
   }
 
+  private startCurrentPair(preserveFlight = false): void {
+    if (!this.engine) return;
+    const label = this.validationActive
+      ? campaignProtocol(this.campaignRound, 4).startingCandidate!
+      : this.engine.currentPair.recommendedStart;
+    this.fly(label, true, preserveFlight);
+  }
+
   private start(): void {
     const block = this.options.canStart();
     if (block) { this.options.toast(block, 5000); return; }
     const family = (this.panel.querySelector('#lab-family') as HTMLSelectElement).value as ExperimentFamilyId;
+    this.protocolMode = (this.panel.querySelector('#lab-protocol') as HTMLSelectElement | null)?.value === 'feel'
+      ? 'feel' : 'evidence';
     this.campaignActive = false;
     this.projectionReferencePhysics = null;
     this.beginFamily(family);
     this.render();
     this.options.toast(
-      `blind experiment ready · damage off · ${family === 'battery' ? 'fresh realistic battery' : 'infinite battery'} · fly A, then B`,
+      `blind experiment ready · ${this.protocolMode} protocol · damage off · ${family === 'battery' ? 'fresh realistic battery' : 'infinite battery'}`,
       5000,
     );
   }
@@ -342,12 +503,7 @@ export class PhysicsLab {
     const block = this.options.canStart();
     if (block) { this.options.toast(block, 5000); return; }
     if (this.nextStrategy?.strategyMode === 'collect-evidence-first') {
-      const request = this.nextStrategy.evidenceRequests?.find((item) => item.priority === 'blocking')
-        ?? this.nextStrategy.evidenceRequests?.[0];
-      this.options.toast(
-        request ? `strategist needs evidence first · ${request.request}` : 'strategist needs more evidence before another mutation round',
-        9000,
-      );
+      await this.beginEvidenceCapture();
       return;
     }
     if (!this.status?.macWhisper || this.status.ai !== 'apple-foundation-model') {
@@ -361,6 +517,8 @@ export class PhysicsLab {
       return;
     }
     this.campaignActive = true;
+    this.protocolMode = (this.panel.querySelector('#lab-protocol') as HTMLSelectElement | null)?.value === 'feel'
+      ? 'feel' : 'evidence';
     this.campaignRound += 1;
     this.campaignFamilyIndex = 0;
     this.campaignStartedAt = new Date().toISOString();
@@ -369,11 +527,102 @@ export class PhysicsLab {
     this.campaignComposite = structuredClone(this.campaignBaseline);
     this.familyJournals = [];
     this.validationActive = false;
-    await this.persistRecovery();
+    if (!(await this.persistRecovery())) {
+      this.campaignActive = false;
+      this.options.toast('campaign not started · recovery checkpoint could not be saved', 8000);
+      return;
+    }
     this.beginFamily(EXPERIMENT_FAMILIES[0].id);
     this.render();
-    this.fly('A', true);
-    this.options.toast(`hands-free round ${this.campaignRound} started · family 1 of 5 · candidate A`, 5000);
+    this.startCurrentPair(false);
+    this.options.toast(`hands-free round ${this.campaignRound} started · ${this.protocolMode} protocol · family 1 of 5`, 5000);
+  }
+
+  private async beginEvidenceCapture(): Promise<void> {
+    if (!this.latestRound || !this.nextStrategy) return;
+    const request = this.nextStrategy.evidenceRequests?.find((item) => item.priority === 'blocking')
+      ?? this.nextStrategy.evidenceRequests?.[0];
+    if (!request) {
+      this.options.toast('strategist did not provide an executable evidence request', 7000);
+      return;
+    }
+    const block = this.options.canStart();
+    if (block) { this.options.toast(block, 5000); return; }
+    const startedAt = new Date().toISOString();
+    this.evidenceCapture = {
+      id: `physics-evidence-capture-${startedAt.replace(/[:.]/g, '-')}`,
+      sourceRoundId: this.latestRound.id,
+      startedAt,
+      request: structuredClone(request),
+      telemetry: {},
+    };
+    this.evidenceTracePromise = this.options.beginEvidenceTrace(10_000);
+    this.transcript = '';
+    this.comparisonTranscript = '';
+    this.options.applyParams(this.acceptedBaseline ?? this.options.getBaseline(), ['strategist evidence baseline']);
+    this.options.enterControlledEnvironment(request.request.toLowerCase().includes('battery') ? 'battery' : 'momentum');
+    this.options.resetFlight();
+    this.addActivity('evidence', `requested capture started · ${request.request}`);
+    this.close();
+    this.renderHud();
+    this.options.toast(`evidence capture started · ${request.minimalProtocol}`, 9000);
+  }
+
+  private async finishEvidenceCapture(): Promise<void> {
+    const capture = this.evidenceCapture;
+    const sourceRound = this.latestRound;
+    if (!capture || !sourceRound) return;
+    if (this.recorder?.state === 'recording') {
+      this.options.toast('stop and transcribe the current voice note before finishing evidence', 6000);
+      return;
+    }
+    const notes = this.panel.querySelector<HTMLTextAreaElement>('#lab-notes');
+    if (notes) this.transcript = notes.value.trim();
+    this.options.stopEvidenceTrace();
+    if (this.evidenceTracePromise) {
+      try {
+        const trace = await this.evidenceTracePromise;
+        capture.telemetry.synchronizedTrace = encodePhysicsEvidenceTrace(trace);
+        this.addActivity('evidence', `${trace.sampleCount} synchronized samples captured at ${trace.sampleRateHz} Hz`);
+      } catch (error) {
+        capture.telemetry.traceError = error instanceof Error ? error.message : String(error);
+        this.addActivity('evidence', 'synchronized trace unavailable');
+      }
+      this.evidenceTracePromise = null;
+    }
+    const journal: EvidenceCaptureJournal = {
+      id: capture.id,
+      version: 1,
+      kind: 'physics-evidence-capture',
+      sourceRoundId: capture.sourceRoundId,
+      startedAt: capture.startedAt,
+      completedAt: new Date().toISOString(),
+      aircraftId: this.options.getAircraftId(),
+      physics: structuredClone(this.acceptedBaseline ?? this.options.getBaseline()),
+      request: structuredClone(capture.request),
+      transcript: this.transcript,
+      telemetry: structuredClone(capture.telemetry),
+      activity: structuredClone(this.activity),
+    };
+    if (!(await this.persist(journal))) return;
+    this.addActivity('evidence', 'requested capture saved · strategist re-analysis started');
+    const { strategy: _previousStrategy, ...roundEvidence } = sourceRound;
+    const strategy = await this.requestStrategy(roundEvidence, journal);
+    if (strategy) {
+      this.nextStrategy = structuredClone(strategy);
+      this.latestRound = { ...sourceRound, strategy: structuredClone(strategy) };
+    }
+    this.evidenceCapture = null;
+    this.options.restoreControlledEnvironment();
+    this.options.resetFlight();
+    this.transcript = '';
+    this.comparisonTranscript = '';
+    this.render();
+    this.options.toast(strategy
+      ? (strategy.strategyMode === 'collect-evidence-first'
+        ? 'evidence analyzed · strategist still needs a specific input'
+        : 'evidence analyzed · next controlled round is ready')
+      : 'evidence saved · strategist re-analysis was unavailable', 9000);
   }
 
   private fly(label: CandidateLabel, allowInFlightReset = false, preserveFlight = false): void {
@@ -404,10 +653,20 @@ export class PhysicsLab {
       : sourceParams;
     this.activeCandidate = label;
     this.flown.add(label);
+    this.evidenceTracker.switchTo(label, performance.now());
+    if (this.washInTimer) clearTimeout(this.washInTimer);
+    const washInMs = this.evidenceTracker.remainingWashInMs(performance.now());
+    if (washInMs > 0) {
+      this.washInTimer = setTimeout(() => {
+        this.washInTimer = null;
+        this.renderHud();
+      }, washInMs + 20);
+    }
     this.options.applyParams(params, [this.validationActive ? `composite validation ${label}` : `blind candidate ${label}`]);
     if (!preserveFlight) this.options.resetFlight();
     this.close();
     this.showHudPrompt();
+    this.addActivity('switch', `candidate ${label} loaded on ${activeAircraftId}${preserveFlight ? ' with flight state preserved' : ' from matched reset'}`);
     this.options.toast(
       `${this.validationActive ? 'round validation' : `blind round ${pair.round}`} · candidate ${label} ${preserveFlight ? 'live · flight state preserved' : `loaded · ${wasArmed ? 'in-flight ' : ''}reset complete`}`,
       5000,
@@ -596,7 +855,8 @@ export class PhysicsLab {
       if (command) {
         this.setBusy('');
         if (command === 'toggle-physics') this.toggleCandidate();
-        else this.cycleAircraft();
+        else if (command === 'next-aircraft') this.cycleAircraft();
+        else void this.undoLastDecision();
         return;
       }
       if (mode === 'candidate' && recordingCandidate) {
@@ -607,6 +867,7 @@ export class PhysicsLab {
         const notes = this.panel.querySelector('#lab-notes') as HTMLTextAreaElement | null;
         if (notes) notes.value = this.transcript;
         this.renderHud();
+        this.addActivity('note', `${recordingCandidate} flight note transcribed`);
         this.setBusy('');
         if (!this.panel.classList.contains('open')) void this.beginCandidateCapture();
         return;
@@ -617,7 +878,7 @@ export class PhysicsLab {
       const notes = this.panel.querySelector('#lab-notes') as HTMLTextAreaElement | null;
       if (notes) notes.value = this.transcript;
       const interpretation = await this.analyzeNote();
-      if (this.campaignActive && interpretation) await this.acceptCampaignDecision(interpretation);
+      if (this.campaignActive && interpretation) this.stageCampaignDecision(interpretation);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const silentCandidate = mode === 'candidate' && /empty transcript|voice note is empty/i.test(message);
@@ -672,14 +933,121 @@ export class PhysicsLab {
     }
   }
 
-  private async acceptCampaignDecision(interpretation: NoteInterpretation): Promise<void> {
+  private stageCampaignDecision(interpretation: NoteInterpretation): void {
     if (!this.campaignActive || !this.engine) return;
-    if (interpretation.preference === 'unclear' || interpretation.confidence < 0.35) {
+    if (this.pendingDecision) this.cancelPendingDecision(false);
+    if (interpretation.preference === 'unclear'
+      || interpretation.confidence < PhysicsLab.AUTO_ACCEPT_CONFIDENCE) {
       this.interpretation = null;
-      this.options.toast(`verdict unclear${interpretation.followUp ? ` · ${interpretation.followUp}` : ' · please restate A, B, same, or neither'}`, 7000);
+      this.options.toast(
+        `verdict needs clarification · ${Math.round(interpretation.confidence * 100)}% confidence${interpretation.followUp ? ` · ${interpretation.followUp}` : ''}`,
+        8000,
+      );
       void this.beginCandidateCapture();
       return;
     }
+    if (!this.flown.has('A') || !this.flown.has('B')) {
+      this.options.toast('AI verdict held · fly both candidates before it can advance', 7000);
+      return;
+    }
+    const commitsAt = Date.now() + PhysicsLab.AUTO_ACCEPT_DELAY_MS;
+    const timer = setTimeout(() => {
+      const pending = this.pendingDecision;
+      this.pendingDecision = null;
+      if (pending) void this.acceptCampaignDecision(pending.interpretation);
+    }, PhysicsLab.AUTO_ACCEPT_DELAY_MS);
+    this.pendingDecision = { interpretation: structuredClone(interpretation), timer, commitsAt };
+    this.addActivity('ai-proposal', `AI proposes ${labelPreference(interpretation.preference)} at ${Math.round(interpretation.confidence * 100)}% confidence`);
+    this.render();
+    this.options.toast(`AI heard ${labelPreference(interpretation.preference)} · applying in 3 seconds · Esc cancels`, 4500);
+  }
+
+  private cancelPendingDecision(announce = true): void {
+    if (!this.pendingDecision) return;
+    clearTimeout(this.pendingDecision.timer);
+    this.pendingDecision = null;
+    this.addActivity('ai-proposal', 'automatic decision cancelled before application');
+    this.render();
+    if (announce) this.options.toast('automatic decision cancelled · note remains available', 5000);
+  }
+
+  private captureUndoState(): DecisionUndoState | null {
+    if (!this.engine) return null;
+    return {
+      engine: this.engine,
+      checkpoint: this.engine.checkpoint(),
+      campaignFamilyIndex: this.campaignFamilyIndex,
+      campaignComposite: this.campaignComposite ? structuredClone(this.campaignComposite) : null,
+      familyJournals: structuredClone(this.familyJournals),
+      validationActive: this.validationActive,
+      activeCandidate: this.activeCandidate,
+      flown: [...this.flown],
+      telemetry: structuredClone(this.telemetry),
+      transcript: this.transcript,
+      candidateNotes: structuredClone(this.candidateNotes),
+      comparisonTranscript: this.comparisonTranscript,
+      interpretation: this.interpretation ? structuredClone(this.interpretation) : null,
+      latestRound: this.latestRound ? structuredClone(this.latestRound) : null,
+      nextStrategy: this.nextStrategy ? structuredClone(this.nextStrategy) : null,
+      acceptedBaseline: this.acceptedBaseline ? structuredClone(this.acceptedBaseline) : null,
+      activity: structuredClone(this.activity),
+    };
+  }
+
+  async undoLastDecision(): Promise<void> {
+    if (this.pendingDecision) {
+      this.cancelPendingDecision();
+      return;
+    }
+    const undo = this.undoState;
+    if (!undo) {
+      this.options.toast('no automatic decision is available to undo', 4000);
+      return;
+    }
+    if (this.recoveryConsumeTimer) clearTimeout(this.recoveryConsumeTimer);
+    this.recoveryConsumeTimer = null;
+    if (undo.completedRoundId) {
+      const response = await fetch('/__experiment/journal/delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: undo.completedRoundId }),
+      }).catch(() => null);
+      if (!response?.ok) {
+        this.options.toast('undo stopped · completed round journal could not be safely removed', 8000);
+        return;
+      }
+    }
+    undo.engine.restore(undo.checkpoint);
+    this.engine = undo.engine;
+    this.campaignActive = true;
+    this.campaignFamilyIndex = undo.campaignFamilyIndex;
+    this.campaignComposite = undo.campaignComposite ? structuredClone(undo.campaignComposite) : null;
+    this.familyJournals = structuredClone(undo.familyJournals);
+    this.validationActive = undo.validationActive;
+    this.activeCandidate = null;
+    this.flown = new Set(undo.flown);
+    this.telemetry = structuredClone(undo.telemetry);
+    this.transcript = undo.transcript;
+    this.candidateNotes = structuredClone(undo.candidateNotes);
+    this.comparisonTranscript = undo.comparisonTranscript;
+    this.interpretation = undo.interpretation ? structuredClone(undo.interpretation) : null;
+    this.latestRound = undo.latestRound ? structuredClone(undo.latestRound) : null;
+    this.nextStrategy = undo.nextStrategy ? structuredClone(undo.nextStrategy) : null;
+    this.acceptedBaseline = undo.acceptedBaseline ? structuredClone(undo.acceptedBaseline) : null;
+    this.activity = [...structuredClone(undo.activity), {
+      at: new Date().toISOString(), type: 'undo' as const, message: 'last automatic decision undone',
+    }].slice(-40);
+    this.undoState = null;
+    this.evidenceTracker = new EvidenceWindowTracker(this.engine.journal.protocol.washInMs);
+    this.options.enterControlledEnvironment(this.engine.family.id);
+    await this.persistRecovery();
+    this.render();
+    this.fly(undo.activeCandidate ?? this.engine.currentPair.recommendedStart, true, false);
+    this.options.toast('last automatic decision undone · prior comparison restored', 7000);
+  }
+
+  private async acceptCampaignDecision(interpretation: NoteInterpretation): Promise<void> {
+    if (!this.campaignActive || !this.engine) return;
+    this.undoState = this.captureUndoState();
     const preference = interpretation.preference as ExperimentPreference;
     const strength: PreferenceStrength = interpretation.strength === 'strong' ? 'strong' : 'slight';
 
@@ -689,22 +1057,60 @@ export class PhysicsLab {
     }
 
     const completedFamily = this.engine.family.label;
+    const decidedPair = structuredClone(this.engine.currentPair);
     this.engine.decide(preference, strength, this.transcript, interpretation, this.telemetry, {
       candidateNotes: this.candidateNotes, comparisonTranscript: this.comparisonTranscript,
     });
+    this.addActivity('decision', `${completedFamily}: ${labelPreference(preference)} applied from AI note`);
+
+    if (decidedPair.trialKind === 'sham') {
+      if (!(await this.persist(this.engine.journal))) {
+        if (this.undoState) this.engine.restore(this.undoState.checkpoint);
+        this.undoState = null;
+        return;
+      }
+      this.flown.clear();
+      this.activeCandidate = null;
+      this.telemetry = {};
+      this.interpretation = null;
+      this.transcript = '';
+      this.candidateNotes = { A: '', B: '' };
+      this.comparisonTranscript = '';
+      this.evidenceTracker = new EvidenceWindowTracker(this.engine.journal.protocol.washInMs);
+      if (!(await this.persistRecovery())) return;
+      this.render();
+      this.startCurrentPair(false);
+      this.options.toast('calibration comparison saved · continuing the same family', 6500);
+      return;
+    }
+
     const journal = this.engine.finish();
+    if (!(await this.persist(journal))) {
+      if (this.undoState) this.engine.restore(this.undoState.checkpoint);
+      this.undoState = null;
+      this.render();
+      return;
+    }
+    const priorComposite = this.campaignComposite ? structuredClone(this.campaignComposite) : null;
     this.campaignComposite = structuredClone(this.engine.journal.center);
     this.familyJournals.push(journal);
-    await this.persist(journal);
 
     this.campaignFamilyIndex += 1;
-    await this.persistRecovery();
+    if (!(await this.persistRecovery())) {
+      this.campaignFamilyIndex -= 1;
+      this.familyJournals.pop();
+      this.campaignComposite = priorComposite;
+      if (this.undoState) this.engine.restore(this.undoState.checkpoint);
+      this.undoState = null;
+      this.render();
+      return;
+    }
     if (this.campaignFamilyIndex < EXPERIMENT_FAMILIES.length) {
       const next = EXPERIMENT_FAMILIES[this.campaignFamilyIndex];
       this.beginFamily(next.id);
       this.render();
-      this.fly('A', true);
-      this.options.toast(`${completedFamily} saved · ${labelPreference(preference)} · next: ${next.label}, candidate A`, 7000);
+      this.startCurrentPair(false);
+      this.options.toast(`${completedFamily} saved · ${labelPreference(preference)} · next: ${next.label}`, 7000);
       return;
     }
 
@@ -717,11 +1123,14 @@ export class PhysicsLab {
     this.comparisonTranscript = '';
     this.awaitingVerdict = false;
     this.render();
-    this.fly('A', true);
+    this.startCurrentPair(false);
     this.options.toast('five families saved · final validation A = combined preferences, B = previous physics', 8000);
   }
 
-  private async requestStrategy(round: Omit<CampaignRoundJournal, 'strategy'>): Promise<PhysicsStrategy | null> {
+  private async requestStrategy(
+    round: Omit<CampaignRoundJournal, 'strategy'>,
+    supplementalEvidence?: EvidenceCaptureJournal,
+  ): Promise<PhysicsStrategy | null> {
     if (!this.status?.strategist) return null;
     try {
       const response = await fetch('/__experiment/plan', {
@@ -729,6 +1138,7 @@ export class PhysicsLab {
         body: JSON.stringify({
           round,
           previousRound: this.latestRound ? structuredClone(this.latestRound) : null,
+          supplementalEvidence: supplementalEvidence ? structuredClone(supplementalEvidence) : null,
           availableExperiments: EXPERIMENT_FAMILIES.map((family) => ({
             id: family.id, label: family.label, question: family.question, maneuver: family.maneuver, knobs: family.knobs,
           })),
@@ -751,6 +1161,7 @@ export class PhysicsLab {
     if (!this.campaignBaseline || !this.campaignComposite) return;
     const acceptCombined = preference === 'A';
     const accepted = structuredClone(acceptCombined ? this.campaignComposite : this.campaignBaseline);
+    this.addActivity('decision', `final validation ${labelPreference(preference)} · ${acceptCombined ? 'combined physics selected' : 'previous physics retained'}`);
     const baseRound = {
       id: `physics-campaign-round-${this.campaignRound}-${new Date().toISOString().replace(/[:.]/g, '-')}`,
       version: 1 as const,
@@ -764,6 +1175,8 @@ export class PhysicsLab {
       combinedPreferences: structuredClone(this.campaignComposite),
       acceptedPhysics: structuredClone(accepted),
       familyJournals: structuredClone(this.familyJournals),
+      protocolMode: this.protocolMode,
+      activity: structuredClone(this.activity),
       finalValidation: {
         preference, strength, transcript: this.transcript,
         candidateNotes: structuredClone(this.candidateNotes),
@@ -775,8 +1188,11 @@ export class PhysicsLab {
     this.options.toast('round complete · GPT-5.6 strategist is reasoning about the next mutations…', 8000);
     const strategy = await this.requestStrategy(baseRound);
     const round: CampaignRoundJournal = { ...baseRound, strategy };
-    await this.persist(round);
-    await this.consumeRecovery();
+    if (!(await this.persist(round))) {
+      this.options.toast('round remains open · final journal was not durably saved', 8000);
+      return;
+    }
+    if (this.undoState) this.undoState.completedRoundId = round.id;
     this.nextStrategy = strategy;
     this.latestRound = structuredClone(round);
     this.acceptedBaseline = accepted;
@@ -794,6 +1210,12 @@ export class PhysicsLab {
     this.transcript = '';
     this.candidateNotes = { A: '', B: '' };
     this.comparisonTranscript = '';
+    this.recoveryConsumeTimer = setTimeout(() => {
+      this.recoveryConsumeTimer = null;
+      void this.consumeRecovery();
+      this.undoState = null;
+      this.render();
+    }, PhysicsLab.ROUND_UNDO_WINDOW_MS);
     this.render();
     this.options.toast(
       `round ${this.campaignRound} saved · ${acceptCombined ? 'combined preferences accepted' : 'previous physics retained'} · ${strategy ? 'smart next-round plan ready' : 'default next round ready'}`,
@@ -803,6 +1225,7 @@ export class PhysicsLab {
 
   private choose(preference: ExperimentPreference): void {
     if (!this.engine) return;
+    if (this.pendingDecision) this.cancelPendingDecision(false);
     if (!this.flown.has('A') || !this.flown.has('B')) {
       this.options.toast('fly both A and B before recording a preference', 4500);
       return;
@@ -813,6 +1236,7 @@ export class PhysicsLab {
     this.engine.decide(preference, strength, notes, this.interpretation, this.telemetry, {
       candidateNotes: this.candidateNotes, comparisonTranscript: this.comparisonTranscript,
     });
+    this.addActivity('decision', `manual decision recorded · ${preference}`);
     this.flown.clear();
     this.activeCandidate = null;
     this.telemetry = {};
@@ -825,8 +1249,8 @@ export class PhysicsLab {
     this.options.toast(`preference recorded · blind round ${this.engine.currentPair.round} ready`, 4200);
   }
 
-  private async persistRecovery(): Promise<void> {
-    if (!this.campaignBaseline || !this.campaignComposite) return;
+  private async persistRecovery(): Promise<boolean> {
+    if (!this.campaignBaseline || !this.campaignComposite) return false;
     const recovery: CampaignRecovery = {
       id: this.recovery?.id
         ?? `physics-campaign-recovery-${this.campaignStartedAt.replace(/[:.]/g, '-')}`,
@@ -843,30 +1267,45 @@ export class PhysicsLab {
       completedFamilyCount: this.familyJournals.length,
       validationPending: this.familyJournals.length >= EXPERIMENT_FAMILIES.length,
       nextStep: this.familyJournals.length >= EXPERIMENT_FAMILIES.length ? 'composite-validation' : 'family',
+      protocolMode: this.protocolMode,
+      activity: structuredClone(this.activity),
+      activeFamily: this.engine && !this.validationActive
+        ? { familyId: this.engine.family.id, engine: this.engine.checkpoint() }
+        : undefined,
     };
     this.recovery = recovery;
-    await this.persist(recovery);
+    return this.persist(recovery);
   }
 
   private async consumeRecovery(): Promise<void> {
     if (!this.recovery) return;
     try {
-      await fetch('/__experiment/recovery/consume', {
+      const response = await fetch('/__experiment/recovery/consume', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: this.recovery.id }),
       });
+      if (!response.ok) throw new Error('recovery consume failed');
       this.recovery = null;
     } catch { /* checkpoint remains safely resumable */ }
   }
 
-  private async persist(journal: PhysicsExperimentJournal | CampaignRoundJournal | CampaignRecovery): Promise<void> {
+  private async persist(
+    journal: PhysicsExperimentJournal | CampaignRoundJournal | CampaignRecovery | EvidenceCaptureJournal,
+  ): Promise<boolean> {
     try {
       const response = await fetch('/__experiment/journal', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(journal),
       });
-      const result = await response.json() as { file?: string };
+      const result = await response.json() as { file?: string; error?: string };
+      if (!response.ok) throw new Error(result.error || 'journal save failed');
       if (result.file) this.options.toast(`experiment journal saved: ${result.file}`, 3500);
-    } catch { /* static build: export remains available */ }
+      const kind = 'kind' in journal ? journal.kind : 'family experiment';
+      this.addActivity('persistence', `${kind} journal saved`);
+      return true;
+    } catch (error) {
+      this.options.toast(`experiment journal was not saved · ${error instanceof Error ? error.message : String(error)}`, 8000);
+      return false;
+    }
   }
 
   private exportJournal(): void {
@@ -880,6 +1319,7 @@ export class PhysicsLab {
   private finish(): void {
     if (!this.engine) return;
     if (this.options.isArmed()) { this.options.toast('disarm before ending the experiment'); return; }
+    if (this.pendingDecision) this.cancelPendingDecision(false);
     const journal = this.engine.finish();
     this.campaignActive = false;
     if (this.recorder?.state === 'recording') this.recorder.stop();
@@ -896,11 +1336,29 @@ export class PhysicsLab {
     this.transcript = '';
     this.candidateNotes = { A: '', B: '' };
     this.comparisonTranscript = '';
+    this.undoState = null;
     this.render();
     this.options.toast('experiment finished · original baseline restored', 5000);
   }
 
   private renderHud(): void {
+    if (this.evidenceCapture) {
+      const heading = document.createElement('span');
+      heading.className = 'lab-hud-heading';
+      heading.textContent = 'STRATEGIST EVIDENCE CAPTURE';
+      const focus = document.createElement('span');
+      focus.className = 'lab-hud-focus';
+      focus.textContent = `COLLECTING · ${this.evidenceCapture.request.request}`;
+      const prompt = document.createElement('span');
+      prompt.className = `lab-hud-prompt${this.hudPromptVisible ? ' visible' : ''}`;
+      prompt.textContent = `RUN · ${this.evidenceCapture.request.minimalProtocol}`;
+      const controls = document.createElement('span');
+      controls.className = 'lab-hud-controls';
+      controls.textContent = 'Accepted physics · telemetry recording · click to add a note or finish and re-analyze';
+      this.hud.replaceChildren(heading, focus, prompt, controls);
+      this.hud.classList.add('open');
+      return;
+    }
     if (!this.engine || !this.activeCandidate) {
       this.hud.classList.remove('open');
       return;
@@ -912,6 +1370,8 @@ export class PhysicsLab {
       ? (this.validationActive ? ' · FINAL VALIDATION 6/6' : ` · FAMILY ${this.campaignFamilyIndex + 1}/5`)
       : '';
     const voice = this.captureMode === 'candidate' && this.awaitingVerdict ? ` · AUTO NOTE ${this.activeCandidate}` : '';
+    const washIn = this.protocolMode === 'evidence'
+      ? this.evidenceTracker.remainingWashInMs(performance.now()) : 0;
     const family = this.validationActive
       ? { label: 'COMBINED VALIDATION', question: 'all selected physics together versus the previous round', maneuver: 'Fly representative lines from the full test lap on both candidates.' }
       : this.engine.family;
@@ -926,7 +1386,7 @@ export class PhysicsLab {
     prompt.textContent = `TRY · ${family.maneuver}`;
     const controls = document.createElement('span');
     controls.className = 'lab-hud-controls';
-    controls.textContent = `${model?.label ?? this.options.getAircraftId()} · M MODEL${hasTelemetry ? ' · LOGGED' : ''}${voice} · SPACE/RADIO → ${next} · VOICE “SWITCH PHYSICS” / “NEXT DRONE” · CLICK FOR NOTES`;
+    controls.textContent = `${model?.label ?? this.options.getAircraftId()} · ${washIn > 0 ? `WASH-IN ${Math.ceil(washIn / 100) / 10}s · METRICS PAUSED` : `${this.protocolMode.toUpperCase()} · METRICS LIVE`}${hasTelemetry ? ' · LOGGED' : ''}${voice} · SPACE/RADIO → ${next} · VOICE “SWITCH PHYSICS” / “NEXT DRONE” / “UNDO DECISION” · CLICK FOR NOTES`;
     this.hud.replaceChildren(heading, focus, prompt, controls);
     this.hud.classList.add('open');
   }
@@ -944,28 +1404,56 @@ export class PhysicsLab {
 
   private render(): void {
     this.renderHud();
+    if (this.evidenceCapture) {
+      this.panel.innerHTML = `
+        <div class="lab-head"><div><b>STRATEGIST EVIDENCE</b><span>one bounded capture</span></div><button id="lab-close" aria-label="Close Physics Lab">×</button></div>
+        <div class="lab-question" id="lab-evidence-request"></div>
+        <div class="lab-maneuver"><b>MINIMUM USEFUL PROTOCOL</b><span id="lab-evidence-protocol"></span></div>
+        <label class="lab-field">OPTIONAL PILOT NOTE<textarea id="lab-notes" placeholder="Anything the telemetry will not show…"></textarea></label>
+        <div class="lab-note-actions"><button id="lab-record">● VOICE NOTE</button></div>
+        <div id="lab-busy"></div>
+        <button id="lab-evidence-finish" class="lab-primary">FINISH CAPTURE · SAVE · RE-ANALYZE</button>
+        <div id="lab-activity-slot"></div>`;
+      this.panel.querySelector('#lab-evidence-request')!.textContent = this.evidenceCapture.request.request;
+      this.panel.querySelector('#lab-evidence-protocol')!.textContent = this.evidenceCapture.request.minimalProtocol;
+      const notes = this.panel.querySelector<HTMLTextAreaElement>('#lab-notes')!;
+      notes.value = this.transcript;
+      notes.addEventListener('input', () => { this.transcript = notes.value; });
+      this.panel.querySelector('#lab-close')!.addEventListener('click', () => this.close());
+      this.panel.querySelector('#lab-record')!.addEventListener('click', () => { void this.toggleRecording(); });
+      this.panel.querySelector('#lab-evidence-finish')!.addEventListener('click', () => { void this.finishEvidenceCapture(); });
+      this.panel.querySelector('#lab-activity-slot')!.replaceWith(activityList(this.activity));
+      return;
+    }
     if (!this.engine) {
       this.panel.innerHTML = `
-        <div class="lab-head"><div><b>PHYSICS LAB</b><span>blinded adaptive discovery</span></div><button id="lab-close">×</button></div>
+        <div class="lab-head"><div><b>PHYSICS LAB</b><span>blinded adaptive discovery</span></div><button id="lab-close" aria-label="Close Physics Lab">×</button></div>
         <p>Space/radio switches hidden physics A/B. M cycles aircraft while retaining each native loadout and reapplying only experiment deltas. Flight speech is tagged to both.</p>
         <label class="lab-field">EXPERIMENT FAMILY<select id="lab-family">${EXPERIMENT_FAMILIES.map((family) => `<option value="${family.id}">${family.label}</option>`).join('')}</select></label>
+        <label class="lab-field">DISCOVERY PROTOCOL<select id="lab-protocol"><option value="evidence"${this.protocolMode === 'evidence' ? ' selected' : ''}>Evidence · counterbalanced + sham + wash-in</option><option value="feel"${this.protocolMode === 'feel' ? ' selected' : ''}>Feel · fastest live switching</option></select></label>
         <div class="lab-status ${this.status?.macWhisper ? 'ready' : ''}">
           <b>${this.status?.macWhisper ? 'MacWhisper ready' : 'MacWhisper not detected'}</b>
           <span>${this.status?.ai === 'apple-foundation-model' ? 'Apple on-device note model ready' : 'AI note reader unavailable'}</span>
         </div>
-        <div class="lab-principles"><span>PARAMETERS SEALED</span><span>RESET MATCHED</span><span>HIDDEN REPEATS</span></div>
+        <div class="lab-principles"><span>PARAMETERS SEALED</span><span>AB/BA ORDER</span><span>A/A SHAM</span><span>TRANSIENTS EXCLUDED</span></div>
         ${this.recovery ? `<button id="lab-resume" class="lab-primary">RESUME ${this.recovery.familyJournals.length >= 5 ? 'FINAL VALIDATION · 5 FAMILIES SAVED' : `ROUND · ${this.recovery.familyJournals.length}/5 SAVED`}</button>` : ''}
         <button id="lab-campaign" class="lab-primary">${this.latestRound?.strategy
     ? (this.latestRound.strategy.strategyMode === 'collect-evidence-first'
-      ? 'STRATEGIST · EVIDENCE NEEDED'
+      ? 'START REQUESTED EVIDENCE CAPTURE'
       : `START STRATEGIST ROUND ${this.latestRound.round + 1}`)
     : 'START HANDS-FREE · ALL FAMILIES'}</button>
-        ${this.latestRound?.strategy ? `<div class="lab-interpretation"><b>${this.latestRound.strategy.strategyMode === 'collect-evidence-first' ? 'GPT-5.6 REQUESTED EVIDENCE' : 'GPT-5.6 STRATEGY READY'}</b><span>${this.latestRound.strategy.strategySummary}</span>${this.latestRound.strategy.evidenceRequests?.[0] ? `<span><b>NEXT INPUT</b> · ${this.latestRound.strategy.evidenceRequests[0].request}</span>` : ''}${this.latestRound.strategy.developmentRecommendations?.[0] ? `<span><b>ENGINE IDEA</b> · ${this.latestRound.strategy.developmentRecommendations[0].proposal}</span>` : ''}</div>` : ''}
-        <div class="lab-note-actions"><button id="lab-start">Start selected family manually</button></div>`;
+        ${this.latestRound?.strategy ? '<div id="lab-strategy-slot"></div>' : ''}
+        <div class="lab-note-actions"><button id="lab-start">Start selected family manually</button>${this.undoState ? '<button id="lab-undo">UNDO LAST AI DECISION</button>' : ''}</div>
+        <div id="lab-activity-slot"></div>`;
+      if (this.latestRound?.strategy) {
+        this.panel.querySelector('#lab-strategy-slot')!.replaceWith(strategyCard(this.latestRound.strategy));
+      }
+      this.panel.querySelector('#lab-activity-slot')!.replaceWith(activityList(this.activity));
       this.panel.querySelector('#lab-close')!.addEventListener('click', () => this.close());
       this.panel.querySelector('#lab-start')!.addEventListener('click', () => this.start());
       this.panel.querySelector('#lab-campaign')!.addEventListener('click', () => { void this.startCampaign(); });
       this.panel.querySelector('#lab-resume')?.addEventListener('click', () => { void this.resumeRecovery(); });
+      this.panel.querySelector('#lab-undo')?.addEventListener('click', () => { void this.undoLastDecision(); });
       return;
     }
 
@@ -975,7 +1463,7 @@ export class PhysicsLab {
     const title = this.validationActive ? 'Final combined validation' : this.engine.family.label;
     const subtitle = this.validationActive
       ? 'step 6/6 · combined selections vs previous physics'
-      : `${this.campaignActive ? `hands-free family ${this.campaignFamilyIndex + 1}/5` : `round ${pair.round}`} · ${repeatText}`;
+      : `${this.campaignActive ? `hands-free family ${this.campaignFamilyIndex + 1}/5` : `round ${pair.round}`} · ${this.protocolMode} protocol · ${repeatText}`;
     const question = this.validationActive
       ? 'Do all five selected physics changes work better together than the physics from before this round?'
       : this.engine.family.question;
@@ -986,18 +1474,19 @@ export class PhysicsLab {
       ? 'INFINITE BATTERY' : 'FRESH REALISTIC BATTERY · SAG/RECOVERY ACTIVE';
     const activeModel = this.options.getAircraftModels().find((model) => model.id === this.options.getAircraftId());
     this.panel.innerHTML = `
-      <div class="lab-head"><div><b>${title}</b><span>${subtitle}</span></div><button id="lab-close">×</button></div>
+      <div class="lab-head"><div><b>${title}</b><span>${subtitle}</span></div><button id="lab-close" aria-label="Close Physics Lab">×</button></div>
       <div class="lab-question">${question}</div>
       <div class="lab-maneuver"><b>FLY THE SAME TEST · DAMAGE OFF · ${batteryLabel}</b>${maneuver}</div>
       <div class="lab-candidates">
-        <button id="lab-fly-a" class="${this.flown.has('A') ? 'flown' : ''}"><b>A</b><span>${this.flown.has('A') ? 'FLOWN' : 'LOAD & RESET'}</span></button>
-        <button id="lab-fly-b" class="${this.flown.has('B') ? 'flown' : ''}"><b>B</b><span>${this.flown.has('B') ? 'FLOWN' : 'LOAD & RESET'}</span></button>
+        <button id="lab-fly-a" class="${this.flown.has('A') ? 'flown' : ''}"><b>A</b><span>${this.flown.has('A') ? 'FLOWN' : 'LOAD LIVE'}</span></button>
+        <button id="lab-fly-b" class="${this.flown.has('B') ? 'flown' : ''}"><b>B</b><span>${this.flown.has('B') ? 'FLOWN' : 'LOAD LIVE'}</span></button>
       </div>
       <div class="lab-note-actions"><button id="lab-model">M · CYCLE AIRCRAFT · ${activeModel?.label ?? this.options.getAircraftId()}</button></div>
       <label class="lab-field">PILOT NOTE<textarea id="lab-notes" placeholder="Speak naturally: what changed, where you felt it, preference and confidence…"></textarea></label>
       <div class="lab-note-actions"><button id="lab-record" class="${this.recorder?.state === 'recording' ? 'recording' : ''}">${this.recorder?.state === 'recording' ? '■ STOP & TRANSCRIBE' : '● VOICE NOTE'}</button><button id="lab-analyze">AI READ NOTE</button></div>
       <div id="lab-busy">${this.captureMode === 'comparison' && this.recorder?.state === 'recording' ? 'Recording final comparison…' : ''}</div>
-      ${interpretation ? `<div class="lab-interpretation"><b>AI · ${labelPreference(interpretation.preference)} · ${Math.round(interpretation.confidence * 100)}%</b><span>${interpretation.summary}</span>${interpretation.observations.length ? `<ul>${interpretation.observations.map((item) => `<li>${item}</li>`).join('')}</ul>` : ''}${interpretation.followUp ? `<em>${interpretation.followUp}</em>` : ''}</div>` : ''}
+      ${interpretation ? '<div id="lab-interpretation-slot"></div>' : ''}
+      ${this.pendingDecision ? '<div class="lab-pending"><b>AUTOMATIC DECISION PENDING</b><span>Applying in 3 seconds unless cancelled.</span><button id="lab-cancel-decision">CANCEL · KEEP NOTE</button></div>' : ''}
       <label class="lab-field compact">DECISION STRENGTH<select id="lab-strength"><option value="slight">Slight</option><option value="strong">Strong</option></select></label>
       <div class="lab-votes">
         <button data-vote="A" class="${interpretation?.preference === 'A' ? 'suggested' : ''}">A BETTER</button>
@@ -1005,13 +1494,23 @@ export class PhysicsLab {
         <button data-vote="tie" class="${interpretation?.preference === 'tie' ? 'suggested' : ''}">SAME</button>
         <button data-vote="neither" class="${interpretation?.preference === 'neither' ? 'suggested' : ''}">NEITHER</button>
       </div>
-      <div class="lab-foot"><button id="lab-toggle">Space / radio: reset & toggle A↔B</button><button id="lab-export">Export sealed journal</button><button id="lab-finish">Finish & restore baseline</button></div>`;
+      <div class="lab-foot"><button id="lab-toggle">Space / radio: live toggle A↔B</button>${this.undoState ? '<button id="lab-undo">Undo last AI decision</button>' : ''}<button id="lab-export">Export sealed journal</button><button id="lab-finish">Finish & restore baseline</button></div>
+      <div id="lab-activity-slot"></div>`;
+    if (interpretation) {
+      this.panel.querySelector('#lab-interpretation-slot')!.replaceWith(interpretationCard(
+        interpretation,
+        `AI · ${labelPreference(interpretation.preference)} · ${Math.round(interpretation.confidence * 100)}%`,
+      ));
+    }
+    this.panel.querySelector('#lab-activity-slot')!.replaceWith(activityList(this.activity));
     this.panel.querySelector('#lab-close')!.addEventListener('click', () => this.close());
     this.panel.querySelector('#lab-fly-a')!.addEventListener('click', () => this.fly('A', true, true));
     this.panel.querySelector('#lab-fly-b')!.addEventListener('click', () => this.fly('B', true, true));
     this.panel.querySelector('#lab-model')!.addEventListener('click', () => this.cycleAircraft());
     this.panel.querySelector('#lab-record')!.addEventListener('click', () => { void this.toggleRecording(); });
     this.panel.querySelector('#lab-analyze')!.addEventListener('click', () => { void this.analyzeNote(); });
+    this.panel.querySelector('#lab-cancel-decision')?.addEventListener('click', () => this.cancelPendingDecision());
+    this.panel.querySelector('#lab-undo')?.addEventListener('click', () => { void this.undoLastDecision(); });
     const notes = this.panel.querySelector('#lab-notes') as HTMLTextAreaElement;
     notes.value = this.transcript;
     notes.addEventListener('input', () => { this.transcript = notes.value; });

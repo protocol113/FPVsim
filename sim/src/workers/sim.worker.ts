@@ -35,6 +35,7 @@ import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from '../physic
 import {
   DEFAULT_BATTERY_MODE, sanitizeBatteryMode, type BatteryMode,
 } from '../physics/battery-mode';
+import { PhysicsEvidenceTraceRecorder } from '../experiments/physics-evidence-trace';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
@@ -82,6 +83,10 @@ let terrainSettings: TerrainSettings = { ...DEFAULT_TERRAIN };
 let terrainField = new TerrainField(terrainSettings);
 let windSettings: WindSettings = { ...DEFAULT_WIND };
 let batteryMode: BatteryMode = DEFAULT_BATTERY_MODE;
+let evidenceRecorder: PhysicsEvidenceTraceRecorder | null = null;
+let evidenceStartUs = 0;
+let evidenceStepCounter = 0;
+let evidenceArmedStepCounter = 0;
 let sourceCourse: CourseItem[] = cloneCourse(COURSE);
 let sourceAuthoredRace: AuthoredRace | null = null;
 let sourceTrackName = 'Default GP';
@@ -156,6 +161,14 @@ async function idbSetValue(key: string, value: unknown): Promise<void> {
 
 function post(msg: object): void {
   (self as unknown as Worker).postMessage(msg);
+}
+
+function finishEvidenceTrace(): void {
+  if (!evidenceRecorder) return;
+  post({ type: 'physics-evidence-trace', trace: evidenceRecorder.finish() });
+  evidenceRecorder = null;
+  evidenceStepCounter = 0;
+  evidenceArmedStepCounter = 0;
 }
 
 function handleRaceTrackerEvent(event: RaceEvent): void {
@@ -581,6 +594,34 @@ function tick(): void {
   const steps = Math.round((wallDtMs / 1000) * params.physicsRateHz);
   for (let i = 0; i < steps; i++) {
     loop.stepPhysics();
+    if (evidenceRecorder && loop.bf.armed) {
+      const decimation = Math.max(1, Math.round(params.physicsRateHz / evidenceRecorder.sampleRateHz));
+      const warmupSteps = Math.round(params.physicsRateHz * 1.5);
+      evidenceArmedStepCounter++;
+      if (evidenceArmedStepCounter > warmupSteps && evidenceStepCounter++ % decimation === 0) {
+        if (evidenceStepCounter === 1) evidenceStartUs = loop.virtualUs;
+        const q = loop.quad;
+        const bf = loop.bf;
+        evidenceRecorder.record({
+          timeS: (loop.virtualUs - evidenceStartUs) / 1e6,
+          gyroInput: loop.gyroInput,
+          gyroPrefilter: [bf.gyroPrefilter(0), bf.gyroPrefilter(1), bf.gyroPrefilter(2)],
+          gyroPostfilter: [bf.gyroPostfilter(0), bf.gyroPostfilter(1), bf.gyroPostfilter(2)],
+          analyticVibration: loop.analyticVibration,
+          motorCommand: bf.motors.subarray(0, 4),
+          motorRpm: [
+            q.s.motorOmega[0] * 60 / (2 * Math.PI), q.s.motorOmega[1] * 60 / (2 * Math.PI),
+            q.s.motorOmega[2] * 60 / (2 * Math.PI), q.s.motorOmega[3] * 60 / (2 * Math.PI),
+          ],
+          phaseCurrentA: q.phaseCurrentA,
+          phaseCurrentClamped: q.phaseCurrentClamped,
+          propwashLevel: q.propwashLevel,
+          propwashTorqueNm: q.propwashTorqueNm,
+          propwashThrustN: q.propwashThrustN,
+        });
+        if (evidenceRecorder.complete) finishEvidenceTrace();
+      }
+    }
     updateRaceSessionAfterStep();
     Atomics.add(ctrl, CTRL_I32.PHYS_STEP_COUNT, 1);
   }
@@ -825,6 +866,15 @@ self.onmessage = async (e: MessageEvent) => {
     tuningOverrides = msg.params as Partial<PhysicsParams>;
     pendingParams = resolveAircraftParams(activeProfileId, tuningOverrides);
     post({ type: 'params-applied', changed: msg.changed ?? [] });
+  } else if (msg?.type === 'physics-evidence-trace-start' && loop) {
+    const durationMs = Math.max(1_000, Math.min(Number(msg.durationMs) || 10_000, 12_000));
+    evidenceRecorder = new PhysicsEvidenceTraceRecorder(1_000, durationMs);
+    evidenceStartUs = loop.virtualUs;
+    evidenceStepCounter = 0;
+    evidenceArmedStepCounter = 0;
+    post({ type: 'physics-evidence-trace-started', sampleRateHz: 1_000, durationMs, armedWarmupMs: 1_500 });
+  } else if (msg?.type === 'physics-evidence-trace-stop') {
+    finishEvidenceTrace();
   } else if (msg?.type === 'aircraft-profile' && isAircraftProfileId(msg.id)) {
     const nextProfileId: AircraftProfileId = msg.id;
     const previousProfileId = activeProfileId;

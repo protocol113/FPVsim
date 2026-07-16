@@ -19,9 +19,10 @@ function boundedString(value: unknown, maximum = 2_000): value is string {
 function params(value: unknown): value is JsonRecord {
   const candidate = record(value);
   if (!candidate || Object.keys(candidate).length < 20 || Object.keys(candidate).length > 200) return false;
-  return Object.values(candidate).every((entry) => {
+  return Object.entries(candidate).every(([key, entry]) => {
     if (typeof entry === 'number') return Number.isFinite(entry);
     if (typeof entry === 'boolean') return true;
+    if (key === '_comment') return typeof entry === 'string' && entry.length <= 2_000;
     return Array.isArray(entry) && entry.length <= 16
       && entry.every((item) => typeof item === 'number' && Number.isFinite(item));
   });

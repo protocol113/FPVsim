@@ -62,6 +62,20 @@ describe('experiment storage boundary', () => {
     expect(readLatestRoundWithActiveStrategy(dir).round?.strategy).toBeNull();
   });
 
+  it('activates a newer legacy replay only for the newest saved round', async () => {
+    const dir = directory();
+    const savedRound = round();
+    fs.writeFileSync(path.join(dir, `${savedRound.id}.json`), JSON.stringify(savedRound));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    fs.writeFileSync(path.join(dir, 'strategy-legacy.json'), JSON.stringify({
+      id: 'strategy-legacy', model: 'gpt-5.6-sol', promptVersion: 'reality-convergence-v5',
+      strategy: strategy('legacy replay evidence gate'),
+    }));
+    const result = readLatestRoundWithActiveStrategy(dir);
+    expect((result.round?.strategy as { strategySummary: string }).strategySummary).toBe('legacy replay evidence gate');
+    expect(result.strategyArtifact?.sourceRoundId).toBe(savedRound.id);
+  });
+
   it('rejects arbitrary JSON at the journal persistence boundary', () => {
     expect(() => validateExperimentJournal({ id: '../../oops', version: 1, payload: 'anything' }))
       .toThrow(/journal/);
