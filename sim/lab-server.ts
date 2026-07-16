@@ -147,10 +147,19 @@ interface AcceptedEntry {
   params: unknown;
 }
 
+interface PilotAnswer {
+  at: string;
+  round: number;
+  question: string;
+  answer: string;
+}
+
 interface LabState {
   version: 1;
   /** Per-model accepted physics; absent model = stock defaults. */
   accepted: Record<string, AcceptedEntry>;
+  /** Dictated answers to strategist questions; fed into every plan prompt. */
+  pilotAnswers: PilotAnswer[];
   /** Latest strategist plan awaiting a round, if any. */
   nextPlan: LabRoundPlan | null;
   nextPlanMeta: { provider: string; model: string; generatedAt: string } | null;
@@ -160,12 +169,13 @@ interface LabState {
 }
 
 const EMPTY_STATE: LabState = {
-  version: 1, accepted: {}, nextPlan: null, nextPlanMeta: null, checkpoint: null, lastCompletedRound: 0,
+  version: 1, accepted: {}, pilotAnswers: [], nextPlan: null, nextPlanMeta: null, checkpoint: null, lastCompletedRound: 0,
 };
 
 function strategistPrompt(
   journals: LabRoundJournal[],
   modelIds: string[],
+  answers: PilotAnswer[],
   problems: string[],
 ): string {
   const catalog = LAB_KNOBS.map((knob) => ({
@@ -217,6 +227,9 @@ ${JSON.stringify(catalog, null, 1)}
 
 ROUND JOURNALS (oldest first; empty array means this is the first round):
 ${JSON.stringify(journals)}
+
+PILOT ANSWERS to earlier strategist questions (newest last; direct quotes from the pilot — treat as primary evidence):
+${JSON.stringify(answers)}
 ${problems.length ? `\nYOUR PREVIOUS OUTPUT WAS REJECTED. Fix these problems and return corrected JSON:\n- ${problems.join('\n- ')}` : ''}`;
 }
 
@@ -307,6 +320,7 @@ export function physicsLabBridge(): Plugin {
             const state = loadState();
             json(res, {
               accepted: state.accepted,
+              pilotAnswers: state.pilotAnswers,
               nextPlan: state.nextPlan,
               nextPlanMeta: state.nextPlanMeta,
               checkpoint: state.checkpoint,
@@ -392,6 +406,25 @@ export function physicsLabBridge(): Plugin {
             return;
           }
 
+          if (url.pathname === '/__lab/answer' && req.method === 'POST') {
+            const body = JSON.parse((await readBody(req, 200_000)).toString('utf8')) as {
+              round?: number; question?: string; answer?: string;
+            };
+            const question = typeof body.question === 'string' ? body.question.trim().slice(0, 600) : '';
+            const answer = typeof body.answer === 'string' ? body.answer.trim().slice(0, 2000) : '';
+            if (!question || !answer) throw new Error('question and answer are required');
+            const state = loadState();
+            state.pilotAnswers = [...state.pilotAnswers, {
+              at: new Date().toISOString(),
+              round: Math.max(0, Number(body.round) || 0),
+              question,
+              answer,
+            }].slice(-40);
+            saveState(state);
+            json(res, { ok: true, pilotAnswers: state.pilotAnswers });
+            return;
+          }
+
           if (url.pathname === '/__lab/plan' && req.method === 'POST') {
             const provider = pickStrategist();
             if (!provider) throw new Error('no strategist CLI found (claude or codex)');
@@ -414,10 +447,11 @@ export function physicsLabBridge(): Plugin {
               .sort((a, b) => a.round - b.round)
               .slice(-6);
 
+            const storedAnswers = loadState().pilotAnswers.slice(-12);
             let output: LabStrategistOutput | null = null;
             let problems: string[] = [];
             for (let attempt = 0; attempt < 2 && !output; attempt += 1) {
-              const raw = await runStrategist(provider, strategistPrompt(journals, modelIds, problems), plansDir);
+              const raw = await runStrategist(provider, strategistPrompt(journals, modelIds, storedAnswers, problems), plansDir);
               const parsed = extractJsonObject(raw);
               const validated = validateStrategistOutput(parsed, modelIds);
               output = validated.output;

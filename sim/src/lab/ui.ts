@@ -7,7 +7,8 @@ import { labApi, type LabServerState, type LabStatus } from './client';
 import { NoteRecorder, UtteranceRecorder, type MicState } from './mic';
 import { CommandListener } from './speech';
 import {
-  isNoteEnd, parseLabUtterance, stripTrailingNoteEnd, LAB_VOICE_HELP, type LabVoiceCommand,
+  isNoteEnd, parseAnswerControl, parseLabUtterance, stripTrailingNoteEnd,
+  LAB_VOICE_HELP, type LabVoiceCommand,
 } from './voice';
 import type { LabDevSuggestion } from './plan-validate';
 
@@ -79,6 +80,7 @@ export class PhysicsLab {
   private noteMode = false;
   private noteBuffer: string[] = [];
   private noteTimeout: ReturnType<typeof setTimeout> | null = null;
+  private answerFlow: { questions: string[]; index: number; buffer: string[]; submitted: number } | null = null;
   private activity: ActivityEvent[] = [];
   private devSuggestions: LabDevSuggestion[] = [];
   private unsavedJournal: LabRoundJournal | null = null;
@@ -188,6 +190,7 @@ export class PhysicsLab {
       this.options.toast(`round could not start: ${error instanceof Error ? error.message : String(error)}`, 8000);
       return;
     }
+    this.endAnswerFlow(false);
     this.unsavedJournal = null;
     this.activity = [];
     this.addActivity(`round ${round} started · ${plan.trials.length} trials · ${plan.source} plan`);
@@ -585,6 +588,10 @@ export class PhysicsLab {
 
   /** Web Speech path: streaming final phrases arrive here. */
   private handleCommandPhrase(transcript: string): void {
+    if (this.answerFlow) {
+      this.handleAnswerPhrase(transcript);
+      return;
+    }
     if (this.noteMode) {
       if (isNoteEnd(transcript) || parseLabUtterance(transcript)?.kind === 'note-end') {
         void this.closeNote(true);
@@ -612,6 +619,10 @@ export class PhysicsLab {
     this.renderHud();
     try {
       const transcript = await labApi.transcribe(blob);
+      if (this.answerFlow) {
+        this.handleAnswerPhrase(transcript);
+        return;
+      }
       if (this.noteMode) {
         if (isNoteEnd(transcript)) {
           void this.closeNote(true);
@@ -764,6 +775,120 @@ export class PhysicsLab {
     this.noteDraft = '';
   }
 
+
+  // ---- strategist question flow ----
+
+  private unansweredQuestions(): string[] {
+    const questions = this.serverState?.nextPlan?.questionsForPilot ?? [];
+    const answered = new Set((this.serverState?.pilotAnswers ?? []).map((entry) => entry.question));
+    return questions.filter((question) => !answered.has(question));
+  }
+
+  private beginAnswerFlow(): void {
+    const questions = this.unansweredQuestions();
+    if (!questions.length || this.engine) return;
+    this.answerFlow = { questions, index: 0, buffer: [], submitted: 0 };
+    if (this.voiceEngine === 'off') void this.startListening();
+    this.addActivity(`answering ${questions.length} strategist question${questions.length === 1 ? '' : 's'}`);
+    this.options.toast('dictate your answer · say “submit” to save it · “skip” / “cancel” also work', 7000);
+    this.render();
+  }
+
+  private handleAnswerPhrase(transcript: string): void {
+    const flow = this.answerFlow;
+    if (!flow) return;
+    const control = parseAnswerControl(transcript);
+    if (control === 'submit') {
+      void this.submitCurrentAnswer();
+    } else if (control === 'skip') {
+      this.addActivity(`question skipped: ${flow.questions[flow.index].slice(0, 60)}`);
+      this.advanceAnswerFlow();
+    } else if (control === 'cancel') {
+      this.endAnswerFlow(false);
+      this.options.toast('question flow cancelled', 3500);
+    } else {
+      flow.buffer.push(transcript);
+      this.render();
+    }
+  }
+
+  private async submitCurrentAnswer(): Promise<void> {
+    const flow = this.answerFlow;
+    if (!flow) return;
+    const answer = flow.buffer.join(' ').trim();
+    if (!answer) {
+      this.options.toast('say your answer first, then “submit”', 4000);
+      return;
+    }
+    const question = flow.questions[flow.index];
+    const round = this.serverState?.nextPlan?.round ?? 0;
+    try {
+      const result = await labApi.submitAnswer(round, question, answer);
+      if (this.serverState) this.serverState.pilotAnswers = result.pilotAnswers;
+      flow.submitted += 1;
+      this.addActivity(`answer saved: ${answer.slice(0, 70)}`);
+      this.options.toast('answer saved', 2500);
+      this.advanceAnswerFlow();
+    } catch (error) {
+      this.options.toast(`answer not saved: ${error instanceof Error ? error.message : String(error)}`, 6000);
+    }
+  }
+
+  private advanceAnswerFlow(): void {
+    const flow = this.answerFlow;
+    if (!flow) return;
+    flow.buffer = [];
+    flow.index += 1;
+    if (flow.index < flow.questions.length) {
+      this.render();
+      return;
+    }
+    this.endAnswerFlow(flow.submitted > 0);
+  }
+
+  /** Close the flow; with answers in hand, have the strategist re-plan the
+   * pending round so they actually shape the next trials. */
+  private endAnswerFlow(replan: boolean): void {
+    const round = this.serverState?.nextPlan?.round;
+    this.answerFlow = null;
+    if (!this.engine) this.stopListening();
+    this.render();
+    if (replan && round && this.status?.strategist) {
+      this.options.toast('answers saved · strategist is re-planning the round with them', 6000);
+      void this.requestNextPlan(round);
+    }
+  }
+
+  private renderAnswerFlow(): HTMLElement {
+    const flow = this.answerFlow!;
+    const root = el('div');
+    root.append(el('div', 'lab-question',
+      `STRATEGIST QUESTION ${flow.index + 1} OF ${flow.questions.length}`));
+    const card = el('div', 'lab-maneuver');
+    card.append(el('b', '', 'THE STRATEGIST ASKS'), document.createTextNode(flow.questions[flow.index]));
+    root.append(card);
+    const field = el('label', 'lab-field',
+      this.voiceEngine !== 'off'
+        ? 'YOUR ANSWER · dictate, then say “submit” (or “skip” / “cancel”)'
+        : 'YOUR ANSWER (voice unavailable — type it)');
+    const textarea = el('textarea');
+    textarea.value = flow.buffer.join(' ');
+    textarea.placeholder = 'Answer in plain feel language…';
+    textarea.addEventListener('input', () => { flow.buffer = [textarea.value]; });
+    field.append(textarea);
+    root.append(field);
+    const actions = el('div', 'lab-votes');
+    actions.append(
+      button('SUBMIT', () => { void this.submitCurrentAnswer(); }),
+      button('SKIP', () => { this.addActivity('question skipped'); this.advanceAnswerFlow(); }),
+      button('CANCEL', () => { this.endAnswerFlow(false); }),
+    );
+    root.append(actions);
+    root.append(el('div', 'lab-question',
+      this.micState === 'idle' ? 'listening…' : this.micState === 'paused' ? 'mic paused' : ''));
+    return root;
+  }
+
   // ---- rendering ----
 
   open(): void {
@@ -875,11 +1000,23 @@ export class PhysicsLab {
       () => { void this.startRound(); }, 'lab-primary',
     ));
 
+    if (this.answerFlow) {
+      root.append(this.renderAnswerFlow());
+      return root;
+    }
     if (plan) {
       const card = el('div', 'lab-interpretation');
       card.append(el('b', '', `strategist plan · ${this.serverState?.nextPlanMeta?.model ?? ''}`));
       card.append(el('div', '', plan.summary ?? ''));
-      for (const question of plan.questionsForPilot ?? []) card.append(el('div', '', `❓ ${question}`));
+      const unanswered = this.unansweredQuestions();
+      if (unanswered.length) {
+        card.append(button(
+          `ANSWER ${unanswered.length} STRATEGIST QUESTION${unanswered.length === 1 ? '' : 'S'} · VOICE OR TYPE`,
+          () => this.beginAnswerFlow(), 'lab-primary',
+        ));
+      } else {
+        for (const question of plan.questionsForPilot ?? []) card.append(el('div', '', `✓ ${question}`));
+      }
       root.append(card);
     } else if (this.status?.strategist && !this.planPending) {
       const actions = el('div', 'lab-note-actions');

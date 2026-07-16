@@ -134,5 +134,21 @@ export function stripTrailingNoteEnd(text: string): string {
   ).trimEnd();
 }
 
+export type AnswerControl = 'submit' | 'skip' | 'cancel';
+
+/** Controls for the one-question-at-a-time answer flow. Same short-utterance
+ * rule: a long dictated answer can contain any of these words safely. */
+export function parseAnswerControl(transcript: string): AnswerControl | null {
+  const tokens = tokenize(transcript);
+  if (!tokens.length || tokens.length > 4) return null;
+  const text = tokens.join(' ');
+  if (tokens.includes('submit') || tokens.includes('send') || text === 'next question' || text === 'done') {
+    return 'submit';
+  }
+  if (tokens.includes('skip')) return 'skip';
+  if (tokens.includes('cancel')) return 'cancel';
+  return null;
+}
+
 export const LAB_VOICE_HELP =
   '“switch” A↔B · “next drone” · “verdict A/B” · “same” · “neither” · “take note” · “next test” · “undo” · “maneuver” · “pause listening”';

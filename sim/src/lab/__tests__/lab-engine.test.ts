@@ -5,7 +5,7 @@ import {
   DEFAULT_ROUND_TWEAKS, LAB_KNOBS, type LabTweak,
 } from '../catalog';
 import { LabEngine, type LabRoundPlan, type LabSide } from '../engine';
-import { isNoteEnd, parseLabUtterance, stripTrailingNoteEnd } from '../voice';
+import { isNoteEnd, parseAnswerControl, parseLabUtterance, stripTrailingNoteEnd } from '../voice';
 
 const baselineFor = (): PhysicsParams => structuredClone(defaultParams);
 
@@ -319,6 +319,17 @@ describe('voice parsing', () => {
     for (const phrase of ['adding another note about drag', 'the quad rotates like a notebook', 'it felt loose']) {
       expect(isNoteEnd(phrase), phrase).toBe(false);
     }
+  });
+
+  it('parses answer-flow controls without eating dictated answers', () => {
+    expect(parseAnswerControl('submit')).toBe('submit');
+    expect(parseAnswerControl('Submit answer.')).toBe('submit');
+    expect(parseAnswerControl('next question')).toBe('submit');
+    expect(parseAnswerControl('skip')).toBe('skip');
+    expect(parseAnswerControl('skip this one')).toBe('skip');
+    expect(parseAnswerControl('cancel')).toBe('cancel');
+    expect(parseAnswerControl('it lurches slowly a few times per second when I submit full throttle')).toBeNull();
+    expect(parseAnswerControl('mostly when reversing direction mid-air')).toBeNull();
   });
 
   it('strips a trailing end-note phrase from dictated text', () => {

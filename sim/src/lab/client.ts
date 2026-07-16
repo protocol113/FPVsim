@@ -25,8 +25,16 @@ export interface LabPlanMeta {
   generatedAt: string;
 }
 
+export interface LabPilotAnswer {
+  at: string;
+  round: number;
+  question: string;
+  answer: string;
+}
+
 export interface LabServerState {
   accepted: Record<string, LabAcceptedEntry>;
+  pilotAnswers: LabPilotAnswer[];
   nextPlan: LabRoundPlan | null;
   nextPlanMeta: LabPlanMeta | null;
   checkpoint: LabEngineCheckpoint | null;
@@ -51,6 +59,8 @@ export const labApi = {
     request('/__lab/checkpoint', post({ checkpoint })),
   revertAccepted: (modelId: string): Promise<{ accepted: Record<string, LabAcceptedEntry> }> =>
     request('/__lab/accepted/revert', post({ modelId })),
+  submitAnswer: (round: number, question: string, answer: string): Promise<{ pilotAnswers: LabPilotAnswer[] }> =>
+    request('/__lab/answer', post({ round, question, answer })),
   saveJournal: (journal: LabRoundJournal): Promise<{ file: string }> =>
     request('/__lab/journal', post(journal)),
   requestPlan: (modelIds: string[], round: number): Promise<{
