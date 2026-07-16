@@ -12,6 +12,7 @@ import { Betaflight, StateIndex } from '../fc/betaflight';
 import { SimLoop } from '../sim/loop';
 import { PhysicsParams } from '../physics/params';
 import {
+  AIRCRAFT_PROFILE_LIST,
   AIRCRAFT_PROFILES,
   AircraftProfileId,
   FC_TUNE_SETTING_NAMES,
@@ -34,6 +35,7 @@ import { DEFAULT_WIND, sanitizeWindSettings, type WindSettings } from '../physic
 import {
   DEFAULT_BATTERY_MODE, sanitizeBatteryMode, type BatteryMode,
 } from '../physics/battery-mode';
+import { PhysicsEvidenceTraceRecorder } from '../experiments/physics-evidence-trace';
 
 const EEPROM_DB = 'fpvsim';
 const EEPROM_STORE = 'kv';
@@ -73,12 +75,18 @@ let tuningOverrides: Partial<PhysicsParams> = {};
 let params: PhysicsParams = resolveAircraftParams(activeProfileId);
 let pendingParams: PhysicsParams | null = null;
 let pendingAircraftReset = false;
+let pendingAircraftTransition = false;
+const controllerTuneSources = new Map<AircraftProfileId, string>();
 let crashEnabled = true;
 let damagePolicy: DamagePolicy = { ...DAMAGE_PRESETS.realistic };
 let terrainSettings: TerrainSettings = { ...DEFAULT_TERRAIN };
 let terrainField = new TerrainField(terrainSettings);
 let windSettings: WindSettings = { ...DEFAULT_WIND };
 let batteryMode: BatteryMode = DEFAULT_BATTERY_MODE;
+let evidenceRecorder: PhysicsEvidenceTraceRecorder | null = null;
+let evidenceStartUs = 0;
+let evidenceStepCounter = 0;
+let evidenceArmedStepCounter = 0;
 let sourceCourse: CourseItem[] = cloneCourse(COURSE);
 let sourceAuthoredRace: AuthoredRace | null = null;
 let sourceTrackName = 'Default GP';
@@ -153,6 +161,14 @@ async function idbSetValue(key: string, value: unknown): Promise<void> {
 
 function post(msg: object): void {
   (self as unknown as Worker).postMessage(msg);
+}
+
+function finishEvidenceTrace(): void {
+  if (!evidenceRecorder) return;
+  post({ type: 'physics-evidence-trace', trace: evidenceRecorder.finish() });
+  evidenceRecorder = null;
+  evidenceStepCounter = 0;
+  evidenceArmedStepCounter = 0;
 }
 
 function handleRaceTrackerEvent(event: RaceEvent): void {
@@ -258,12 +274,34 @@ async function bootFC(): Promise<Betaflight> {
   return bf;
 }
 
+function initializeStill(bf: Betaflight): void {
+  bf.state.fill(0);
+  bf.state[StateIndex.ACC_Z] = -9.81;
+  bf.state[StateIndex.QUAT_W] = 1;
+  bf.state[StateIndex.BARO_PA] = 101325;
+  bf.rc.fill(1000);
+  bf.rc[0] = bf.rc[1] = bf.rc[3] = 1500;
+  bf.rcFrame();
+  bf.run(4000);
+}
+
 // ---------------- CLI passthrough (diff paste box, debug console) ----------------
+
+function runCliTextOn(bf: Betaflight, text: string): string {
+  let out = bf.cliEnter();
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    out += bf.cliCommand(line, 60);
+  }
+  out += bf.cliCommand('exit', 400);
+  return out;
+}
 
 function runCliText(text: string): string {
   if (!loop) return 'FC not ready';
+  const bf = loop.bf;
   if (text.trim() === 'rcprobe') {
-    const bf = loop.bf;
     return JSON.stringify({
       rcIn: [...bf.rc.slice(0, 5)],
       rcCommand: [0, 1, 2, 3].map((i) => Math.round(bf.rcCommand(i))),
@@ -271,15 +309,7 @@ function runCliText(text: string): string {
       flags: bf.armingDisableFlags.toString(16),
     });
   }
-  const bf = loop.bf;
-  let out = bf.cliEnter();
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    out += bf.cliCommand(line, 60);
-  }
-  // leave CLI cleanly unless the script already saved/exited (rebooted)
-  out += bf.cliCommand('exit', 400);
+  const out = runCliTextOn(bf, text);
   void idbSet(EEPROM_KEY, bf.readEeprom());
   return out;
 }
@@ -296,9 +326,8 @@ function isCompleteTuneSnapshot(value: unknown): value is FcTuneSnapshot {
   );
 }
 
-function captureFcTune(): FcTuneSnapshot {
-  if (!loop) return {};
-  const bf = loop.bf;
+function captureFcTune(bf = loop?.bf): FcTuneSnapshot {
+  if (!bf) return {};
   let output = bf.cliEnter();
   for (const name of FC_TUNE_SETTING_NAMES) output += bf.cliCommand(`get ${name}`, 30);
   output += bf.cliCommand('exit', 400);
@@ -313,8 +342,9 @@ function captureFcTune(): FcTuneSnapshot {
   return snapshot;
 }
 
-function applyAircraftFcConfig(id: AircraftProfileId, tune: FcTuneSnapshot): void {
-  const output = runCliText(
+function applyAircraftFcConfig(bf: Betaflight, id: AircraftProfileId, tune: FcTuneSnapshot): void {
+  const output = runCliTextOn(
+    bf,
     [
       ...FC_TUNE_SETTING_NAMES.map((name) => `set ${name} = ${tune[name]}`),
       HOST_ARM_AUX,
@@ -326,10 +356,39 @@ function applyAircraftFcConfig(id: AircraftProfileId, tune: FcTuneSnapshot): voi
   if (output.includes('###ERROR')) throw new Error(`FC rejected ${AIRCRAFT_PROFILES[id].label} tune`);
 }
 
-function applyAircraftBatteryCells(id: AircraftProfileId): void {
-  const cells = AIRCRAFT_PROFILES[id].fc.batteryCells;
-  const output = runCliText(`set force_battery_cell_count = ${cells}\nsave`);
-  if (output.includes('###ERROR')) throw new Error(`FC rejected ${cells}S battery configuration`);
+async function bootFlightControllerPool(): Promise<Map<AircraftProfileId, Betaflight>> {
+  post({ type: 'status', text: 'warming native flight controllers for instant model switching' });
+  const primary = await bootFC();
+  const primaryEeprom = primary.readEeprom();
+  const bfUrl = new URL('/bf/bf_sitl.mjs', self.location.origin).href;
+  const factory = (await import(/* @vite-ignore */ bfUrl)).default;
+  const inheritedTune = captureFcTune(primary);
+  const controllers = new Map<AircraftProfileId, Betaflight>();
+
+  for (const profile of AIRCRAFT_PROFILE_LIST) {
+    const controller = profile.id === 'justin-5'
+      ? primary
+      : await Betaflight.create(factory, {
+        eeprom: primaryEeprom,
+        onPrint: () => {},
+        onPrintErr: (t: string) => console.warn(`[bf:${profile.id}!]`, t),
+      });
+    if (controller !== primary) initializeStill(controller);
+
+    let tune = await idbGetValue<FcTuneSnapshot>(tuneKey(profile.id)).catch(() => undefined);
+    let source = 'saved';
+    if (!isCompleteTuneSnapshot(tune)) {
+      tune = profile.fcTuneSeed ? { ...profile.fcTuneSeed } : { ...inheritedTune };
+      source = profile.fcTuneSeed ? 'official' : 'inherited';
+      await idbSetValue(tuneKey(profile.id), tune);
+    }
+    applyAircraftFcConfig(controller, profile.id, tune);
+    controller.run(6000);
+    controllers.set(profile.id, controller);
+    controllerTuneSources.set(profile.id, source);
+  }
+  await idbSet(EEPROM_KEY, primary.readEeprom());
+  return controllers;
 }
 
 // ---------------- real-time loop ----------------
@@ -505,7 +564,9 @@ function tick(): void {
   if (pendingParams) {
     params = pendingParams;
     pendingParams = null;
-    loop.applyParams(params);
+    if (pendingAircraftTransition) loop.applyAircraftParams(params);
+    else loop.applyParams(params);
+    pendingAircraftTransition = false;
   }
   if (pendingAircraftReset) {
     loop.quad.reset(0.05);
@@ -518,10 +579,7 @@ function tick(): void {
   rcReader.read(() => {
     for (let i = 0; i < RC_CHANNELS; i++) rcScratch[i] = rcReader.payloadF32[i];
   });
-  for (let i = 0; i < RC_CHANNELS; i++) {
-    const v = rcScratch[i];
-    loop.bf.rc[i] = v >= 900 && v <= 2100 ? v : 1000;
-  }
+  loop.setRCChannels(rcScratch);
 
   // reset request
   if (Atomics.load(ctrl, CTRL_I32.RESET_REQUEST) === 1) {
@@ -536,6 +594,34 @@ function tick(): void {
   const steps = Math.round((wallDtMs / 1000) * params.physicsRateHz);
   for (let i = 0; i < steps; i++) {
     loop.stepPhysics();
+    if (evidenceRecorder && loop.bf.armed) {
+      const decimation = Math.max(1, Math.round(params.physicsRateHz / evidenceRecorder.sampleRateHz));
+      const warmupSteps = Math.round(params.physicsRateHz * 1.5);
+      evidenceArmedStepCounter++;
+      if (evidenceArmedStepCounter > warmupSteps && evidenceStepCounter++ % decimation === 0) {
+        if (evidenceStepCounter === 1) evidenceStartUs = loop.virtualUs;
+        const q = loop.quad;
+        const bf = loop.bf;
+        evidenceRecorder.record({
+          timeS: (loop.virtualUs - evidenceStartUs) / 1e6,
+          gyroInput: loop.gyroInput,
+          gyroPrefilter: [bf.gyroPrefilter(0), bf.gyroPrefilter(1), bf.gyroPrefilter(2)],
+          gyroPostfilter: [bf.gyroPostfilter(0), bf.gyroPostfilter(1), bf.gyroPostfilter(2)],
+          analyticVibration: loop.analyticVibration,
+          motorCommand: bf.motors.subarray(0, 4),
+          motorRpm: [
+            q.s.motorOmega[0] * 60 / (2 * Math.PI), q.s.motorOmega[1] * 60 / (2 * Math.PI),
+            q.s.motorOmega[2] * 60 / (2 * Math.PI), q.s.motorOmega[3] * 60 / (2 * Math.PI),
+          ],
+          phaseCurrentA: q.phaseCurrentA,
+          phaseCurrentClamped: q.phaseCurrentClamped,
+          propwashLevel: q.propwashLevel,
+          propwashTorqueNm: q.propwashTorqueNm,
+          propwashThrustN: q.propwashThrustN,
+        });
+        if (evidenceRecorder.complete) finishEvidenceTrace();
+      }
+    }
     updateRaceSessionAfterStep();
     Atomics.add(ctrl, CTRL_I32.PHYS_STEP_COUNT, 1);
   }
@@ -741,8 +827,13 @@ self.onmessage = async (e: MessageEvent) => {
     osdWriter = new SeqlockWriter(msg.sab, REGION.OSD.byteOffset, REGION.OSD.byteLength);
     Atomics.store(ctrl, CTRL_I32.RUN, 1);
     try {
-      const bf = await bootFC();
-      loop = new SimLoop(bf, params);
+      const controllers = await bootFlightControllerPool();
+      const primary = controllers.get('justin-5');
+      if (!primary) throw new Error('primary flight controller failed to boot');
+      loop = new SimLoop(primary, params, 'justin-5');
+      for (const [id, controller] of controllers) {
+        if (id !== 'justin-5') loop.addFlightController(id, controller);
+      }
       loop.quad.crashEnabled = crashEnabled;
       loop.quad.setDamagePolicy(damagePolicy);
       loop.quad.setTerrain(terrainField);
@@ -765,6 +856,7 @@ self.onmessage = async (e: MessageEvent) => {
       lastWall = performance.now();
       timer = setInterval(tick, 4);
       post({ type: 'sim-ready' });
+      post({ type: 'status', text: `${loop.flightControllerCount} native flight controllers ready` });
       postRaceConfig();
     } catch (err) {
       post({ type: 'sim-error', error: String(err) });
@@ -774,30 +866,27 @@ self.onmessage = async (e: MessageEvent) => {
     tuningOverrides = msg.params as Partial<PhysicsParams>;
     pendingParams = resolveAircraftParams(activeProfileId, tuningOverrides);
     post({ type: 'params-applied', changed: msg.changed ?? [] });
+  } else if (msg?.type === 'physics-evidence-trace-start' && loop) {
+    const durationMs = Math.max(1_000, Math.min(Number(msg.durationMs) || 10_000, 12_000));
+    evidenceRecorder = new PhysicsEvidenceTraceRecorder(1_000, durationMs);
+    evidenceStartUs = loop.virtualUs;
+    evidenceStepCounter = 0;
+    evidenceArmedStepCounter = 0;
+    post({ type: 'physics-evidence-trace-started', sampleRateHz: 1_000, durationMs, armedWarmupMs: 1_500 });
+  } else if (msg?.type === 'physics-evidence-trace-stop') {
+    finishEvidenceTrace();
   } else if (msg?.type === 'aircraft-profile' && isAircraftProfileId(msg.id)) {
     const nextProfileId: AircraftProfileId = msg.id;
     const previousProfileId = activeProfileId;
-    let tuneSource = 'retained';
-    let rebooting = false;
+    let tuneSource = controllerTuneSources.get(nextProfileId) ?? 'retained';
+    const seamless = msg.preserveFlight === true;
     try {
       if (msg.applyFc === true && loop && previousProfileId !== nextProfileId) {
-        const previousTune = captureFcTune();
+        const previousTune = captureFcTune(loop.bf);
         await idbSetValue(tuneKey(previousProfileId), previousTune);
-        let nextTune = await idbGetValue<FcTuneSnapshot>(tuneKey(nextProfileId));
-        if (!isCompleteTuneSnapshot(nextTune)) {
-          const officialSeed = AIRCRAFT_PROFILES[nextProfileId].fcTuneSeed;
-          nextTune = officialSeed ? { ...officialSeed } : { ...previousTune };
-          tuneSource = officialSeed ? 'official' : 'inherited';
-          await idbSetValue(tuneKey(nextProfileId), nextTune);
-        } else {
-          tuneSource = 'saved';
-        }
-        applyAircraftFcConfig(nextProfileId, nextTune!);
-        rebooting = true;
-      } else if (loop && loop.bf.batteryCellCount !== AIRCRAFT_PROFILES[nextProfileId].fc.batteryCells) {
-        // Repair old saved OZR sessions without replacing their pilot tune.
-        applyAircraftBatteryCells(nextProfileId);
-        rebooting = true;
+      }
+      if (loop && !loop.activateFlightController(nextProfileId)) {
+        throw new Error(`flight controller not ready: ${nextProfileId}`);
       }
     } catch (err) {
       post({
@@ -811,13 +900,15 @@ self.onmessage = async (e: MessageEvent) => {
     }
     activeProfileId = nextProfileId;
     pendingParams = resolveAircraftParams(activeProfileId, tuningOverrides);
-    pendingAircraftReset = true;
+    pendingAircraftTransition = seamless;
+    pendingAircraftReset = !seamless;
     post({
       type: 'aircraft-profile-applied',
       id: activeProfileId,
       label: AIRCRAFT_PROFILES[activeProfileId].label,
       mass: pendingParams.mass,
-      rebooting,
+      rebooting: false,
+      seamless,
       tuneSource,
     });
   } else if (msg?.type === 'crash-mode' && typeof msg.enabled === 'boolean') {

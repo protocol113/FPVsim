@@ -37,7 +37,7 @@ export function validDeviceProfile(value: unknown): value is DeviceProfile {
   return typeof profile.id === 'string' && profile.id.length > 0 && profile.id.length <= 200
     && validChannel(profile.roll) && validChannel(profile.pitch)
     && validChannel(profile.throttle) && validChannel(profile.yaw)
-    && validArm(profile.arm) && validArm(profile.reset ?? null)
+    && validArm(profile.arm) && validArm(profile.reset ?? null) && validArm(profile.experiment ?? null)
     && (profile.calibratedAt === null
       || (typeof profile.calibratedAt === 'string' && Number.isFinite(Date.parse(profile.calibratedAt))));
 }

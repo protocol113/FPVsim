@@ -222,9 +222,8 @@ describe('WebSocket multiplayer relay', () => {
       } }));
       await new Promise((resolve) => setTimeout(resolve, 2));
     };
-    const observed: ServerMessage[] = [];
-    const observe = (data: WebSocket.RawData): void => { observed.push(JSON.parse(data.toString()) as ServerMessage); };
-    guest.on('message', observe);
+    const finishedStandings = waitForMessage(guest, (message) => message.type === 'standings'
+      && message.standings.some((standing) => standing.pilotId === guestWelcome.pilotId && standing.finished));
     await sendPose(11_000, guestGridNed);
     await sendPose(11_510, checkpointNed(0, -1));
     await sendPose(11_540, checkpointNed(0, 1));
@@ -232,10 +231,7 @@ describe('WebSocket multiplayer relay', () => {
     await sendPose(11_670, checkpointNed(1, 1));
     await sendPose(11_830, checkpointNed(0, -1));
     await sendPose(11_860, checkpointNed(0, 1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    guest.off('message', observe);
-    expect(observed.find((message) => message.type === 'standings'
-      && message.standings.some((standing) => standing.pilotId === guestWelcome.pilotId && standing.finished))).toMatchObject({
+    expect(await finishedStandings).toMatchObject({
       type: 'standings', standings: expect.arrayContaining([
         expect.objectContaining({ pilotId: guestWelcome.pilotId, finished: true, dnf: false }),
       ]),
@@ -244,8 +240,13 @@ describe('WebSocket multiplayer relay', () => {
 
   it('emits one terminal heat sourced from relay-derived standings', async () => {
     let now = 10_000;
-    const verified: VerifiedHeat[] = [];
-    const host = await openClient(undefined, { now: () => now, onVerifiedHeat: (heat) => verified.push(heat) });
+    let verifiedCount = 0;
+    let resolveVerified!: (heat: VerifiedHeat) => void;
+    const verifiedHeat = new Promise<VerifiedHeat>((resolve) => { resolveVerified = resolve; });
+    const host = await openClient(undefined, { now: () => now, onVerifiedHeat: (heat) => {
+      verifiedCount += 1;
+      resolveVerified(heat);
+    } });
     const welcomeMessage = nextMessage(host);
     host.send(JSON.stringify({
       type: 'create', version: MULTIPLAYER_PROTOCOL_VERSION, pilotName: 'Record Pilot', rules: oneSlotOneLapRules,
@@ -272,13 +273,12 @@ describe('WebSocket multiplayer relay', () => {
     await pose(11_670, checkpointNed(1, 1));
     await pose(11_830, checkpointNed(0, -1));
     await pose(11_860, checkpointNed(0, 1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(verified).toHaveLength(1);
-    expect(verified[0]).toMatchObject({
+    expect(await verifiedHeat).toMatchObject({
       trackName: 'Relay Test', rules: { configurationHash: oneSlotOneLapRules.configurationHash },
       pilots: [{ name: 'Record Pilot' }],
       standings: [{ finished: true, dnf: false, raceTimeMs: expect.any(Number) }],
     });
+    expect(verifiedCount).toBe(1);
   });
 
   it('rejects a physically plausible snapshot pair whose swept start crossing occurred before GO', async () => {

@@ -7,6 +7,7 @@ import { CommunityTrackCatalog, parseDifficultyFilter } from './community-catalo
 import { parseConfigurationHash, VerifiedLeaderboard } from './verified-leaderboard';
 import { findVelocidroneDatabases, getVelocidroneTrack, listVelocidroneTracks } from './velocidrone-library';
 import { gamepadStorePath, loadGamepadStore, saveGamepadStore } from './gamepad-store';
+import { physicsExperimentBridge } from './physics-experiment-server';
 
 const leaderboardPath = process.env.FPVSIM_LEADERBOARD_PATH
   ?? path.join(os.homedir(), '.fpvsim-work', 'verified-leaderboard.json');
@@ -310,7 +311,10 @@ function gamepadSync(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [tuningBridge(), multiplayerRelay(), communityCatalog(), velocidroneLibrary(), gamepadSync(), veloAssets()],
+  plugins: [
+    tuningBridge(), physicsExperimentBridge(), multiplayerRelay(), communityCatalog(),
+    velocidroneLibrary(), gamepadSync(), veloAssets(),
+  ],
   // fs.allow: the shared design system (tokens/fonts) lives in ../design at the
   // repo root — one source of truth for mockups and app. Without this the dev
   // server 403s the /@fs/ font URLs (production builds bundle them normally).

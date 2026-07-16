@@ -21,6 +21,7 @@ describe('input profile safety defaults', () => {
     expect(preset.pitch.plus).toBeGreaterThan(0);
     expect(preset.throttle.plus).toBeGreaterThan(0);
     expect(preset.arm).toMatchObject({ type: 'axis', axis: 4 });
+    expect(preset.experiment).toMatchObject({ type: 'axis', axis: 5 });
     expect(preset.reset).toMatchObject({ type: 'axis', axis: 6 });
     expect(preset.calibratedAt).toBeNull(); // a real user calibration must outrank it
     // other radios and pads keep their existing presets

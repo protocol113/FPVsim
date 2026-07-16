@@ -39,6 +39,8 @@ export interface DeviceProfile {
   arm: ArmCal;
   /** optional momentary/toggle switch that triggers a crash reset */
   reset?: ArmCal;
+  /** optional switch/button that swaps Physics Lab candidates A and B */
+  experiment?: ArmCal;
   calibratedAt: string | null; // null = preset guess, not user-calibrated
 }
 
@@ -89,6 +91,7 @@ export function boxerPresetProfile(id: string): DeviceProfile {
     throttle: { axis: 2, plus: 0.9912, minus: -0.9863, center: -0.0103 },
     yaw: { axis: 3, plus: 1, minus: -1, center: 0.0015 },
     arm: { type: 'axis', axis: 4, onRaw: 1, offRaw: -1 },
+    experiment: { type: 'axis', axis: 5, onRaw: 1, offRaw: -1 },
     reset: { type: 'axis', axis: 6, onRaw: 1, offRaw: -1 },
     calibratedAt: null,
   };
@@ -164,6 +167,8 @@ export class InputManager {
   armed = false;
   turtle = false;
   onReset: (() => void) | null = null;
+  onExperimentToggle: (() => void) | null = null;
+  onExperimentAircraftToggle: (() => void) | null = null;
   onArmToggle: ((armed: boolean) => void) | null = null;
   onStatus: ((text: string) => void) | null = null;
 
@@ -173,6 +178,8 @@ export class InputManager {
   private prevArmPressed = false;
   private armInhibitUntilOff = false;
   private prevResetActive = false;
+  private prevExperimentActive = false;
+  private experimentSwitchInitialized = false;
   private announcedIds = new Set<string>();
 
   constructor(writer: SeqlockWriter) {
@@ -183,10 +190,12 @@ export class InputManager {
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       const target = e.target;
       const typing = target instanceof HTMLElement
-        && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+        && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName));
       if (e.repeat || this.wizardActive || typing) return;
       this.keys.add(e.code);
       if (e.code === 'KeyR') this.onReset?.();
+      if (e.code === 'Space') { e.preventDefault(); this.onExperimentToggle?.(); }
+      if (e.code === 'KeyM') this.onExperimentAircraftToggle?.();
       if (e.code === 'Enter') this.toggleArm();
       if (e.code === 'KeyT') {
         this.turtle = !this.turtle;
@@ -395,6 +404,21 @@ export class InputManager {
       }
       if (resetActive && !this.prevResetActive) this.onReset?.();
       this.prevResetActive = resetActive;
+
+      const experiment = prof.experiment;
+      let experimentActive = false;
+      if (experiment?.type === 'button') {
+        experimentActive = pad.buttons[experiment.button] ?? false;
+        if (experimentActive && !this.prevExperimentActive) this.onExperimentToggle?.();
+      } else if (experiment?.type === 'axis') {
+        const v = pad.axes[experiment.axis] ?? experiment.offRaw;
+        experimentActive = Math.abs(v - experiment.onRaw) < Math.abs(v - experiment.offRaw);
+        if (this.experimentSwitchInitialized && experimentActive !== this.prevExperimentActive) {
+          this.onExperimentToggle?.();
+        }
+      }
+      this.prevExperimentActive = experimentActive;
+      this.experimentSwitchInitialized = Boolean(experiment);
     } else if (!this.wizardActive) {
       // keyboard: arrows = roll/pitch, A/D = yaw, W/S = throttle
       const rate = 1.0;
