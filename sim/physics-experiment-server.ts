@@ -2,8 +2,11 @@ import type { IncomingMessage } from 'node:http';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Plugin } from 'vite';
+import {
+  readLatestRoundWithActiveStrategy, validateExperimentJournal, validatePhysicsStrategy,
+} from './physics-experiment-storage';
 
 const MAX_AUDIO_BYTES = 25_000_000;
 const MAX_JSON_BYTES = 2_000_000;
@@ -163,20 +166,7 @@ export function physicsExperimentBridge(): Plugin {
           }
 
           if (url.pathname === '/__experiment/latest-round' && req.method === 'GET') {
-            const rounds = fs.readdirSync(experimentDir)
-              .filter((name) => name.startsWith('physics-campaign-round-') && name.endsWith('.json'))
-              .map((name) => {
-                const file = path.join(experimentDir, name);
-                try {
-                  const round = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-                  return round.kind === 'physics-campaign-round'
-                    ? { round, modified: fs.statSync(file).mtimeMs }
-                    : null;
-                } catch { return null; }
-              })
-              .filter((entry): entry is { round: Record<string, unknown>; modified: number } => Boolean(entry))
-              .sort((a, b) => (Number(b.round.round) - Number(a.round.round)) || (b.modified - a.modified));
-            res.end(JSON.stringify({ round: rounds[0]?.round ?? null }));
+            res.end(JSON.stringify(readLatestRoundWithActiveStrategy(experimentDir)));
             return;
           }
 
@@ -248,6 +238,11 @@ export function physicsExperimentBridge(): Plugin {
             const body = await readBody(req, MAX_JSON_BYTES);
             const evidence = JSON.parse(body.toString('utf8')) as Record<string, unknown>;
             if (!evidence || typeof evidence !== 'object') throw new Error('round evidence is required');
+            const sourceRound = evidence.round && typeof evidence.round === 'object'
+              ? evidence.round as Record<string, unknown> : null;
+            if (!sourceRound || typeof sourceRound.id !== 'string' || sourceRound.kind !== 'physics-campaign-round') {
+              throw new Error('a saved campaign round is required for strategy planning');
+            }
             fs.mkdirSync(helperDir, { recursive: true });
             const outputPath = path.join(helperDir, `strategy-${randomBytes(6).toString('hex')}.json`);
             const promptVersion = 'reality-convergence-v5';
@@ -401,10 +396,33 @@ ${JSON.stringify(evidence)}`;
                 '--output-last-message', outputPath, '-C', experimentDir, '-',
               ], prompt, 600_000);
               const strategy = JSON.parse(fs.readFileSync(outputPath, 'utf8')) as Record<string, unknown>;
+              if (!validatePhysicsStrategy(strategy)) throw new Error('strategist output failed runtime validation');
+              const version = await runProcess(codex, ['--version'], '', 15_000).catch(() => ({ stdout: 'unknown', stderr: '' }));
               const planId = `strategy-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(3).toString('hex')}`;
               const planPath = path.join(experimentDir, `${planId}.json`);
-              fs.writeFileSync(planPath, `${JSON.stringify({ id: planId, model: 'gpt-5.6-sol', promptVersion, strategy }, null, 2)}\n`);
-              res.end(JSON.stringify({ provider: 'codex-chatgpt-oauth', model: 'gpt-5.6-sol', promptVersion, strategy, file: path.relative(root, planPath) }));
+              const artifact = {
+                id: planId,
+                sourceRoundId: sourceRound.id,
+                sourceRound: sourceRound.round,
+                generatedAt: new Date().toISOString(),
+                model: 'gpt-5.6-sol',
+                promptVersion,
+                execution: {
+                  provider: 'codex-chatgpt-oauth',
+                  requestedModel: 'gpt-5.6-sol',
+                  codexVersion: version.stdout.trim() || 'unknown',
+                  reasoningEffort: 'default',
+                  promptSha256: createHash('sha256').update(prompt).digest('hex'),
+                  schemaSha256: createHash('sha256').update(fs.readFileSync(strategySchema)).digest('hex'),
+                  platform: `${process.platform}-${process.arch}`,
+                },
+                strategy,
+              };
+              fs.writeFileSync(planPath, `${JSON.stringify(artifact, null, 2)}\n`);
+              res.end(JSON.stringify({
+                provider: 'codex-chatgpt-oauth', model: 'gpt-5.6-sol', promptVersion,
+                strategy, artifact: { ...artifact, strategy: undefined }, file: path.relative(root, planPath),
+              }));
             } finally {
               if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
             }
@@ -414,11 +432,23 @@ ${JSON.stringify(evidence)}`;
           if (url.pathname === '/__experiment/journal' && req.method === 'POST') {
             const body = await readBody(req, MAX_JSON_BYTES);
             const journal = JSON.parse(body.toString('utf8')) as Record<string, unknown>;
+            validateExperimentJournal(journal);
             const journalPath = path.join(experimentDir, `${safeJournalId(journal.id)}.json`);
             const temporary = `${journalPath}.tmp`;
             fs.writeFileSync(temporary, `${JSON.stringify(journal, null, 2)}\n`);
             fs.renameSync(temporary, journalPath);
             res.end(JSON.stringify({ ok: true, file: path.relative(root, journalPath) }));
+            return;
+          }
+
+          if (url.pathname === '/__experiment/journal/delete' && req.method === 'POST') {
+            const body = await readBody(req, 10_000);
+            const payload = JSON.parse(body.toString('utf8')) as Record<string, unknown>;
+            const id = safeJournalId(payload.id);
+            if (!id.startsWith('physics-campaign-round-')) throw new Error('only a campaign-round undo may delete a journal');
+            const journalPath = path.join(experimentDir, `${id}.json`);
+            if (fs.existsSync(journalPath)) fs.unlinkSync(journalPath);
+            res.end(JSON.stringify({ ok: true }));
             return;
           }
 

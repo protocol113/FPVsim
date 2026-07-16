@@ -1,6 +1,6 @@
 import type { PhysicsParams } from '../physics/params';
 
-export type PhysicsLabVoiceCommand = 'toggle-physics' | 'next-aircraft';
+export type PhysicsLabVoiceCommand = 'toggle-physics' | 'next-aircraft' | 'undo-decision';
 
 /** Deliberately exact: ordinary flight notes must never trigger a switch. */
 export function parsePhysicsLabVoiceCommand(transcript: string): PhysicsLabVoiceCommand | null {
@@ -11,6 +11,9 @@ export function parsePhysicsLabVoiceCommand(transcript: string): PhysicsLabVoice
   if (['switch drone', 'next drone', 'change drone', 'switch aircraft', 'next aircraft'].includes(phrase)) {
     return 'next-aircraft';
   }
+  if (['undo decision', 'undo last decision', 'take that back', 'cancel decision'].includes(phrase)) {
+    return 'undo-decision';
+  }
   return null;
 }
 
@@ -18,6 +21,8 @@ export type ExperimentFamilyId = 'momentum' | 'powertrain' | 'rotation' | 'batte
 export type CandidateLabel = 'A' | 'B';
 export type ExperimentPreference = CandidateLabel | 'tie' | 'neither';
 export type PreferenceStrength = 'slight' | 'strong';
+export type ExperimentProtocolMode = 'feel' | 'evidence';
+export type ExperimentTrialKind = 'comparison' | 'sham';
 
 interface KnobTarget {
   key: keyof PhysicsParams;
@@ -58,6 +63,10 @@ export interface BlindPair {
   candidates: Record<CandidateLabel, BlindCandidate>;
   changed: string[];
   repeatOfRound: number | null;
+  /** Sealed validity control. Pilot UI must not reveal sham status. */
+  trialKind: ExperimentTrialKind;
+  /** Counterbalanced order recommendation; independent of hidden polarity. */
+  recommendedStart: CandidateLabel;
 }
 
 export interface NoteInterpretation {
@@ -81,6 +90,7 @@ export interface ExperimentDecision {
   telemetry: Partial<Record<CandidateLabel, unknown>>;
   decidedAt: string;
   consistency: 'consistent' | 'inconsistent' | 'unknown' | null;
+  validity: 'comparison' | 'sham-no-difference' | 'sham-false-preference';
 }
 
 export interface PhysicsExperimentJournal {
@@ -93,12 +103,32 @@ export interface PhysicsExperimentJournal {
   baseline: PhysicsParams;
   center: PhysicsParams;
   decisions: ExperimentDecision[];
+  protocol: {
+    mode: ExperimentProtocolMode;
+    washInMs: number;
+    shamEnabled: boolean;
+  };
 }
 
 export interface ExperimentRoundPlan {
   knobId: string;
   stepMultiplier: number;
   hypothesis?: string;
+}
+
+export interface ExperimentProtocolOptions {
+  mode: ExperimentProtocolMode;
+  washInMs?: number;
+  shamFirst?: boolean;
+  startingCandidate?: CandidateLabel;
+}
+
+export interface PhysicsExperimentCheckpoint {
+  journal: PhysicsExperimentJournal;
+  steps: number[];
+  currentDirection: number[];
+  currentPair: BlindPair;
+  randomState: number;
 }
 
 export const EXPERIMENT_FAMILIES: readonly ExperimentFamily[] = [
@@ -217,15 +247,20 @@ function cloneParams(params: PhysicsParams): PhysicsParams {
   return structuredClone(params);
 }
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+class SeededRandom {
+  state: number;
+
+  constructor(seed: number) {
+    this.state = seed >>> 0;
+  }
+
+  next(): number {
+    this.state |= 0;
+    this.state = (this.state + 0x6d2b79f5) | 0;
+    let t = Math.imul(this.state ^ (this.state >>> 15), 1 | this.state);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  }
 }
 
 function numericTarget(params: PhysicsParams, target: KnobTarget): number {
@@ -291,8 +326,8 @@ function mutate(
   return candidate;
 }
 
-function id(prefix: string, random: () => number): string {
-  return `${prefix}-${Math.floor(random() * 0xfffffff).toString(36).padStart(6, '0')}`;
+function id(prefix: string, random: SeededRandom): string {
+  return `${prefix}-${Math.floor(random.next() * 0xfffffff).toString(36).padStart(6, '0')}`;
 }
 
 /**
@@ -303,11 +338,12 @@ function id(prefix: string, random: () => number): string {
 export class PhysicsExperimentEngine {
   readonly journal: PhysicsExperimentJournal;
   readonly family: ExperimentFamily;
-  private readonly random: () => number;
+  private readonly random: SeededRandom;
   private readonly steps: number[];
   private readonly plannedKnobIndex: number;
   private currentDirection: number[] = [];
   private currentPairValue: BlindPair;
+  private readonly protocol: Required<ExperimentProtocolOptions>;
 
   constructor(
     familyId: ExperimentFamilyId,
@@ -315,11 +351,18 @@ export class PhysicsExperimentEngine {
     baseline: PhysicsParams,
     seed = Date.now(),
     plan?: ExperimentRoundPlan,
+    protocol: ExperimentProtocolOptions = { mode: 'feel' },
   ) {
     const family = EXPERIMENT_FAMILIES.find((candidate) => candidate.id === familyId);
     if (!family) throw new Error(`Unknown physics experiment family: ${familyId}`);
     this.family = family;
-    this.random = mulberry32(seed);
+    this.random = new SeededRandom(seed);
+    this.protocol = {
+      mode: protocol.mode,
+      washInMs: Math.max(0, Math.min(10_000, protocol.washInMs ?? (protocol.mode === 'evidence' ? 1_500 : 0))),
+      shamFirst: Boolean(protocol.shamFirst && protocol.mode === 'evidence'),
+      startingCandidate: protocol.startingCandidate ?? (this.random.next() < 0.5 ? 'A' : 'B'),
+    };
     this.plannedKnobIndex = plan ? family.knobs.findIndex((knob) => knob.id === plan.knobId) : -1;
     const multiplier = Math.max(0.25, Math.min(1.75, plan?.stepMultiplier ?? 1));
     this.steps = family.knobs.map((knob, index) => knob.initialStep * (index === this.plannedKnobIndex ? multiplier : 1));
@@ -333,6 +376,11 @@ export class PhysicsExperimentEngine {
       baseline: cloneParams(baseline),
       center: cloneParams(baseline),
       decisions: [],
+      protocol: {
+        mode: this.protocol.mode,
+        washInMs: this.protocol.washInMs,
+        shamEnabled: this.protocol.shamFirst,
+      },
     };
     this.currentPairValue = this.generatePair(1);
   }
@@ -348,17 +396,22 @@ export class PhysicsExperimentEngine {
     if (round <= this.family.knobs.length) {
       return this.family.knobs.map((_knob, index) => index === round - 1 ? 1 : 0);
     }
-    return this.family.knobs.map(() => this.random() < 0.5 ? -1 : 1);
+    return this.family.knobs.map(() => this.random.next() < 0.5 ? -1 : 1);
   }
 
   private generatePair(round: number): BlindPair {
+    const sham = this.protocol.shamFirst && this.journal.decisions.length === 0;
     const repeatSource = round > 1 && round % 6 === 0
       ? [...this.journal.decisions].reverse().find((decision) => decision.pair.repeatOfRound === null)
       : undefined;
     let plus: PhysicsParams;
     let minus: PhysicsParams;
     let repeatOfRound: number | null = null;
-    if (repeatSource) {
+    if (sham) {
+      plus = cloneParams(this.journal.center);
+      minus = cloneParams(this.journal.center);
+      this.currentDirection = [];
+    } else if (repeatSource) {
       plus = cloneParams(Object.values(repeatSource.pair.candidates).find((candidate) => candidate.polarity === 1)!.params);
       minus = cloneParams(Object.values(repeatSource.pair.candidates).find((candidate) => candidate.polarity === -1)!.params);
       repeatOfRound = repeatSource.pair.round;
@@ -368,7 +421,7 @@ export class PhysicsExperimentEngine {
       plus = mutate(this.journal.center, this.family.knobs, this.currentDirection, this.steps, 1);
       minus = mutate(this.journal.center, this.family.knobs, this.currentDirection, this.steps, -1);
     }
-    const swap = this.random() < 0.5;
+    const swap = this.random.next() < 0.5;
     const make = (label: CandidateLabel, polarity: 1 | -1, params: PhysicsParams): BlindCandidate => ({
       id: id(`r${round}${polarity > 0 ? 'p' : 'm'}`, this.random), label, polarity, params,
     });
@@ -382,7 +435,32 @@ export class PhysicsExperimentEngine {
       changed: this.family.knobs.filter((_knob, i) => repeatOfRound !== null || this.currentDirection[i] !== 0)
         .map((knob) => knob.label),
       repeatOfRound,
+      trialKind: sham ? 'sham' : 'comparison',
+      recommendedStart: round % 2 === 1
+        ? this.protocol.startingCandidate
+        : (this.protocol.startingCandidate === 'A' ? 'B' : 'A'),
     };
+  }
+
+  checkpoint(): PhysicsExperimentCheckpoint {
+    return {
+      journal: structuredClone(this.journal),
+      steps: [...this.steps],
+      currentDirection: [...this.currentDirection],
+      currentPair: structuredClone(this.currentPairValue),
+      randomState: this.random.state,
+    };
+  }
+
+  restore(checkpoint: PhysicsExperimentCheckpoint): void {
+    if (checkpoint.journal.id !== this.journal.id || checkpoint.journal.familyId !== this.journal.familyId) {
+      throw new Error('experiment checkpoint does not belong to this engine');
+    }
+    Object.assign(this.journal, structuredClone(checkpoint.journal));
+    this.steps.splice(0, this.steps.length, ...checkpoint.steps);
+    this.currentDirection = [...checkpoint.currentDirection];
+    this.currentPairValue = structuredClone(checkpoint.currentPair);
+    this.random.state = checkpoint.randomState;
   }
 
   decide(
@@ -397,7 +475,9 @@ export class PhysicsExperimentEngine {
   ): BlindPair {
     const pair = this.currentPairValue;
     let consistency: ExperimentDecision['consistency'] = null;
-    if (pair.repeatOfRound !== null) {
+    if (pair.trialKind === 'sham') {
+      consistency = preference === 'tie' ? 'consistent' : 'inconsistent';
+    } else if (pair.repeatOfRound !== null) {
       const original = this.journal.decisions.find((decision) => decision.pair.round === pair.repeatOfRound);
       if (original && (preference === 'A' || preference === 'B') && (original.preference === 'A' || original.preference === 'B')) {
         const preferredPolarity = pair.candidates[preference].polarity;
@@ -428,6 +508,9 @@ export class PhysicsExperimentEngine {
       candidateNotes: structuredClone(voiceNotes.candidateNotes),
       comparisonTranscript: voiceNotes.comparisonTranscript,
       telemetry: structuredClone(telemetry), decidedAt: new Date().toISOString(), consistency,
+      validity: pair.trialKind === 'sham'
+        ? (preference === 'tie' ? 'sham-no-difference' : 'sham-false-preference')
+        : 'comparison',
     });
     const nextRound = pair.round + 1;
     this.currentPairValue = this.generatePair(nextRound);

@@ -3,12 +3,14 @@ import { AIRCRAFT_PROFILES } from '../../physics/aircraft';
 import {
   PhysicsExperimentEngine, parsePhysicsLabVoiceCommand, projectExperimentParams,
 } from '../physics-lab';
+import { campaignProtocol, EvidenceWindowTracker } from '../physics-lab-validity';
 
 describe('Physics Lab voice commands', () => {
   it('recognizes short standalone switch commands', () => {
     expect(parsePhysicsLabVoiceCommand('Switch physics.')).toBe('toggle-physics');
     expect(parsePhysicsLabVoiceCommand('next drone')).toBe('next-aircraft');
     expect(parsePhysicsLabVoiceCommand('SWITCH AIRCRAFT!')).toBe('next-aircraft');
+    expect(parsePhysicsLabVoiceCommand('undo last decision')).toBe('undo-decision');
   });
 
   it('does not treat ordinary flight notes as commands', () => {
@@ -95,5 +97,51 @@ describe('PhysicsExperimentEngine', () => {
     expect(projected.propRadius).toBe(target.propRadius);
     expect(projected.motorKvRpmPerVolt).toBe(target.motorKvRpmPerVolt);
     expect(projected.batteryCells).toBe(target.batteryCells);
+  });
+
+  it('runs a concealed A/A sham without moving the center', () => {
+    const engine = new PhysicsExperimentEngine('momentum', 'justin-5', baseline, 77, undefined, {
+      mode: 'evidence', shamFirst: true, startingCandidate: 'B',
+    });
+    const pair = engine.currentPair;
+    expect(pair.trialKind).toBe('sham');
+    expect(pair.recommendedStart).toBe('B');
+    expect(pair.candidates.A.params).toEqual(pair.candidates.B.params);
+    engine.decide('A', 'slight');
+    expect(engine.journal.center).toEqual(baseline);
+    expect(engine.journal.decisions[0].validity).toBe('sham-false-preference');
+    expect(engine.currentPair.trialKind).toBe('comparison');
+  });
+
+  it('restores an engine checkpoint exactly for one-step undo', () => {
+    const engine = new PhysicsExperimentEngine('rotation', 'justin-5', baseline, 78);
+    const before = engine.checkpoint();
+    engine.decide('A', 'strong');
+    engine.restore(before);
+    expect(engine.currentPair).toEqual(before.currentPair);
+    expect(engine.journal).toEqual(before.journal);
+    expect(engine.decide('B', 'slight')).toEqual(
+      new PhysicsExperimentEngine('rotation', 'justin-5', baseline, 78).decide('B', 'slight'),
+    );
+  });
+});
+
+describe('controlled evidence protocol', () => {
+  it('counterbalances starts and assigns exactly one sham family', () => {
+    const protocols = Array.from({ length: 5 }, (_, index) => campaignProtocol(2, index));
+    expect(protocols.map((item) => item.startingCandidate)).toEqual(['A', 'B', 'A', 'B', 'A']);
+    expect(protocols.filter((item) => item.shamFirst)).toHaveLength(1);
+    expect(protocols[1].shamFirst).toBe(true);
+  });
+
+  it('excludes switch transients and pairs only matched maneuvers', () => {
+    const tracker = new EvidenceWindowTracker(1_500);
+    tracker.switchTo('A', 0);
+    expect(tracker.record({ sectorId: 'slalom', sectorUs: 10 }, 1_000)).toBeNull();
+    expect(tracker.record({ sectorId: 'slalom', sectorUs: 9 }, 1_600)?.candidate).toBe('A');
+    tracker.switchTo('B', 2_000);
+    expect(tracker.record({ sectorId: 'slalom', sectorUs: 8 }, 3_600)?.candidate).toBe('B');
+    expect(tracker.matchedPairs()).toHaveLength(1);
+    expect(tracker.matchedPairs()[0].key).toBe('sector:slalom');
   });
 });
