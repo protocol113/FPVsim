@@ -7,6 +7,62 @@
 
 export type MicState = 'off' | 'idle' | 'hearing' | 'paused';
 
+/**
+ * Plain start/stop recorder for note dictation: capture runs from "take note"
+ * until "end note" (detected by the streaming command layer), then the whole
+ * clip is transcribed locally in one shot.
+ */
+export class NoteRecorder {
+  private stream: MediaStream | null = null;
+  private recorder: MediaRecorder | null = null;
+  private chunks: Blob[] = [];
+
+  get recording(): boolean {
+    return this.recorder?.state === 'recording';
+  }
+
+  async start(): Promise<void> {
+    if (this.recording) return;
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const mime = preferredAudioMime();
+    this.recorder = new MediaRecorder(this.stream, mime ? { mimeType: mime } : undefined);
+    this.chunks = [];
+    this.recorder.addEventListener('dataavailable', (event) => {
+      if (event.data.size) this.chunks.push(event.data);
+    });
+    this.recorder.start(250);
+  }
+
+  /** Stop and return the captured clip (null when nothing was recorded). */
+  stop(): Promise<Blob | null> {
+    const recorder = this.recorder;
+    if (!recorder || recorder.state !== 'recording') {
+      this.dispose();
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      recorder.addEventListener('stop', () => {
+        const blob = new Blob(this.chunks, { type: recorder.mimeType || 'audio/webm' });
+        this.dispose();
+        resolve(blob.size > 4096 ? blob : null);
+      }, { once: true });
+      recorder.stop();
+    });
+  }
+
+  dispose(): void {
+    if (this.recorder?.state === 'recording') {
+      try { this.recorder.stop(); } catch { /* already stopping */ }
+    }
+    this.recorder = null;
+    this.chunks = [];
+    this.stream?.getTracks().forEach((track) => track.stop());
+    this.stream = null;
+  }
+}
+
 export interface UtteranceRecorderOptions {
   onUtterance: (blob: Blob) => void;
   onState: (state: MicState) => void;

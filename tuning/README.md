@@ -20,13 +20,18 @@ Controls while a round is live:
 - **Space / calibrated radio switch** — live A/B toggle, flight state preserved.
 - **M** — next drone model: reset to start position, disarmed, same blind pair
   re-projected onto that model's own baseline (tweaks are relative changes).
-- **Voice** (always-on, MacWhisper-local) is a **command channel**: "switch",
-  "next drone", "verdict A/B", "same", "neither", "take note", "next test",
-  "undo", "maneuver", "pause listening". Speech that isn't a command is
-  discarded. Say **"take note"** to dictate — everything after it is captured
-  verbatim (command words included) until **"end note"** saves it, tagged with
-  the side and model being flown; a long silence auto-saves the note. Every
-  command has a panel-button equivalent; voice is never required to advance.
+- **Voice** is a **command channel**: "switch", "next drone", "verdict A/B",
+  "same", "neither", "take note", "next test", "undo", "maneuver", "pause
+  listening". Speech that isn't a command is discarded. Commands run on the
+  browser's streaming recognizer (sub-second; command phrases may reach the
+  browser's speech service — set localStorage `fpvsim-lab-voice-engine` to
+  `whisper` to force the slower fully-local loop, or `fpvsim-lab-voice-local`
+  to `1` to try Chrome's experimental on-device recognition). Say **"take
+  note"** to dictate — dictation is recorded as one clip, attached instantly
+  from the streaming text, archived + transcribed locally by MacWhisper, and
+  closed by **"end note"** (fuzzy-matched; a trailing "end note" is stripped
+  from the note text) or auto-saved after a long silence. Every command has a
+  panel-button equivalent; voice is never required to advance.
 - Verdicts: **A/B better** (that side felt more real), **same** (tweak
   imperceptible), **neither** (both feel wrong — the baseline itself is off in
   this regime; high-value signal for the strategist).

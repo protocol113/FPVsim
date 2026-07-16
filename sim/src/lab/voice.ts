@@ -105,5 +105,34 @@ export function parseLabUtterance(transcript: string): LabVoiceCommand | null {
   return null;
 }
 
+/**
+ * Inside note mode the ONLY command is closing the note, so matching can be
+ * far more aggressive than the general parser: transcribers regularly render
+ * “end note” as “and note”, “in note”, or just “note”. Any utterance of ≤4
+ * words that mentions the note is treated as the close command.
+ */
+export function isNoteEnd(transcript: string): boolean {
+  const tokens = transcript
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!tokens.length || tokens.length > 4) return false;
+  if (!tokens.some((token) => token === 'note' || token === 'notes')) return false;
+  const enders = ['end', 'stop', 'done', 'finish', 'close', 'save', 'and', 'in', 'the'];
+  return tokens.length <= 2 || tokens.some((token) => enders.includes(token));
+}
+
+/**
+ * A dictated note clip usually captures the closing “end note” too — strip a
+ * trailing end-note phrase so it doesn't pollute the saved note text.
+ */
+export function stripTrailingNoteEnd(text: string): string {
+  return text.replace(
+    /[\s,.!?]*\b(?:end|stop|done|finish|close|save|and|in)?[\s,.]*(?:the\s+)?notes?\b[\s,.!?]*$/i,
+    '',
+  ).trimEnd();
+}
+
 export const LAB_VOICE_HELP =
   '“switch” A↔B · “next drone” · “verdict A/B” · “same” · “neither” · “take note” · “next test” · “undo” · “maneuver” · “pause listening”';

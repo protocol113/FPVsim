@@ -4,8 +4,11 @@ import {
   LabEngine, type LabRoundJournal, type LabRoundPlan, type LabSide, type LabStepView, type LabVerdict,
 } from './engine';
 import { labApi, type LabServerState, type LabStatus } from './client';
-import { UtteranceRecorder, type MicState } from './mic';
-import { parseLabUtterance, LAB_VOICE_HELP, type LabVoiceCommand } from './voice';
+import { NoteRecorder, UtteranceRecorder, type MicState } from './mic';
+import { CommandListener } from './speech';
+import {
+  isNoteEnd, parseLabUtterance, stripTrailingNoteEnd, LAB_VOICE_HELP, type LabVoiceCommand,
+} from './voice';
 import type { LabDevSuggestion } from './plan-validate';
 
 /**
@@ -68,6 +71,9 @@ export class PhysicsLab {
   private activeSide: LabSide | null = null;
   private pendingModelId: string | null = null;
   private mic: UtteranceRecorder | null = null;
+  private commandListener: CommandListener | null = null;
+  private noteRecorder: NoteRecorder | null = null;
+  private voiceEngine: 'webspeech' | 'whisper' | 'off' = 'off';
   private micState: MicState = 'off';
   private transcribing = 0;
   private noteMode = false;
@@ -378,7 +384,7 @@ export class PhysicsLab {
       this.options.toast('this trial runs on a single model', 3500);
       return;
     }
-    if (this.noteMode) this.endNoteMode(true);
+    this.flushOpenNote();
     this.engine.switchModel(next);
     this.pendingModelId = next;
     this.activeSide = null;
@@ -396,7 +402,7 @@ export class PhysicsLab {
       return;
     }
     const previous = this.engine.view();
-    if (this.noteMode) this.endNoteMode(true);
+    this.flushOpenNote();
     this.pushTelemetry();
     this.flushNoteDraft();
     this.engine.verdict(verdict);
@@ -408,7 +414,7 @@ export class PhysicsLab {
   private nextTest(): void {
     if (!this.engine || this.pendingModelId) return;
     const previous = this.engine.view();
-    if (this.noteMode) this.endNoteMode(true);
+    this.flushOpenNote();
     this.flushNoteDraft();
     this.engine.skipRemainingModels();
     this.addActivity(`${previous.phase === 'composite' ? 'combined' : `trial ${previous.stepNumber}`}: remaining models skipped`);
@@ -489,18 +495,60 @@ export class PhysicsLab {
 
   // ---- voice ----
 
+  /**
+   * Two engines, picked at round start:
+   * - 'webspeech' (preferred): the browser's streaming recognizer parses
+   *   commands within ~a second. Notes are recorded as one audio clip and
+   *   attached from the streaming text instantly; the clip is transcribed
+   *   locally in the background for the archive.
+   * - 'whisper' (fallback): the original VAD-chunked record → MacWhisper loop,
+   *   used when Web Speech is unavailable or forced via
+   *   localStorage 'fpvsim-lab-voice-engine' = 'whisper'.
+   */
   private async startListening(): Promise<void> {
+    const forced = localStorage.getItem('fpvsim-lab-voice-engine');
+    if (forced !== 'whisper' && CommandListener.available()) {
+      this.commandListener = new CommandListener({
+        onFinal: (transcript) => this.handleCommandPhrase(transcript),
+        onState: (listening) => {
+          if (this.voiceEngine !== 'webspeech') return;
+          if (this.micState !== 'paused') this.micState = listening ? 'idle' : 'off';
+          this.renderHud();
+        },
+        onFatal: (message) => {
+          this.commandListener = null;
+          this.voiceEngine = 'off';
+          this.options.toast(`${message} · trying local transcription instead`, 6000);
+          void this.startWhisperLoop();
+        },
+      });
+      try {
+        this.commandListener.start();
+        this.voiceEngine = 'webspeech';
+        return;
+      } catch {
+        this.commandListener = null;
+      }
+    }
+    await this.startWhisperLoop();
+  }
+
+  private async startWhisperLoop(): Promise<void> {
     if (!this.status?.transcriber) {
-      this.options.toast('MacWhisper not detected · voice off, buttons still work', 6000);
+      this.voiceEngine = 'off';
+      this.options.toast('voice unavailable (no Web Speech, no MacWhisper) · buttons still work', 6000);
       return;
     }
     this.mic ??= new UtteranceRecorder({
       onUtterance: (blob) => { void this.handleUtterance(blob); },
       onState: (state) => { this.micState = state; this.renderHud(); },
+      silenceMs: 800,
     });
     try {
       await this.mic.start();
+      this.voiceEngine = 'whisper';
     } catch (error) {
+      this.voiceEngine = 'off';
       this.options.toast(
         `microphone unavailable: ${error instanceof Error ? error.message : String(error)} · voice off`, 7000,
       );
@@ -508,22 +556,73 @@ export class PhysicsLab {
   }
 
   private stopListening(): void {
-    if (this.noteMode) this.endNoteMode(true);
+    this.flushOpenNote();
+    this.commandListener?.stop();
+    this.commandListener = null;
     this.mic?.dispose();
     this.mic = null;
+    this.noteRecorder?.dispose();
+    this.noteRecorder = null;
     this.micState = 'off';
+    this.voiceEngine = 'off';
   }
 
+  private pauseListening(): void {
+    if (this.voiceEngine === 'webspeech') this.commandListener?.stop();
+    else this.mic?.pause();
+    this.micState = 'paused';
+    this.options.toast('listening paused · resume from the panel', 5000);
+    this.renderHud();
+  }
+
+  private resumeListening(): void {
+    if (this.micState !== 'paused') return;
+    this.micState = 'idle';
+    if (this.voiceEngine === 'webspeech') this.commandListener?.start();
+    else this.mic?.resume();
+    this.renderHud();
+  }
+
+  /** Web Speech path: streaming final phrases arrive here. */
+  private handleCommandPhrase(transcript: string): void {
+    if (this.noteMode) {
+      if (isNoteEnd(transcript) || parseLabUtterance(transcript)?.kind === 'note-end') {
+        void this.closeNote(true);
+      } else {
+        this.noteBuffer.push(transcript);
+        this.armNoteTimeout();
+        this.renderHud();
+      }
+      return;
+    }
+    const command = parseLabUtterance(transcript);
+    if (command) {
+      this.addActivity(`voice: “${transcript}” → ${command.kind}`);
+      this.runVoiceCommand(command);
+    } else {
+      this.addActivity(`ignored (not a command): “${transcript.slice(0, 70)}”`);
+      this.options.toast('not a command · say “take note” to dictate a note', 2500);
+    }
+    if (this.panel.classList.contains('open')) this.render();
+  }
+
+  /** MacWhisper fallback path: one VAD-chunked utterance at a time. */
   private async handleUtterance(blob: Blob): Promise<void> {
     this.transcribing += 1;
     this.renderHud();
     try {
       const transcript = await labApi.transcribe(blob);
       if (this.noteMode) {
-        // Only "end note" is a command inside a note; everything else is
-        // dictation, so command words can be spoken freely mid-note.
-        if (parseLabUtterance(transcript)?.kind === 'note-end') {
-          this.endNoteMode(true);
+        if (isNoteEnd(transcript)) {
+          void this.closeNote(true);
+          return;
+        }
+        // "…felt mushy, end note" often arrives as ONE utterance — detect the
+        // trailing close phrase, keep the content, and close immediately.
+        const stripped = stripTrailingNoteEnd(transcript);
+        if (stripped !== transcript.trimEnd()) {
+          if (stripped) this.noteBuffer.push(stripped);
+          void this.closeNote(true);
         } else {
           this.noteBuffer.push(transcript);
           this.armNoteTimeout();
@@ -537,7 +636,6 @@ export class PhysicsLab {
         this.addActivity(`voice: “${transcript}” → ${command.kind}`);
         this.runVoiceCommand(command);
       } else {
-        // Command channel only — free speech outside a note is discarded.
         this.addActivity(`ignored (not a command): “${transcript.slice(0, 70)}”`);
         this.options.toast('not a command · say “take note” to dictate a note', 3000);
       }
@@ -556,28 +654,78 @@ export class PhysicsLab {
       this.options.toast('start a round before taking a note', 4000);
       return;
     }
+    if (this.noteMode) return;
     this.noteMode = true;
     this.noteBuffer = [];
     this.armNoteTimeout();
+    if (this.voiceEngine === 'webspeech') {
+      this.noteRecorder ??= new NoteRecorder();
+      // Streaming text is the primary note source; the clip is the archive.
+      void this.noteRecorder.start().catch(() => undefined);
+    }
     this.addActivity('note mode opened');
     this.options.toast('taking a note · speak freely · say “end note” to save', 6000);
     this.renderHud();
   }
 
-  /** Close note mode; save the buffer as one tagged note when asked to. */
-  private endNoteMode(save: boolean): void {
+  /** Explicit close ("end note" or timeout): save stream text, archive audio. */
+  private async closeNote(save: boolean): Promise<void> {
+    if (!this.noteMode) return;
     if (this.noteTimeout) clearTimeout(this.noteTimeout);
     this.noteTimeout = null;
-    const text = this.noteBuffer.join(' ').trim();
     this.noteMode = false;
+    const parts = this.noteBuffer;
     this.noteBuffer = [];
-    if (save && text && this.engine) {
+    let text = stripTrailingNoteEnd(parts.join(' ').trim());
+    const clip = this.noteRecorder ? await this.noteRecorder.stop() : null;
+    if (!save) {
+      if (text) this.addActivity(`note discarded on timeout: ${text.slice(0, 70)}`);
+      this.renderHud();
+      return;
+    }
+    if (clip && this.status?.transcriber) {
+      if (text) {
+        // Stream text already attached below; archive audio + local transcript.
+        void labApi.transcribe(clip).catch(() => undefined);
+      } else {
+        // Recognition missed the dictation — fall back to the local transcript.
+        try {
+          text = stripTrailingNoteEnd(await labApi.transcribe(clip));
+        } catch { /* nothing recoverable */ }
+      }
+    }
+    if (text && this.engine) {
       this.engine.addNote(this.activeSide ?? 'comparison', text);
       this.addActivity(`note saved (${this.activeSide ?? 'general'}): ${text.slice(0, 70)}`);
       this.options.toast('note saved', 3000);
-    } else if (!save && text) {
-      this.options.toast('note discarded (timed out) — say “take note” to retry', 5000);
-      this.addActivity(`note discarded on timeout: ${text.slice(0, 70)}`);
+    } else if (save) {
+      this.options.toast('note was empty · say “take note” to retry', 4000);
+    }
+    this.renderHud();
+    if (this.panel.classList.contains('open')) this.render();
+  }
+
+  /**
+   * Synchronous flush before verdicts, skips, and model switches: the note
+   * must attach to the comparison it was spoken during, so we save the
+   * streaming text immediately and let the audio archive in the background.
+   */
+  private flushOpenNote(): void {
+    if (!this.noteMode) return;
+    if (this.noteTimeout) clearTimeout(this.noteTimeout);
+    this.noteTimeout = null;
+    this.noteMode = false;
+    const text = stripTrailingNoteEnd(this.noteBuffer.join(' ').trim());
+    this.noteBuffer = [];
+    const recorder = this.noteRecorder;
+    if (recorder) {
+      void recorder.stop().then((clip) => {
+        if (clip && this.status?.transcriber) void labApi.transcribe(clip).catch(() => undefined);
+      });
+    }
+    if (text && this.engine) {
+      this.engine.addNote(this.activeSide ?? 'comparison', text);
+      this.addActivity(`note saved (${this.activeSide ?? 'general'}): ${text.slice(0, 70)}`);
     }
     this.renderHud();
   }
@@ -588,8 +736,7 @@ export class PhysicsLab {
     // fall back to the command channel after prolonged silence.
     this.noteTimeout = setTimeout(() => {
       this.noteTimeout = null;
-      if (this.noteBuffer.length) this.endNoteMode(true);
-      else this.endNoteMode(false);
+      void this.closeNote(this.noteBuffer.length > 0);
     }, 45_000);
   }
 
@@ -600,11 +747,11 @@ export class PhysicsLab {
       case 'next-test': this.nextTest(); break;
       case 'verdict': this.verdict(command.verdict); break;
       case 'undo': this.undo(); break;
-      case 'pause': this.mic?.pause(); this.options.toast('listening paused · say nothing until you resume from the panel', 5000); break;
-      case 'resume': this.mic?.resume(); break;
+      case 'pause': this.pauseListening(); break;
+      case 'resume': this.resumeListening(); break;
       case 'maneuver': this.showManeuver(); break;
       case 'note-start': this.beginNoteMode(); break;
-      case 'note-end': this.endNoteMode(true); break;
+      case 'note-end': void this.closeNote(true); break;
     }
   }
 
@@ -652,12 +799,15 @@ export class PhysicsLab {
       ? `COMBINED ${view.stepNumber}/${view.stepCount}`
       : `TRIAL ${view.stepNumber}/${view.stepCount}`;
     const mic = this.noteMode
-      ? `MIC ✎ NOTE MODE (${this.noteBuffer.length} part${this.noteBuffer.length === 1 ? '' : 's'}) · say “end note” to save`
-      : this.transcribing
-        ? 'MIC ◌ transcribing'
-        : this.micState === 'hearing' ? 'MIC ● hearing'
-          : this.micState === 'idle' ? 'MIC ○ commands'
-            : this.micState === 'paused' ? 'MIC ∅ paused' : 'MIC OFF';
+      ? `MIC ✎ NOTE (${this.noteBuffer.length} part${this.noteBuffer.length === 1 ? '' : 's'}) · say “end note” to save`
+      : this.micState === 'paused' ? 'MIC ∅ paused'
+        : this.voiceEngine === 'webspeech'
+          ? (this.micState === 'idle' ? 'MIC ⚡ commands' : 'MIC …')
+          : this.voiceEngine === 'whisper'
+            ? (this.transcribing ? 'MIC ◌ transcribing'
+              : this.micState === 'hearing' ? 'MIC ● hearing'
+                : this.micState === 'idle' ? 'MIC ○ commands' : 'MIC …')
+            : 'MIC OFF';
     const heading = el('span', 'lab-hud-heading',
       `R${view.round} · ${phase} · ${this.modelLabel(view.modelId).toUpperCase()} (${view.modelNumber}/${view.modelCount})`);
     const focus = el('span', 'lab-hud-focus',
@@ -816,15 +966,16 @@ export class PhysicsLab {
     root.append(noteField);
 
     const micRow = el('div', 'lab-note-actions');
-    if (this.mic) {
+    if (this.voiceEngine !== 'off') {
+      const engineLabel = this.voiceEngine === 'webspeech' ? 'web speech (streaming)' : 'MacWhisper (local)';
       micRow.append(
-        el('span', '', this.micState === 'paused' ? 'listening paused' : `listening (${this.micState})`),
+        el('span', '', this.micState === 'paused' ? `paused · ${engineLabel}` : `listening · ${engineLabel}`),
         this.micState === 'paused'
-          ? button('RESUME LISTENING', () => { this.mic?.resume(); this.render(); })
-          : button('PAUSE LISTENING', () => { this.mic?.pause(); this.render(); }),
+          ? button('RESUME LISTENING', () => { this.resumeListening(); this.render(); })
+          : button('PAUSE LISTENING', () => { this.pauseListening(); this.render(); }),
       );
     } else {
-      micRow.append(el('span', '', 'voice off · MacWhisper not available'));
+      micRow.append(el('span', '', 'voice off · buttons only'));
     }
     root.append(micRow);
 

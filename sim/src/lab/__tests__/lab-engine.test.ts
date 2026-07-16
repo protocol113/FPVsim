@@ -5,7 +5,7 @@ import {
   DEFAULT_ROUND_TWEAKS, LAB_KNOBS, type LabTweak,
 } from '../catalog';
 import { LabEngine, type LabRoundPlan, type LabSide } from '../engine';
-import { parseLabUtterance } from '../voice';
+import { isNoteEnd, parseLabUtterance, stripTrailingNoteEnd } from '../voice';
 
 const baselineFor = (): PhysicsParams => structuredClone(defaultParams);
 
@@ -310,5 +310,21 @@ describe('voice parsing', () => {
     expect(parseLabUtterance('a b better')).toBeNull();
     expect(parseLabUtterance("it'll be better")).toBeNull();
     expect(parseLabUtterance('better')).toBeNull();
+  });
+
+  it('matches note-end aggressively inside note mode, including transcriber slips', () => {
+    for (const phrase of ['end note', 'And note.', 'in note', 'Note.', 'end the note', 'save note', 'done note']) {
+      expect(isNoteEnd(phrase), phrase).toBe(true);
+    }
+    for (const phrase of ['adding another note about drag', 'the quad rotates like a notebook', 'it felt loose']) {
+      expect(isNoteEnd(phrase), phrase).toBe(false);
+    }
+  });
+
+  it('strips a trailing end-note phrase from dictated text', () => {
+    expect(stripTrailingNoteEnd('the roll feels mushy on exits, end note.')).toBe('the roll feels mushy on exits');
+    expect(stripTrailingNoteEnd('too much grip and note')).toBe('too much grip');
+    expect(stripTrailingNoteEnd('sag recovers fast')).toBe('sag recovers fast');
+    expect(stripTrailingNoteEnd('end note')).toBe('');
   });
 });
