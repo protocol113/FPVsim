@@ -7,3 +7,4 @@ tuning/experiments/
 tuning/.bin/
 .vercel
 .env*
+tuning/lab/
