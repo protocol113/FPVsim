@@ -62,11 +62,29 @@ describe('live virtual Blackbox stream feasibility', () => {
     expect(name).toMatch(/^LOG\d{5}\.BF$/);
     const first = fs.readFile(`/${name}`);
     expect(first.length).toBeGreaterThan(1_000);
+    const readable = new TextDecoder('utf-8', { fatal: false }).decode(first);
+    expect(readable).toContain('H Product:Blackbox flight data recorder');
+    expect(readable).toContain('H Field I name:loopIteration,time');
+    expect(readable).toContain('axisP[0]');
+    expect(readable).toContain('gyroADC[0]');
+    expect(readable).toContain('motor[0]');
 
-    fly(bf, 750);
+    bf.state[StateIndex.GYRO_ROLL] = 2.4;
+    bf.state[StateIndex.GYRO_PITCH] = -1.1;
+    fly(bf, 375);
+    bf.state[StateIndex.GYRO_ROLL] = -1.8;
+    bf.state[StateIndex.GYRO_PITCH] = 0.7;
+    fly(bf, 375);
     const second = fs.readFile(`/${name}`);
     expect(second.length).toBeGreaterThan(first.length);
     expect(second.subarray(0, first.length)).toEqual(first);
+    const appended = second.subarray(first.length);
+    const uniquePayloadBytes = new Set(appended).size;
+    const nonZeroPayloadBytes = appended.reduce((count, byte) => count + Number(byte !== 0), 0);
+    expect(uniquePayloadBytes).toBeGreaterThan(32);
+    expect(nonZeroPayloadBytes / appended.length).toBeGreaterThan(0.1);
+    expect(appended).toContain('I'.charCodeAt(0));
+    expect(appended).toContain('P'.charCodeAt(0));
 
     // eslint-disable-next-line no-console
     console.log('live Blackbox growth', {
@@ -74,6 +92,9 @@ describe('live virtual Blackbox stream feasibility', () => {
       firstBytes: first.length,
       secondBytes: second.length,
       appendedBytes: second.length - first.length,
+      declaredSignals: ['PID', 'gyro', 'motor'],
+      uniquePayloadBytes,
+      nonZeroPayloadPercent: Math.round(nonZeroPayloadBytes / appended.length * 100),
     });
   }, 120_000);
 });
