@@ -50,6 +50,21 @@ artifacts), `state.json` (accepted physics per model + mid-round resume
 checkpoint), `audio/` (voice notes + transcripts). A round interrupted by a
 reload resumes from the checkpoint.
 
+**Blackbox evidence.** While armed, the sim already streams the live
+Betaflight blackbox to `tuning/telemetry/blackbox/` (lossless `.BF` + a
+`.jsonl` wall-clock index). The lab records when each blind side was being
+flown; at round end the server intersects those spans with the log index,
+decodes the matching windows, and attaches a compact **flight signature** to
+each verdict in the journal: per-axis tracking-error RMS by throttle regime,
+the strongest *sustained* oscillation per band (2–10 Hz lurch / 10–30 Hz /
+30–90 Hz buzz, requiring two consecutive agreeing windows so a single flip
+doesn't count), motor saturation share, battery rest/min/sag/end volts and
+amps, and detected punch events with motor rise times. The strategist reads
+these next to your verdicts and notes. Deep dives:
+`npx tsx tools/bbl-query.ts <file.BF>` prints a signature;
+`--psd roll` a per-second oscillation table; `--series gyro0,throttle,vbat
+--downsample 50` a compact CSV.
+
 The **strategist** is the local `claude` CLI running `claude-fable-5`
 (fallback: Codex CLI; override with `FPVSIM_LAB_STRATEGIST=claude|codex|off`
 and `FPVSIM_LAB_STRATEGIST_MODEL`). At round end it reads the journals and

@@ -88,6 +88,9 @@ export class PhysicsLab {
   private noteDraft = '';
   private sessionTelemetry: Partial<Record<LabSide, unknown>> = {};
   private raceSectors: Partial<Record<LabSide, unknown[]>> = {};
+  /** Wall-clock spans of when each blind side was live — lets the server
+   * attribute streamed blackbox log windows to A or B. */
+  private sideSpans: Partial<Record<LabSide, Array<{ from: string; to: string | null }>>> = {};
   private hudPromptTimer: ReturnType<typeof setTimeout> | null = null;
   private hudPromptVisible = false;
 
@@ -193,6 +196,13 @@ export class PhysicsLab {
     this.endAnswerFlow(false);
     this.unsavedJournal = null;
     this.activity = [];
+    if (this.planPending) {
+      this.options.toast(
+        `strategist is still thinking — flying the ${plan.source === 'strategist' ? 'previous strategist plan' : 'built-in trials'}; a fresh plan comes at round end`,
+        7000,
+      );
+      this.addActivity('round started while strategist was thinking · late plan will be superseded');
+    }
     this.addActivity(`round ${round} started · ${plan.trials.length} trials · ${plan.source} plan`);
     await this.startListening();
     this.applyEnvironmentForStep();
@@ -233,6 +243,7 @@ export class PhysicsLab {
     this.pendingModelId = null;
     this.sessionTelemetry = {};
     this.raceSectors = {};
+    this.sideSpans = {};
     this.stopListening();
     this.options.restoreControlledEnvironment();
     this.applyAcceptedForModel(this.options.getActiveModelId());
@@ -297,8 +308,12 @@ export class PhysicsLab {
         this.serverState.nextPlanMeta = result.meta;
       }
       this.devSuggestions = result.devSuggestions;
-      this.addActivity(`strategist plan ready · ${result.plan.trials.length} trials for round ${round}`);
-      this.options.toast(`strategist plan ready · round ${round} has ${result.plan.trials.length} trials`, 7000);
+      if (this.engine) {
+        this.addActivity('strategist plan arrived mid-round · it will be refreshed with this round\'s results');
+      } else {
+        this.addActivity(`strategist plan ready · ${result.plan.trials.length} trials for round ${round}`);
+        this.options.toast(`strategist plan ready · round ${round} has ${result.plan.trials.length} trials`, 7000);
+      }
     } catch (error) {
       this.addActivity('strategist unavailable · next round will use safe defaults');
       this.options.toast(
@@ -331,6 +346,7 @@ export class PhysicsLab {
     const view = this.engine.view();
     this.sessionTelemetry = {};
     this.raceSectors = {};
+    this.sideSpans = {};
     if (view.modelId !== this.options.getActiveModelId()) {
       this.pendingModelId = view.modelId;
       this.activeSide = null;
@@ -357,6 +373,8 @@ export class PhysicsLab {
     if (!this.engine) return;
     const view = this.engine.view();
     const params = this.engine.paramsFor(side, view.modelId);
+    this.closeOpenSpans();
+    (this.sideSpans[side] ??= []).push({ from: new Date().toISOString(), to: null });
     this.activeSide = side;
     this.engine.markFlown(side);
     this.pushTelemetry();
@@ -393,6 +411,7 @@ export class PhysicsLab {
     this.activeSide = null;
     this.sessionTelemetry = {};
     this.raceSectors = {};
+    this.sideSpans = {};
     const label = this.options.getModels().find((model) => model.id === next)?.label ?? next;
     this.options.selectModel(next);
     this.options.toast(`switching to ${label} · reset to start · disarmed`, 4500);
@@ -406,6 +425,7 @@ export class PhysicsLab {
     }
     const previous = this.engine.view();
     this.flushOpenNote();
+    this.closeOpenSpans();
     this.pushTelemetry();
     this.flushNoteDraft();
     this.engine.verdict(verdict);
@@ -488,11 +508,24 @@ export class PhysicsLab {
   }
 
   private pushTelemetry(): void {
-    if (!this.engine || !this.activeSide) return;
-    const session = this.sessionTelemetry[this.activeSide];
-    const raceSectors = this.raceSectors[this.activeSide];
-    if (session !== undefined || raceSectors?.length) {
-      this.engine.recordTelemetry(this.activeSide, { session, raceSectors: raceSectors ?? [] });
+    if (!this.engine) return;
+    const now = new Date().toISOString();
+    for (const side of ['A', 'B'] as LabSide[]) {
+      const spans = this.sideSpans[side];
+      if (!spans?.length) continue;
+      this.engine.recordTelemetry(side, {
+        session: this.sessionTelemetry[side],
+        raceSectors: this.raceSectors[side] ?? [],
+        flightSpans: spans.map((span) => ({ from: span.from, to: span.to ?? now })),
+      });
+    }
+  }
+
+  private closeOpenSpans(): void {
+    const now = new Date().toISOString();
+    for (const spans of Object.values(this.sideSpans)) {
+      const open = spans?.find((span) => span.to === null);
+      if (open) open.to = now;
     }
   }
 
@@ -908,11 +941,12 @@ export class PhysicsLab {
   private renderHud(): void {
     if (!this.engine) {
       const accepted = this.serverState?.accepted[this.options.getActiveModelId()];
-      if (accepted) {
-        this.hud.replaceChildren(
-          el('span', 'lab-hud-heading', `LAB PHYSICS · ROUND ${accepted.round}`),
-          el('span', 'lab-hud-controls', 'accepted physics active · click to open the lab'),
-        );
+      if (accepted || this.planPending) {
+        const rows: HTMLElement[] = [];
+        if (accepted) rows.push(el('span', 'lab-hud-heading', `LAB PHYSICS · ROUND ${accepted.round}`));
+        if (this.planPending) rows.push(el('span', 'lab-hud-controls lab-thinking', 'STRATEGIST THINKING'));
+        else rows.push(el('span', 'lab-hud-controls', 'accepted physics active · click to open the lab'));
+        this.hud.replaceChildren(...rows);
         this.hud.classList.add('open');
       } else {
         this.hud.classList.remove('open');
@@ -1023,7 +1057,10 @@ export class PhysicsLab {
       actions.append(button('ASK STRATEGIST FOR A PLAN', () => { void this.requestNextPlan(nextRound); }));
       root.append(actions);
     }
-    if (this.planPending) root.append(el('div', 'lab-question', 'strategist is thinking…'));
+    if (this.planPending) {
+      root.append(el('div', 'lab-question lab-thinking',
+        `strategist (${this.status?.strategistModel ?? 'AI'}) is designing the next round`));
+    }
 
     if (this.devSuggestions.length) {
       const card = el('div', 'lab-interpretation');
